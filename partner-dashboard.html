@@ -17,6 +17,9 @@
   <!-- ===== FIREBASE INIT ===== -->
   <script src="/scripts/firebase-init.js"></script>
 
+  <!-- ===== SHARED IMAGE UPLOAD (Cloudinary; group banner) ===== -->
+  <script src="/scripts/cd-upload.js?v=20261014b"></script>
+
   <!-- ===== SHARED COMPONENT SCRIPTS (header logic, sidebar injection & toggle) ===== -->
   <script src="/header.js?v=20261109a"></script>
   <script src="sidebar.js"></script>
@@ -406,6 +409,17 @@
     .seat-note { font-size:13px; color:var(--text-muted); line-height:1.5; }
     .seat-note:empty { display:none; }
     .seat-actions { display:flex; gap:10px; flex-wrap:wrap; margin-top:14px; }
+    /* Group banner: preview strip in the controls + the same image as
+       the dashboard header background (scrim keeps the title readable). */
+    .banner-preview {
+      display:none; width:100%; height:110px; object-fit:cover;
+      border-radius:8px; border:1px solid var(--border-dim); margin-bottom:12px;
+    }
+    .dash-header.has-banner {
+      background-size:cover; background-position:center;
+      border:1px solid var(--border-dim); border-radius:var(--radius);
+      padding:64px 18px 18px; align-items:flex-end;
+    }
     .member-list { display:flex; flex-direction:column; gap:8px; margin-top:6px; }
     .member-item {
       display:flex; justify-content:space-between; align-items:center; gap:12px;
@@ -621,6 +635,17 @@
             <button class="btn-sm" id="rotateJoinBtn" onclick="rotateJoinCode()">Rotate code</button>
             <button class="btn-sm" id="toggleJoinBtn" onclick="toggleJoinEnabled()">Pause joins</button>
           </div>
+        </div>
+
+        <div class="seat-section reveal">
+          <h3 style="font-family:'Space Mono',monospace;color:var(--green);font-size:16px;margin-bottom:10px;">Group Banner</h3>
+          <img class="banner-preview" id="bannerPreview" alt="">
+          <p class="seat-note">Your cover photo. It shows at the top of your join page and behind this dashboard's header. A wide photo works best.</p>
+          <div class="seat-actions">
+            <button class="btn-sm" id="bannerUploadBtn">Upload banner</button>
+            <button class="btn-sm" id="bannerRemoveBtn" style="display:none;">Remove</button>
+          </div>
+          <input type="file" id="bannerInput" accept="image/*" style="display:none;" />
         </div>
 
         <div class="seat-section reveal">
@@ -1034,6 +1059,7 @@
         if (wrap) wrap.style.display = 'block';
         renderSeatCounter();
         renderJoinLink();
+        renderPartnerBanner();
         renderPackGrid();
         await loadSeatMembers();
         await loadSeatWaitlist();
@@ -1080,6 +1106,84 @@
       var btn = document.getElementById('toggleJoinBtn');
       if (btn) btn.textContent = seatPartner && seatPartner.joinEnabled === false ? 'Resume joins' : 'Pause joins';
     }
+    /* Group banner: branding.bannerUrl on the tenant record, mirrored
+       to the join-code doc so join.html paints it for visitors. Upload
+       mirrors the profile cover pattern (5MB cap, CDUpload). */
+    function renderPartnerBanner() {
+      var url = (seatPartner && seatPartner.branding && seatPartner.branding.bannerUrl) || '';
+      var preview = document.getElementById('bannerPreview');
+      if (preview) {
+        if (url) { preview.src = url; preview.style.display = 'block'; }
+        else { preview.removeAttribute('src'); preview.style.display = 'none'; }
+      }
+      var header = document.querySelector('.dash-header');
+      if (header) {
+        if (url) {
+          header.classList.add('has-banner');
+          header.style.backgroundImage =
+            'linear-gradient(180deg, rgba(8,8,10,.18), rgba(8,8,10,.86)), url("' + url + '")';
+        } else {
+          header.classList.remove('has-banner');
+          header.style.backgroundImage = '';
+        }
+      }
+      var upBtn = document.getElementById('bannerUploadBtn');
+      if (upBtn) upBtn.textContent = url ? 'Replace banner' : 'Upload banner';
+      var rmBtn = document.getElementById('bannerRemoveBtn');
+      if (rmBtn) rmBtn.style.display = url ? '' : 'none';
+    }
+    async function savePartnerBanner(url) {
+      var branding = Object.assign({}, (seatPartner && seatPartner.branding) || {}, { bannerUrl: url });
+      var batch = db.batch();
+      batch.update(db.collection('partners').doc(seatPartnerId), {
+        branding: branding, updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+      });
+      if (seatPartner.joinCode) {
+        batch.update(db.collection('partnerJoinCodes').doc(seatPartner.joinCode), { branding: branding });
+      }
+      await batch.commit();
+      seatPartner.branding = branding;
+      renderPartnerBanner();
+    }
+    (function bindBannerControls() {
+      var btn = document.getElementById('bannerUploadBtn');
+      var input = document.getElementById('bannerInput');
+      var rmBtn = document.getElementById('bannerRemoveBtn');
+      if (btn && input) {
+        btn.addEventListener('click', function () { input.click(); });
+        input.addEventListener('change', async function () {
+          var file = input.files[0];
+          input.value = '';
+          if (!file || !seatPartnerId) return;
+          if (file.size > 5 * 1024 * 1024) { cdToast('File too large (max 5MB)', 'error'); return; }
+          if (!window.CDUpload) { cdToast('Uploads are still loading — try again in a moment.', 'error'); return; }
+          btn.disabled = true;
+          cdToast('Uploading banner...');
+          try {
+            var up = await window.CDUpload.upload(file);
+            if (!up || !up.url) throw new Error('Upload failed');
+            await savePartnerBanner(up.url);
+            cdToast('Banner updated.');
+          } catch (err) {
+            cdToast('Your banner could not be uploaded. Check your connection and try again.', 'error');
+          } finally { btn.disabled = false; }
+        });
+      }
+      if (rmBtn) {
+        rmBtn.addEventListener('click', async function () {
+          if (!seatPartnerId) return;
+          if (!confirm('Remove your group banner? Your join page and dashboard header go back to plain.')) return;
+          rmBtn.disabled = true;
+          try {
+            await savePartnerBanner('');
+            cdToast('Banner removed.');
+          } catch (err) {
+            cdToast('Remove failed. Try again.', 'error');
+          } finally { rmBtn.disabled = false; }
+        });
+      }
+    })();
+
     window.copyJoinLink = function () {
       var url = joinUrl(); if (!url) return;
       navigator.clipboard.writeText(url).then(function () { cdToast('Join link copied!'); })
