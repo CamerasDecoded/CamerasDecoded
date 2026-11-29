@@ -411,10 +411,13 @@
     <!-- Step 3: Certification -->
     <section class="ob-step" id="step3" aria-label="Certification">
       <h2>Certification</h2>
-      <p class="ob-lead">Before you teach under the Cameras Decoded name, you pass a CD exam matched to your teaching scope.</p>
+      <p class="ob-lead">Before you teach under the Cameras Decoded name, you pass the CD certification exam — 40 questions on camera craft and teaching others, 70% to pass.</p>
       <p class="ob-sub">Your exam scope is the lanes you just chose:</p>
       <ul class="ob-scope" id="obExamScope"></ul>
-      <p class="ob-note">Your exam unlocks here as soon as it's ready — we'll email you when it opens. Your certification status is recorded as <b>pending</b>. Nothing is marked passed until you actually pass. You can keep going with setup now.</p>
+      <div class="ob-pay-row">
+        <button type="button" class="ob-btn-secondary" id="obExamBtn">Take the certification exam</button>
+        <p class="ob-note" id="obExamStatus" style="margin-top:14px;">Certification comes before payment — pass the exam to unlock the rest of setup. Two tries, then a 72-hour wait or a paid retake. Nothing is marked passed until you actually pass.</p>
+      </div>
     </section>
 
     <!-- Step 4: Payment -->
@@ -518,7 +521,7 @@
         </div>
         <div class="ob-summary-row">
           <div class="ob-summary-k">Certification exam</div>
-          <div class="ob-summary-v"><b>Pending</b> — we'll email you when your exam opens.</div>
+          <div class="ob-summary-v" id="obSumExam">—</div>
         </div>
         <div class="ob-summary-row">
           <div class="ob-summary-k">Payment</div>
@@ -564,6 +567,7 @@
 
     var obAuth = null, obDb = null, obUser = null, obData = {};
     var obStep = 1, obPlan = 'annual', obBusy = false;
+    var obExamPassed = false;
     var TOTAL_STEPS = 7;
 
     function obToast(message, type) {
@@ -602,6 +606,47 @@
       if (!btn) return;
       btn.classList.toggle('selected', !!on);
       btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+
+    /* Firestore timestamps arrive as Timestamp objects; normalize to millis. */
+    function obToMillis(v) {
+      if (v === null || v === undefined) return null;
+      if (typeof v === 'number') return v;
+      if (typeof v.toMillis === 'function') return v.toMillis();
+      if (typeof v.toDate === 'function') return v.toDate().getTime();
+      if (typeof v.seconds === 'number') return v.seconds * 1000;
+      if (v.__ts) return Date.now();
+      return null;
+    }
+
+    function renderExamStep() {
+      var d = obData || {};
+      var btn = document.getElementById('obExamBtn');
+      var note = document.getElementById('obExamStatus');
+      var attempts = parseInt(d.examAttempts, 10) || 0;
+      var lastMs = obToMillis(d.examLastAttemptAt);
+      var LOCKOUT_MS = 72 * 60 * 60 * 1000;
+      if (obExamPassed) {
+        btn.style.display = 'none';
+        var score = (typeof d.examScore === 'number') ? ' (' + d.examScore + ' of 40)' : '';
+        note.innerHTML = '<b>Passed</b>' + score + ' — certification is once and done, no renewal. Continue when ready.';
+      } else if (attempts >= 2 && lastMs && (Date.now() - lastMs) < LOCKOUT_MS) {
+        btn.style.display = '';
+        btn.textContent = 'View exam status';
+        var when = new Date(lastMs + LOCKOUT_MS);
+        note.innerHTML = 'Both tries used. Your next free attempt opens <b>' +
+          when.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) + ' at ' +
+          when.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) +
+          '</b> — or pay for another try when the paid retake opens. Certification comes before payment, so this step unlocks the rest of setup.';
+      } else if (attempts > 0) {
+        btn.style.display = '';
+        btn.textContent = 'Retake the exam';
+        note.innerHTML = 'Attempts used: <b>' + attempts + ' of 2</b>. Certification comes before payment — pass the exam to unlock the rest of setup. Nothing is marked passed until you actually pass.';
+      } else {
+        btn.style.display = '';
+        btn.textContent = 'Take the certification exam';
+        note.innerHTML = 'Certification comes before payment — pass the exam to unlock the rest of setup. Two tries, then a 72-hour wait or a paid retake. Nothing is marked passed until you actually pass.';
+      }
     }
 
     function renderExamScope() {
@@ -671,6 +716,10 @@
     function renderSummary() {
       var lanes = selectedLanes();
       document.getElementById('obSumLanes').textContent = lanes.length ? lanes.join(', ') : '—';
+      var d = obData || {};
+      document.getElementById('obSumExam').innerHTML = obExamPassed
+        ? '<b>Passed</b>' + (typeof d.examScore === 'number' ? ' — ' + d.examScore + ' of 40.' : '.')
+        : '<b>Pending</b> — pass the exam at step 3 to finish certification.';
       document.getElementById('obSumPayment').innerHTML = '<b>Pending</b> — ' +
         (obPlan === 'annual' ? 'Annual, $2,500/yr upfront.' : 'Monthly, $300/mo.');
       var name = document.getElementById('shipName').value.trim();
@@ -691,7 +740,9 @@
       document.getElementById('obProgressFill').style.width = (n / TOTAL_STEPS * 100) + '%';
       document.getElementById('obBack').style.display = n > 1 ? '' : 'none';
       document.getElementById('obContinueLabel').textContent = n === TOTAL_STEPS ? 'Go to my dashboard' : 'Continue';
-      if (n === 3) renderExamScope();
+      if (n === 3) { renderExamScope(); renderExamStep(); }
+      /* Certification before payment: step 3 cannot advance until passed. */
+      document.getElementById('obContinue').disabled = (n === 3 && !obExamPassed);
       if (n === 4) renderPayment();
       if (n === 7) renderSummary();
       window.scrollTo(0, 0);
@@ -726,7 +777,12 @@
         document.getElementById('obLaneError').style.display = 'none';
         advance({ teachingLanes: lanes, onboardingStep: 3 }, 3);
       } else if (obStep === 3) {
-        advance({ examScope: selectedLanes(), examStatus: 'pending', onboardingStep: 4 }, 4);
+        if (!obExamPassed) {
+          obToast('Pass the certification exam to continue — certification comes before payment.', 'error');
+          return;
+        }
+        /* The exam page owns examStatus now; never overwrite a pass. */
+        advance({ examScope: selectedLanes(), onboardingStep: 4 }, 4);
       } else if (obStep === 4) {
         advance({ billingInterval: obPlan, paymentStatus: 'pending', onboardingStep: 5 }, 5);
       } else if (obStep === 5) {
@@ -782,9 +838,14 @@
       document.getElementById('obBio').value = d.bio || '';
       document.getElementById('obGear').value = d.gearLine || '';
 
+      obExamPassed = d.examStatus === 'passed';
+
       var s = parseInt(d.onboardingStep, 10);
       if (!s || s < 1) s = 1;
       if (s > TOTAL_STEPS) s = TOTAL_STEPS;
+      /* Certification before payment: a saved step past 3 without a pass
+         (e.g. from before the exam existed) clamps back to the exam. */
+      if (!obExamPassed && s > 3) s = 3;
 
       document.getElementById('obLoading').style.display = 'none';
       document.getElementById('obNav').style.display = '';
@@ -820,6 +881,9 @@
       document.getElementById('obPayBtn').addEventListener('click', function() {
         var url = obPlan === 'annual' ? STRIPE_ANNUAL_URL : STRIPE_MONTHLY_URL;
         if (url) window.open(url, '_blank');
+      });
+      document.getElementById('obExamBtn').addEventListener('click', function() {
+        window.location.href = 'instructor-exam.html';
       });
     }
 

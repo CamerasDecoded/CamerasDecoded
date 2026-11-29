@@ -1,0 +1,801 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Instructor Certification Exam — Cameras Decoded</title>
+  <meta name="description" content="The Cameras Decoded instructor certification exam: 40 questions on camera craft and teaching others. Pass with 70% to teach under the CD name." />
+  <meta property="og:title" content="Instructor Certification Exam — Cameras Decoded" />
+  <meta property="og:description" content="40 questions. One per screen. Pass with 70% to teach under the Cameras Decoded name." />
+  <meta property="og:image" content="https://camerasdecoded.com/og-image.jpg" />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://camerasdecoded.com/instructor-exam.html" />
+
+  <link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Montserrat:wght@300;400;600;700&display=swap" rel="stylesheet" />
+
+  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
+
+  <style>
+    /* Instructor certification exam — standalone page, same tokens as
+       instructor-onboarding.html. One question per slide screen. */
+    :root {
+      --green: #8deb00;
+      --green-hi: #a0f520;
+      --green-dim: rgba(141,235,0,0.12);
+      --green-soft: rgba(141,235,0,.08);
+      --green-border: rgba(141,235,0,.28);
+      --green-glow: rgba(141,235,0,0.25);
+      --dark: #0A0A0A;
+      --surface: #0d0e0d;
+      --surface-2: #121413;
+      --border: #1A1A1A;
+      --line: rgba(255,255,255,.09);
+      --text: #f4f7f2;
+      --text-muted: #b4b4b4;
+      --muted: #a9b8a2;
+      --muted-2: #6f7d68;
+      --font-d: 'Space Mono', monospace;
+      --font-b: 'Montserrat', sans-serif;
+    }
+    * { margin:0; padding:0; box-sizing:border-box; }
+    /* Body-layout guard: this page claims its own layout. */
+    body {
+      display: block !important;
+      justify-content: normal !important;
+      align-items: normal !important;
+      padding: 0 !important;
+      background: #000;
+      background-image: radial-gradient(rgba(255,255,255,0.02) 1px, transparent 1px);
+      background-size: 24px 24px;
+      color: var(--text);
+      font-family: var(--font-b);
+      line-height: 1.6;
+      min-height: 100vh;
+      -webkit-font-smoothing: antialiased;
+      position: relative;
+      overflow-x: hidden;
+    }
+    h1, h2, h3, .mono { font-family: var(--font-d); }
+    a { text-decoration: none; color: inherit; }
+
+    /* Toast: direct child of body, clears the safe zone and sits below
+       the floating-header zone (standing rule, PR #929). */
+    #toast-container {
+      position: fixed;
+      top: calc(max(12px, env(safe-area-inset-top)) + 66px);
+      left: 50%; transform: translateX(-50%); z-index: 10000;
+      display: flex; flex-direction: column; gap: 10px; align-items: center;
+      pointer-events: none;
+    }
+    .toast {
+      background: #0A0A0A; border: 1px solid var(--green); color: #fff;
+      font-family: var(--font-d); font-size: 13px; padding: 12px 22px;
+      border-radius: 8px; box-shadow: 0 4px 20px rgba(0,0,0,0.6);
+      opacity: 0; transform: translateY(-10px); transition: all 0.3s ease;
+      pointer-events: auto; max-width: 90vw; text-align: center;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+    .toast.error { border-color: #ff4a4a; }
+
+    .ex-main {
+      max-width: 680px;
+      margin: 0 auto;
+      padding: calc(max(12px, env(safe-area-inset-top, 0px)) + 24px) 20px 140px;
+      position: relative;
+      z-index: 1;
+      animation: exFadeIn 0.5s ease-in-out forwards;
+    }
+    @keyframes exFadeIn { 0% { opacity: 0; transform: translateY(10px); } 100% { opacity: 1; transform: translateY(0); } }
+
+    .ex-title-img { display: block; width: min(430px, 100%); max-width: 100%; min-width: 0; height: auto; }
+    #exTitleFb { font-size: 34px; line-height: 1.15; background: linear-gradient(90deg, #1db31b 0%, #c9e265 100%); -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text; }
+
+    .ex-progress { margin-top: 20px; }
+    .ex-progress-text {
+      font-family: var(--font-d); font-size: 12px; letter-spacing: 2px;
+      text-transform: uppercase; color: var(--muted-2);
+    }
+    .ex-progress-text b { color: var(--green); font-weight: 700; }
+    .ex-progress-bar {
+      margin-top: 8px; height: 4px; border-radius: 2px;
+      background: rgba(255,255,255,.08); overflow: hidden;
+    }
+    #exProgressFill {
+      height: 100%; width: 0%; border-radius: 2px;
+      background: linear-gradient(90deg, var(--green), var(--green-hi));
+      box-shadow: 0 0 12px var(--green-glow);
+      transition: width 0.4s ease;
+    }
+
+    .ex-loading { text-align: center; padding: 60px 0; color: var(--text-muted); font-family: var(--font-d); font-size: 14px; }
+    .ex-loading .spinner {
+      border: 3px solid rgba(255,255,255,0.1); border-top: 3px solid var(--green);
+      border-radius: 50%; width: 36px; height: 36px;
+      animation: exSpin 1s linear infinite; margin: 0 auto 16px;
+    }
+    @keyframes exSpin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    .ex-fatal { display: none; margin-top: 24px; border: 1px solid #ff4a4a; border-radius: 12px; padding: 20px; color: #ffb4b4; font-size: 15px; }
+
+    .ex-screen { display: none; margin-top: 28px; }
+    .ex-screen.active { display: block; animation: exFadeIn 0.35s ease-in-out forwards; }
+    .ex-screen h2 { font-size: 24px; color: #fff; line-height: 1.25; }
+    .ex-lead { margin-top: 10px; font-size: 16px; color: var(--text); }
+    .ex-sub { margin-top: 8px; font-size: 14px; color: var(--muted); line-height: 1.55; }
+    .ex-note {
+      margin-top: 18px; border-left: 3px solid var(--green-border);
+      padding: 4px 0 4px 16px; font-size: 14px; color: var(--muted); line-height: 1.55;
+    }
+
+    .ex-rules { margin-top: 16px; border-top: 1px solid var(--line); }
+    .ex-rules li {
+      list-style: none; padding: 10px 0; border-bottom: 1px solid var(--line);
+      font-size: 15px; color: var(--text);
+    }
+    .ex-rules li b { color: #fff; }
+
+    /* One question per slide screen. */
+    .ex-q-lane {
+      font-family: var(--font-d); font-size: 11px; letter-spacing: 1.5px;
+      text-transform: uppercase; color: var(--green);
+    }
+    .ex-q-text { margin-top: 10px; font-size: 20px; line-height: 1.45; color: #fff; font-weight: 600; }
+    .ex-options { display: grid; grid-template-columns: 1fr; gap: 10px; margin-top: 22px; }
+    .ex-option {
+      display: flex; align-items: center; gap: 14px; width: 100%;
+      min-height: 56px; padding: 14px 16px; text-align: left;
+      background: var(--surface); border: 1px solid var(--line);
+      border-radius: 12px; color: var(--text); font-family: var(--font-b);
+      font-size: 15px; line-height: 1.45; cursor: pointer; transition: all 0.2s;
+    }
+    .ex-option:hover { border-color: var(--green-border); }
+    .ex-option .letter {
+      flex: none; width: 30px; height: 30px; border-radius: 50%;
+      border: 1px solid var(--muted-2); display: flex; align-items: center; justify-content: center;
+      font-family: var(--font-d); font-size: 13px; font-weight: 700; color: var(--text-muted);
+      transition: all 0.2s;
+    }
+    .ex-option.selected { border-color: var(--green); background: var(--green-soft); }
+    .ex-option.selected .letter { background: var(--green); border-color: var(--green); color: #000; box-shadow: 0 0 10px var(--green-glow); }
+    .ex-option.selected .opt-text { font-weight: 600; color: #fff; }
+    .ex-q-hint { margin-top: 14px; font-size: 13px; color: var(--muted-2); font-family: var(--font-d); }
+
+    /* Review grid: 40 numbered cells. */
+    .ex-review-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 8px; margin-top: 20px; }
+    .ex-cell {
+      aspect-ratio: 1; display: flex; align-items: center; justify-content: center;
+      border-radius: 10px; border: 1px solid var(--line); background: var(--surface);
+      color: var(--text-muted); font-family: var(--font-d); font-size: 14px; font-weight: 700;
+      cursor: pointer; transition: all 0.2s;
+    }
+    .ex-cell.answered { border-color: var(--green-border); color: var(--green); background: var(--green-soft); }
+    .ex-cell:hover { border-color: var(--green); }
+
+    .ex-score {
+      margin-top: 20px; border: 1px solid var(--line); border-radius: 12px;
+      padding: 22px; text-align: center; background: linear-gradient(180deg, var(--surface-2), var(--surface));
+    }
+    .ex-score .big { font-family: var(--font-d); font-size: 44px; font-weight: 700; color: #fff; line-height: 1.1; }
+    .ex-score .big.pass { color: var(--green); text-shadow: 0 0 18px var(--green-glow); }
+    .ex-score .sub { margin-top: 6px; font-size: 14px; color: var(--muted); }
+
+    .ex-btn-secondary {
+      display: inline-flex; align-items: center; justify-content: center;
+      padding: 12px 22px; border-radius: 10px; cursor: pointer;
+      background: transparent; border: 1px solid var(--green-border);
+      color: var(--green); font-family: var(--font-d); font-size: 13px;
+      font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+      transition: all 0.2s; margin-top: 16px;
+    }
+    .ex-btn-secondary:hover { border-color: var(--green); background: var(--green-soft); }
+
+    /* Sticky step navigation: Back (ghost) + primary action. */
+    .ex-nav {
+      position: fixed; left: 0; right: 0; bottom: 0; z-index: 50;
+      background: rgba(5,5,5,.88); backdrop-filter: blur(8px);
+      border-top: 1px solid var(--line);
+      padding: 12px 20px calc(12px + env(safe-area-inset-bottom, 0px));
+    }
+    .ex-nav-inner {
+      max-width: 680px; margin: 0 auto;
+      display: flex; align-items: center; gap: 12px;
+    }
+    .ex-btn-ghost {
+      flex: none; padding: 12px 20px; border-radius: 10px; cursor: pointer;
+      background: transparent; border: 1px solid rgba(255,255,255,.14);
+      color: var(--text-muted); font-family: var(--font-d); font-size: 12px;
+      font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+      transition: all 0.2s;
+    }
+    .ex-btn-ghost:hover { border-color: var(--green-border); color: var(--green); }
+    .ex-nav .sg { flex: 1; max-width: none; }
+    .ex-nav .sg:disabled { opacity: .5; cursor: not-allowed; }
+
+    /* ===== Signature button (canonical .sg, in-app size) =====
+       Chase border lives on the single primary CTA only. */
+    @property --sg-angle { syntax: '<angle>'; initial-value: 0deg; inherits: false; }
+    @keyframes sgSpin { to { --sg-angle: 360deg; } }
+    .sg {
+      position: relative;
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 100%; max-width: 340px; height: 92px;
+      border-radius: 24px;
+      border: 1px solid transparent;
+      text-decoration: none; cursor: pointer;
+      background:
+        linear-gradient(120deg, rgba(255,255,255,.10), rgba(255,255,255,0) 42%),
+        linear-gradient(165deg, rgba(141,235,0,.20) 0%, rgba(141,235,0,.07) 60%, rgba(141,235,0,.13) 100%);
+      box-shadow:
+        inset 0 1px 0 rgba(255,255,255,.09),
+        0 6px 22px rgba(141,235,0,.10);
+    }
+    .sg::before {
+      content: ''; position: absolute; inset: -0.5px; border-radius: inherit;
+      padding: 1.5px; opacity: .4; pointer-events: none;
+      background: conic-gradient(from var(--sg-angle,120deg),
+        transparent 20%, #8deb00 40%, transparent 60%, #8deb00 80%, transparent 100%);
+      -webkit-mask: linear-gradient(#000,#000) content-box, linear-gradient(#000,#000);
+      -webkit-mask-composite: xor;
+              mask: linear-gradient(#000,#000) content-box, linear-gradient(#000,#000);
+              mask-composite: exclude;
+    }
+    .sg span {
+      font-weight: 800; font-size: 22px; letter-spacing: .14em;
+      color: #8deb00; text-transform: uppercase;
+      text-shadow: 0 0 18px rgba(141,235,0,.45);
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    }
+    .sg-animated::before { animation: sgSpin 6s linear infinite; }
+    .sg-real { height: 46px; border-radius: 10px; }
+    .sg-real span { font-size: 12px; letter-spacing: .06em; }
+    @media (prefers-reduced-motion: reduce) {
+      .sg-animated::before { animation: none; }
+    }
+
+    @media (max-width: 520px) {
+      .ex-review-grid { grid-template-columns: repeat(5, 1fr); }
+    }
+  </style>
+</head>
+<body>
+  <div id="toast-container"></div>
+
+  <main class="ex-main">
+    <h1><img class="ex-title-img" src="/custom-site-titles/certification-exam.png?v=20261128a" alt="Certification" onerror="this.style.display='none';document.getElementById('exTitleFb').style.display=''"><span id="exTitleFb" style="display:none">Certification</span></h1>
+
+    <div class="ex-progress" id="exProgress" style="display:none;">
+      <div class="ex-progress-text">Question <b id="exQNow">1</b> of 40</div>
+      <div class="ex-progress-bar"><div id="exProgressFill"></div></div>
+    </div>
+
+    <div class="ex-loading" id="exLoading">
+      <div class="spinner"></div>
+      <p>Loading your signal...</p>
+    </div>
+    <div class="ex-fatal" id="exFatal">We couldn't load your account. Check your connection and refresh — your place is saved.</div>
+
+    <!-- Intro / start -->
+    <section class="ex-screen" id="exIntro" aria-label="Exam intro">
+      <h2>The certification exam</h2>
+      <p class="ex-lead">Before you teach under the Cameras Decoded name, you pass this exam. It tests camera craft and teaching others — the material in the Field Manual, angled at the instructor's chair.</p>
+      <ul class="ex-rules">
+        <li><b>40 questions</b>, one per screen, four choices each.</li>
+        <li><b>70% to pass</b> — 28 of 40 correct.</li>
+        <li><b>Two tries.</b> After two failed attempts, wait 72 hours or pay for another try.</li>
+        <li>Tap an answer to move on. You can go back and change answers before you submit.</li>
+        <li>Your attempt counts when you submit, not when you start.</li>
+      </ul>
+      <p class="ex-note" id="exAttemptsNote">No attempts used yet.</p>
+    </section>
+
+    <!-- Already passed -->
+    <section class="ex-screen" id="exPassed" aria-label="Already certified">
+      <h2>You're certified.</h2>
+      <p class="ex-lead">You passed the certification exam. Certification is once and done — no renewal.</p>
+      <div class="ex-score">
+        <div class="big pass" id="exPassedScore">—</div>
+        <div class="sub" id="exPassedWhen">Passed</div>
+      </div>
+      <p class="ex-sub">Head back to onboarding to finish your setup.</p>
+    </section>
+
+    <!-- Locked out -->
+    <section class="ex-screen" id="exLockout" aria-label="Exam locked">
+      <h2>Two tries used.</h2>
+      <p class="ex-lead">You've used both attempts. Your next free try opens 72 hours after your last attempt.</p>
+      <div class="ex-score">
+        <div class="big" id="exUnlockWhen">—</div>
+        <div class="sub">Next free attempt opens</div>
+      </div>
+      <p class="ex-note">Want to try sooner? Pay $2.99 for one extra attempt now — it unlocks as soon as the payment is verified.</p>
+      <button type="button" class="ex-btn-secondary" id="exRetakeBuy">Retake now — $2.99</button>
+      <a class="ex-btn-secondary" href="/field-manual.html">Study the Field Manual</a>
+    </section>
+
+    <!-- Question slide -->
+    <section class="ex-screen" id="exSlide" aria-label="Exam question">
+      <div class="ex-q-lane" id="exQLane">Camera craft</div>
+      <p class="ex-q-text" id="exQText"></p>
+      <div class="ex-options" id="exOptions"></div>
+      <p class="ex-q-hint">Tap an answer to continue. Back is allowed until you submit.</p>
+    </section>
+
+    <!-- Review before submit -->
+    <section class="ex-screen" id="exReview" aria-label="Review answers">
+      <h2>Review before you submit</h2>
+      <p class="ex-lead" id="exReviewCount">0 of 40 answered.</p>
+      <p class="ex-sub">Tap any number to jump back to that question. Submit unlocks when all 40 are answered.</p>
+      <div class="ex-review-grid" id="exReviewGrid"></div>
+    </section>
+
+    <!-- Result -->
+    <section class="ex-screen" id="exResult" aria-label="Exam result">
+      <h2 id="exResultTitle">Result</h2>
+      <div class="ex-score">
+        <div class="big" id="exResultScore">—</div>
+        <div class="sub" id="exResultSub">—</div>
+      </div>
+      <div id="exResultFail">
+        <p class="ex-lead">The study path is the Field Manual — work it in order, touch every dial it names, then come back.</p>
+        <p class="ex-note" id="exResultAttempts">—</p>
+        <a class="ex-btn-secondary" href="/field-manual.html">Study the Field Manual</a>
+      </div>
+      <p class="ex-sub" id="exResultPass">Certification is once and done — no renewal. Your onboarding is unlocked.</p>
+    </section>
+  </main>
+
+  <nav class="ex-nav" id="exNav" style="display:none;">
+    <div class="ex-nav-inner">
+      <button type="button" class="ex-btn-ghost" id="exBack" style="display:none;">Back</button>
+      <button type="button" class="sg sg-real sg-animated" id="exPrimary"><span id="exPrimaryLabel">Start the exam</span></button>
+    </div>
+  </nav>
+  <script>
+    /* ================================================================
+       CD INSTRUCTOR CERTIFICATION EXAM
+       Design (owner, 2026-11-28): 40 multiple-choice questions,
+       70% to pass (28/40). One question per slide screen. Two tries,
+       then a 72-hour wait or a $2.99 paid retake (the same Stripe
+       link and retakeRequests pipe as the Field Manual final exam;
+       owner approves, grant opens one attempt). Certification before payment
+       in onboarding. No fake pass: examStatus only becomes 'passed'
+       on a real submitted score of 28 or better.
+       Attempts count at SUBMIT, not at start. Back is allowed and
+       answers can be changed until submit.
+       Fields written on users/{uid} (all allowed by the canonical
+       rules' owner-update branch — no rules change needed):
+         examAttempts (number), examLastAttemptAt (timestamp),
+         examScore (number, last attempt), examStatus ('passed' on
+         pass; stays 'pending' on fail), examPassedAt (timestamp).
+       ================================================================ */
+    var EX_FIREBASE_CONFIG = {
+      apiKey: "AIzaSyB95Vx0i8W6WNfUy1N4TNQyfN5xCxQYnz8",
+      authDomain: "cameras-decoded.firebaseapp.com",
+      projectId: "cameras-decoded",
+      storageBucket: "cameras-decoded.firebasestorage.app",
+      messagingSenderId: "1088920052790",
+      appId: "1:1088920052790:web:2177c1fb31109c1fa02497",
+      measurementId: "G-YN3M01WW0B"
+    };
+
+    var EX_TOTAL = 40;
+    var EX_PASS = 28;
+    var EX_MAX_TRIES = 2;
+    var EX_LOCKOUT_MS = 72 * 60 * 60 * 1000;
+    /* Paid retake — owner's Stripe Payment Link (2026-11-28), $2.99 for
+       one extra try. Stripe returns the buyer to /retake-success.html,
+       which files retakeRequests/{uid} for owner approval — the same
+       pipe as the Field Manual final exam. */
+    var EX_RETAKE_URL = 'https://buy.stripe.com/5kQfZj91n92f3sY47s3gk04';
+    var EX_RETAKE_USD = '2.99';
+    var EX_RETAKE_TRACK = 'instructor-cert';
+
+    /* Question bank — matches ~/workspace/your_files/instructor-exam-question-bank.md.
+       a = index of the correct option. lane = display label for the slide. */
+    var EX_QUESTIONS = [
+      { lane: 'Camera craft', q: 'A cloud covers the sun mid-shoot and your frame goes dark. You need to keep your f/2.8 background blur and your 1/500 frozen motion. What changes?', o: ['Lower the ISO', 'Raise the ISO', 'Slow the shutter speed', 'Stop down the aperture'], a: 1 },
+      { lane: 'Camera craft', q: 'Handholding a 50mm lens with no stabilization, what is the slowest shutter speed the reciprocal rule allows before shake creeps in?', o: ['1/15', '1/30', '1/50', '1/250'], a: 2 },
+      { lane: 'Camera craft', q: 'Your live histogram is bunched hard against the right edge. What is happening?', o: ['Shadows are losing detail', 'Highlights are clipping to pure white', 'The image is perfectly exposed', 'White balance is off'], a: 1 },
+      { lane: 'Camera craft', q: '"Expose to the right" (ETTR) means:', o: ['Overexpose by two full stops', 'Expose as bright as possible just short of clipping, for the cleanest files — especially in RAW', 'Always shoot at +1.0 exposure compensation', 'Let the highlights clip to save the shadows'], a: 1 },
+      { lane: 'Camera craft', q: 'A student is shooting kids running at a family session. Which focus mode tracks them?', o: ['AF-S (Single)', 'AF-A (Auto)', 'AF-C (Continuous)', 'Manual focus'], a: 2 },
+      { lane: 'Camera craft', q: 'The camera keeps focusing on branches in front of your subject. Which focus area fixes it?', o: ['Wide', 'Zone', 'Small Spot / Flexible Spot', 'Multi-point'], a: 2 },
+      { lane: 'Camera craft', q: 'AF-S (Single) behavior is:', o: ['It tracks movement continuously while the button is held', 'It locks focus once on a half-press and holds it — built for stationary subjects', 'It switches between single and continuous on its own', 'It only works with Eye AF enabled'], a: 1 },
+      { lane: 'Camera craft', q: 'The strongest background blur (bokeh) comes from which combination?', o: ['f/11, standing well back, subject against a wall', 'Your lowest f-number, close to your subject, with distance between subject and background', 'f/8 with the fastest shutter speed you can dial in', 'A wide-angle lens at arm\u2019s length'], a: 1 },
+      { lane: 'Camera craft', q: 'A cyclist races past. You want the rider sharp but the wheels and street streaking with speed. The move is:', o: ['1/2000 — freeze everything solid', 'A slow shutter around 1/15 to 1/30, panning with the rider', 'Raise ISO until you can shoot 1/500', 'Switch to AF-S so focus can\u2019t drift'], a: 1 },
+      { lane: 'Camera craft', q: 'The light drops two stops. Your aperture is locked for the look and your shutter is at the freeze number your subject needs. What gives?', o: ['The aperture — the look can change', 'The shutter — a little blur is acceptable', 'The ISO — it\u2019s the servant control, there to bridge exactly this gap', 'Nothing — pack up and go home'], a: 2 },
+      { lane: 'Camera craft', q: 'Shooting handheld in low light without a tripod, the curriculum\u2019s shutter floor is:', o: ['1/15', '1/30', '1/60', '1/250'], a: 2 },
+      { lane: 'Camera craft', q: 'You\u2019re shooting a city skyline at night on a tripod. The cleanest setup is:', o: ['ISO 6400 and a fast shutter', 'A long shutter (seconds) with ISO at 100', 'f/16 and Auto ISO with no cap', 'Flash on full power'], a: 1 },
+      { lane: 'Camera craft', q: 'You\u2019re shooting video at 24fps and want natural, cinematic motion blur. The 180-degree rule says your shutter speed is:', o: ['1/24', '1/50', '1/100', '1/200'], a: 1 },
+      { lane: 'Camera craft', q: 'You want a smooth slow-motion clip of a skater. Which frame rate?', o: ['24fps', '30fps', '60fps or 120fps', 'Frame rate doesn\u2019t matter for slow motion'], a: 2 },
+      { lane: 'Camera craft', q: 'Your audio meters are bouncing at 0dB and turning red. That means:', o: ['Perfect levels', 'Clipping — the audio is permanently ruined', 'The mic is too far away', 'You should raise the gain'], a: 1 },
+      { lane: 'Camera craft', q: 'The single most effective way to improve recorded audio is:', o: ['Buy a more expensive camera', 'Move the microphone closer to the subject', 'Record in a bigger room', 'Raise the input gain'], a: 1 },
+      { lane: 'Camera craft', q: 'Your video looks grey, flat, and washed out on screen while recording in a Log picture profile. This is:', o: ['A camera malfunction', 'Normal — Log hides the data in shadows and highlights for color grading later', 'A sign the sensor is overheating', 'Caused by the wrong frame rate'], a: 1 },
+      { lane: 'Camera craft', q: 'A student complains their portrait colors look "off" and they can\u2019t edit the files much. The setting that should have changed on day one:', o: ['The beep sound', 'JPEG \u2192 RAW', 'The LCD brightness', 'The file numbering'], a: 1 },
+      { lane: 'Camera craft', q: 'For high-resolution video in 2026, the SD card rating that keeps the camera from freezing mid-recording is:', o: ['Class 4', 'U1', 'V60 or V90', 'Any card — they\u2019re all equal'], a: 2 },
+      { lane: 'Camera craft', q: 'The curriculum\u2019s recommended Auto ISO cap for a full-frame camera is:', o: ['800', '3200', '6400', '12800'], a: 3 },
+      { lane: 'Camera craft', q: 'Zebras (Highlight Alert / "blinkies") in playback tell you:', o: ['Where focus landed', 'Which areas are overexposed to pure white, so you can protect detail in skies and skin tones', 'The battery is low', 'The lens needs cleaning'], a: 1 },
+      { lane: 'Camera craft', q: 'Focus peaking does what?', o: ['Sharpens the image in post', 'Highlights the edges of what\u2019s in focus with a colored outline — invaluable for manual focus and macro', 'Detects faces and eyes', 'Stabilizes the image'], a: 1 },
+      { lane: 'Camera craft', q: 'You\u2019re shooting a portrait of a person. Subject Detection should be set to:', o: ['Animal', 'Bird', 'Human / Eye', 'Vehicle'], a: 2 },
+      { lane: 'Camera craft', q: 'The "My Menu" feature exists so you can:', o: ['Store your favorite photos', 'Bookmark the 10\u201315 settings you adjust most, instead of scrolling hundreds of pages', 'Hide settings from other users', 'Update firmware faster'], a: 1 },
+      { lane: 'Camera craft', q: 'A high-school basketball game: players moving fast, photos blurry because the camera picks a slow shutter. The mode that lets YOU lock a fast shutter while the camera handles the rest:', o: ['A / Av (Aperture Priority)', 'S / Tv (Shutter Priority)', 'P (Program)', 'Auto (green icon)'], a: 1 },
+      { lane: 'Camera craft', q: 'In Aperture Priority, you want a bright, airy portrait. The exposure compensation move is:', o: ['\u22121.0', '+0.7 to +1.0', 'Leave it at 0 — compensation breaks RAW files', 'Switch to Manual first'], a: 1 },
+      { lane: 'Teaching others', q: 'A new student storms in: "This camera is broken. I read the manual, followed every instruction, and my photos look like wax paper." Your diagnosis:', o: ['The sensor is defective — send it back', 'The Magic Button Myth — they expected the camera to do the work; they know where the buttons are but haven\u2019t learned to read the light yet', 'They bought the wrong brand', 'The lens cap was on'], a: 1 },
+      { lane: 'Teaching others', q: 'A student wants a memorized list of settings for every situation. The CD method says you\u2019re building:', o: ['A settings cheat sheet', 'An instinct — the quiet confidence that turns the camera into an extension of your eye', 'A bigger gear bag', 'A portfolio of test shots'], a: 1 },
+      { lane: 'Teaching others', q: 'A beginner asks how to work through the Field Manual. The answer:', o: ['Skip to the advanced chapters first', 'Read it in order, and touch every dial it names as you go', 'Read only the quizzes', 'Read it backwards so the hard parts come first'], a: 1 },
+      { lane: 'Teaching others', q: 'A student\u2019s photos are consistently soft. Before blaming their focus settings, the first thing you check is:', o: ['Their lens brand', 'Their shutter speed — focus gets the blame, but motion blur is often the real problem', 'Their memory card', 'Their white balance'], a: 1 },
+      { lane: 'Teaching others', q: 'Teaching composition to a beginner, the order of operations is:', o: ['Set exposure first, compose later', 'Place the viewer\u2019s eye — rule of thirds, leading lines, frame-within-a-frame — before touching a single dial', 'Shoot dead-center, crop later', 'Let the camera\u2019s auto framing decide'], a: 1 },
+      { lane: 'Teaching others', q: 'A student is paralyzed trying to set everything at once. The pro workflow you teach is one question:', o: ['"What did the camera choose?"', '"What is the most important creative choice for this shot?" — set that control first and let the other two serve it', '"What would Auto do?"', '"What\u2019s my ISO?"'], a: 1 },
+      { lane: 'Teaching others', q: 'In a dark jazz club, your student refuses to raise ISO past 800 because "grain ruins photos." Your correction:', o: ['Agree — always protect clean files', 'A sharp, grainy photo beats a clean blurry one every time; noise can be fixed in editing, a blurry dark mess cannot', 'Use the pop-up flash at full power', 'Switch to a slower shutter and trust their hands'], a: 1 },
+      { lane: 'Teaching others', q: 'Mid-shoot, your student is digging through 30 menu pages to format a card and losing shots. The setup you teach them afterward:', o: ['Memorize the entire manual', 'Put Format in My Menu or on a custom button — a pro never spends more than 3 seconds in a menu', 'Leave the camera on at all times', 'Format cards at home only'], a: 1 },
+      { lane: 'Teaching others', q: 'A student stays in Auto and expects art. The mode-dial lesson you give them:', o: ['Auto is fine if the camera is expensive', 'Auto is the "Blue Pill" — move into the Creative Zone (P, A, S, M), where the dial declares who is in control', 'Buy a faster lens', 'Shoot more and hope'], a: 1 },
+      { lane: 'Teaching others', q: 'A street-photography student asks why you\u2019d ever switch the camera to Black & White while shooting. The reason:', o: ['B&W files are smaller', 'It removes color so you can focus entirely on light, shadows, and composition', 'It makes autofocus faster', 'It hides noise completely'], a: 1 },
+      { lane: 'Teaching others', q: 'A video student wants the "cinematic look" from a Log profile but has no plan to color grade. Your advice:', o: ['Shoot Log anyway — it always looks better', 'Don\u2019t use Log — picture profiles only pay off if you grade later; otherwise you\u2019re making extra work for yourself', 'Shoot Log and add a filter on your phone', 'Log is required for 4K'], a: 1 },
+      { lane: 'Teaching others', q: 'A brand-new owner is overwhelmed by the menu labyrinth on night one. The first-evening assignment:', o: ['Change every setting to the recommended values immediately', 'Browse every menu tab with a charged battery, change nothing yet — just learn the landscape', 'Factory-reset the camera', 'Read the PDF manual cover to cover'], a: 1 },
+      { lane: 'Teaching others', q: 'During a client interview your student\u2019s audio meters are pinned in the red. You tell them:', o: ['Louder is better — keep going', 'Bring levels down toward \u221212dB; clipping at 0dB is permanently ruined and can\u2019t be fixed later', 'Move the mic farther away to reduce volume', 'Fix it in editing'], a: 1 },
+      { lane: 'Teaching others', q: 'A student asks what makes mirrorless different for learning exposure. The answer from the curriculum:', o: ['Bigger sensors', 'The EVF shows your exposure settings\u2019 effect in real time — what you see is exactly what the final photo will look like, no test shot needed', 'More megapixels', 'Cheaper lenses'], a: 1 }
+    ];
+
+    /* Shuffle each question's options once per session so the correct
+       answer never sits in a predictable slot. The bank above is the
+       content of record; the deck is what the slides render. */
+    function exShuffle(arr) {
+      var a = arr.slice();
+      for (var i = a.length - 1; i > 0; i--) {
+        var j = Math.floor(Math.random() * (i + 1));
+        var t = a[i]; a[i] = a[j]; a[j] = t;
+      }
+      return a;
+    }
+    var exDeck = EX_QUESTIONS.map(function(q) {
+      var order = exShuffle([0, 1, 2, 3]);
+      return {
+        lane: q.lane,
+        q: q.q,
+        o: order.map(function(i) { return q.o[i]; }),
+        a: order.indexOf(q.a)
+      };
+    });
+    window.__exDeck = exDeck;
+
+    var exAuth = null, exDb = null, exUser = null, exData = {};
+    var exScreen = 'loading'; // loading | intro | passed | lockout | slide | review | result
+    var exQ = 0;              // current question index (0-based)
+    var exAnswers = [];       // chosen option index per question, -1 = unanswered
+    var exBusy = false;
+    var exAdvanceTimer = null;
+    var exAttempts = 0;
+    var exGrant = false;      // an approved paid retake opened this attempt
+    for (var _i = 0; _i < EX_TOTAL; _i++) exAnswers.push(-1);
+
+    /* Send the buyer to Stripe. The stash tells /retake-success.html
+       which exam this purchase unlocks. */
+    function exBuyRetake() {
+      try { localStorage.setItem('pending_exam_retake', EX_RETAKE_TRACK); } catch (e) {}
+      window.location.href = EX_RETAKE_URL;
+    }
+
+    function exToast(message, type) {
+      var container = document.getElementById('toast-container');
+      if (!container) return;
+      var toast = document.createElement('div');
+      toast.className = 'toast' + (type === 'error' ? ' error' : '');
+      toast.textContent = message;
+      container.appendChild(toast);
+      requestAnimationFrame(function() { toast.classList.add('show'); });
+      setTimeout(function() {
+        toast.classList.remove('show');
+        setTimeout(function() { toast.remove(); }, 300);
+      }, 4000);
+    }
+
+    function exFatal() {
+      document.getElementById('exLoading').style.display = 'none';
+      document.getElementById('exFatal').style.display = 'block';
+    }
+
+    /* Firestore timestamps arrive as Timestamp objects; the harness fake
+       stores plain values. Normalize everything to epoch millis. */
+    function exToMillis(v) {
+      if (v === null || v === undefined) return null;
+      if (typeof v === 'number') return v;
+      if (typeof v.toMillis === 'function') return v.toMillis();
+      if (typeof v.toDate === 'function') return v.toDate().getTime();
+      if (typeof v.seconds === 'number') return v.seconds * 1000;
+      if (v.__ts) return Date.now(); // server-timestamp sentinel just written
+      return null;
+    }
+
+    function exFmtDate(ms) {
+      if (!ms) return '—';
+      var d = new Date(ms);
+      return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) +
+        ' at ' + d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    }
+
+    function exSave(data) {
+      data.updatedAt = firebase.firestore.FieldValue.serverTimestamp();
+      return exDb.collection('users').doc(exUser.uid).set(data, { merge: true });
+    }
+
+    function exShow(screen) {
+      exScreen = screen;
+      var map = { intro: 'exIntro', passed: 'exPassed', lockout: 'exLockout', slide: 'exSlide', review: 'exReview', result: 'exResult' };
+      for (var k in map) {
+        document.getElementById(map[k]).classList.toggle('active', k === screen);
+      }
+      document.getElementById('exProgress').style.display = (screen === 'slide' || screen === 'review') ? '' : 'none';
+      document.getElementById('exNav').style.display = '';
+      var back = document.getElementById('exBack');
+      var primary = document.getElementById('exPrimary');
+      var label = document.getElementById('exPrimaryLabel');
+      back.style.display = 'none';
+      primary.disabled = false;
+      if (screen === 'intro') {
+        label.textContent = 'Start the exam';
+      } else if (screen === 'passed') {
+        label.textContent = 'Back to onboarding';
+      } else if (screen === 'lockout') {
+        label.textContent = 'Back to onboarding';
+      } else if (screen === 'slide') {
+        back.style.display = exQ > 0 ? '' : 'none';
+        label.textContent = exQ === EX_TOTAL - 1 ? 'Review answers' : 'Next';
+        primary.disabled = exAnswers[exQ] < 0;
+      } else if (screen === 'review') {
+        back.style.display = '';
+        label.textContent = 'Submit exam';
+        primary.disabled = exAnsweredCount() < EX_TOTAL;
+      } else if (screen === 'result') {
+        label.textContent = 'Back to onboarding';
+      }
+      window.scrollTo(0, 0);
+    }
+
+    function exAnsweredCount() {
+      var n = 0;
+      for (var i = 0; i < EX_TOTAL; i++) if (exAnswers[i] >= 0) n++;
+      return n;
+    }
+
+    function exRenderSlide() {
+      var q = exDeck[exQ];
+      document.getElementById('exQNow').textContent = exQ + 1;
+      document.getElementById('exProgressFill').style.width = ((exQ + 1) / EX_TOTAL * 100) + '%';
+      document.getElementById('exQLane').textContent = q.lane;
+      document.getElementById('exQText').textContent = q.q;
+      var wrap = document.getElementById('exOptions');
+      wrap.innerHTML = '';
+      var letters = ['A', 'B', 'C', 'D'];
+      q.o.forEach(function(text, idx) {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'ex-option' + (exAnswers[exQ] === idx ? ' selected' : '');
+        btn.setAttribute('aria-pressed', exAnswers[exQ] === idx ? 'true' : 'false');
+        btn.setAttribute('data-opt', idx);
+        var letter = document.createElement('span');
+        letter.className = 'letter';
+        letter.textContent = letters[idx];
+        var span = document.createElement('span');
+        span.className = 'opt-text';
+        span.textContent = text;
+        btn.appendChild(letter);
+        btn.appendChild(span);
+        btn.addEventListener('click', function() { exChoose(idx); });
+        wrap.appendChild(btn);
+      });
+    }
+
+    function exChoose(idx) {
+      if (exBusy) return;
+      exAnswers[exQ] = idx;
+      var btns = document.querySelectorAll('.ex-option');
+      for (var i = 0; i < btns.length; i++) {
+        var on = parseInt(btns[i].getAttribute('data-opt'), 10) === idx;
+        btns[i].classList.toggle('selected', on);
+        btns[i].setAttribute('aria-pressed', on ? 'true' : 'false');
+      }
+      document.getElementById('exPrimary').disabled = false;
+      /* Tap an answer to move on — brief beat so the choice registers. */
+      if (exAdvanceTimer) clearTimeout(exAdvanceTimer);
+      exAdvanceTimer = setTimeout(function() { exAdvanceTimer = null; exNext(); }, 280);
+    }
+
+    function exNext() {
+      if (exScreen !== 'slide' || exAnswers[exQ] < 0) return;
+      if (exQ < EX_TOTAL - 1) {
+        exQ++;
+        exRenderSlide();
+        exShow('slide');
+      } else {
+        exRenderReview();
+        exShow('review');
+      }
+    }
+
+    function exRenderReview() {
+      document.getElementById('exProgressFill').style.width = '100%';
+      document.getElementById('exReviewCount').textContent = exAnsweredCount() + ' of ' + EX_TOTAL + ' answered.';
+      var grid = document.getElementById('exReviewGrid');
+      grid.innerHTML = '';
+      for (var i = 0; i < EX_TOTAL; i++) {
+        (function(idx) {
+          var cell = document.createElement('button');
+          cell.type = 'button';
+          cell.className = 'ex-cell' + (exAnswers[idx] >= 0 ? ' answered' : '');
+          cell.textContent = idx + 1;
+          cell.setAttribute('data-q', idx);
+          cell.setAttribute('aria-label', 'Question ' + (idx + 1) + (exAnswers[idx] >= 0 ? ', answered' : ', unanswered'));
+          cell.addEventListener('click', function() {
+            exQ = idx;
+            exRenderSlide();
+            exShow('slide');
+          });
+          grid.appendChild(cell);
+        })(i);
+      }
+    }
+
+    function exSubmit() {
+      if (exBusy) return;
+      if (exAnsweredCount() < EX_TOTAL) {
+        exToast('Answer all 40 questions before submitting.', 'error');
+        return;
+      }
+      var score = 0;
+      for (var i = 0; i < EX_TOTAL; i++) {
+        if (exAnswers[i] === exDeck[i].a) score++;
+      }
+      var passed = score >= EX_PASS;
+      var attempts = exAttempts + 1;
+      var payload = {
+        examAttempts: attempts,
+        examLastAttemptAt: firebase.firestore.FieldValue.serverTimestamp(),
+        examScore: score
+      };
+      if (passed) {
+        payload.examStatus = 'passed';
+        payload.examPassedAt = firebase.firestore.FieldValue.serverTimestamp();
+      }
+      exBusy = true;
+      document.getElementById('exPrimary').disabled = true;
+      exSave(payload).then(function() {
+        /* Consume the paid-retake grant that opened this attempt. */
+        if (exGrant) {
+          exGrant = false;
+          exDb.collection('retakeRequests').doc(exUser.uid)
+            .set({ usedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true })
+            .catch(function() {});
+        }
+        exBusy = false;
+        exAttempts = attempts;
+        Object.assign(exData, payload);
+        exRenderResult(score, passed);
+        exShow('result');
+      }).catch(function(err) {
+        exBusy = false;
+        document.getElementById('exPrimary').disabled = false;
+        exToast('Error: ' + err.message, 'error');
+      });
+    }
+
+    function exRenderResult(score, passed) {
+      var pct = Math.round(score / EX_TOTAL * 100);
+      document.getElementById('exResultTitle').textContent = passed ? 'You passed. You\u2019re certified.' : 'Not yet.';
+      var big = document.getElementById('exResultScore');
+      big.textContent = score + ' / ' + EX_TOTAL;
+      big.classList.toggle('pass', passed);
+      document.getElementById('exResultSub').textContent = pct + '% — pass mark is 70% (28 of 40).';
+      document.getElementById('exResultFail').style.display = passed ? 'none' : '';
+      document.getElementById('exResultPass').style.display = passed ? '' : 'none';
+      if (!passed) {
+        var left = EX_MAX_TRIES - exAttempts;
+        var note = document.getElementById('exResultAttempts');
+        if (left > 0) {
+          note.textContent = 'Attempts used: ' + exAttempts + ' of ' + EX_MAX_TRIES + '. You have ' + left + (left === 1 ? ' try' : ' tries') + ' left before the 72-hour wait.';
+        } else {
+          note.textContent = 'Attempts used: ' + exAttempts + ' of ' + EX_MAX_TRIES + '. Your next free try opens 72 hours from now — or pay $' + EX_RETAKE_USD + ' for another try now.';
+        }
+      }
+    }
+
+    function exPrimaryAction() {
+      if (exBusy) return;
+      if (exScreen === 'intro') {
+        exQ = 0;
+        exRenderSlide();
+        exShow('slide');
+      } else if (exScreen === 'slide') {
+        if (exAdvanceTimer) { clearTimeout(exAdvanceTimer); exAdvanceTimer = null; }
+        exNext();
+      } else if (exScreen === 'review') {
+        exSubmit();
+      } else {
+        window.location.href = 'instructor-onboarding.html';
+      }
+    }
+
+    function exBackAction() {
+      if (exBusy) return;
+      if (exAdvanceTimer) { clearTimeout(exAdvanceTimer); exAdvanceTimer = null; }
+      if (exScreen === 'slide' && exQ > 0) {
+        exQ--;
+        exRenderSlide();
+        exShow('slide');
+      } else if (exScreen === 'review') {
+        exQ = EX_TOTAL - 1;
+        exRenderSlide();
+        exShow('slide');
+      }
+    }
+
+    function exGate(d) {
+      /* A paid retake approved after the last attempt opens one try
+         inside the 72-hour window. */
+      exDb.collection('retakeRequests').doc(exUser.uid).get().then(function(snap) {
+        exGateWith(d, snap.exists ? (snap.data() || {}) : null);
+      }).catch(function() { exGateWith(d, null); });
+    }
+
+    function exGateWith(d, req) {
+      exAttempts = parseInt(d.examAttempts, 10) || 0;
+      if (d.examStatus === 'passed') {
+        var score = (typeof d.examScore === 'number') ? d.examScore + ' / ' + EX_TOTAL : 'Passed';
+        document.getElementById('exPassedScore').textContent = score;
+        var when = exToMillis(d.examPassedAt);
+        document.getElementById('exPassedWhen').textContent = when ? ('Passed ' + exFmtDate(when)) : 'Passed';
+        exShow('passed');
+        return;
+      }
+      var lastMs = exToMillis(d.examLastAttemptAt);
+      var grantedMs = req ? exToMillis(req.grantedAt) : null;
+      var usedMs = req ? exToMillis(req.usedAt) : null;
+      var grantLive = !!(req && req.status === 'approved' && req.trackId === EX_RETAKE_TRACK &&
+        grantedMs && lastMs && grantedMs > lastMs && (!usedMs || usedMs < grantedMs));
+      if (exAttempts >= EX_MAX_TRIES && lastMs && (Date.now() - lastMs) < EX_LOCKOUT_MS && !grantLive) {
+        document.getElementById('exUnlockWhen').textContent = exFmtDate(lastMs + EX_LOCKOUT_MS);
+        exShow('lockout');
+        return;
+      }
+      exGrant = grantLive;
+      var note = document.getElementById('exAttemptsNote');
+      if (grantLive) {
+        note.textContent = 'Your paid retake is live — one attempt. Make it count.';
+      } else if (exAttempts === 0) {
+        note.textContent = 'No attempts used yet. You get two tries before the 72-hour wait.';
+      } else if (exAttempts < EX_MAX_TRIES) {
+        note.textContent = 'Attempts used: ' + exAttempts + ' of ' + EX_MAX_TRIES + '. One try left before the 72-hour wait.';
+      } else {
+        note.textContent = 'Your 72-hour wait is over. This attempt is open.';
+      }
+      exShow('intro');
+    }
+
+    function exInit() {
+      if (typeof firebase === 'undefined' || !firebase.auth || !firebase.firestore) {
+        exFatal();
+        return;
+      }
+      if (!firebase.apps.length) firebase.initializeApp(EX_FIREBASE_CONFIG);
+      exAuth = firebase.auth();
+      exDb = firebase.firestore();
+      document.getElementById('exPrimary').addEventListener('click', exPrimaryAction);
+      document.getElementById('exBack').addEventListener('click', exBackAction);
+      document.getElementById('exRetakeBuy').addEventListener('click', exBuyRetake);
+      exAuth.onAuthStateChanged(function(user) {
+        if (!user) { window.location.href = 'login.html'; return; }
+        exUser = user;
+        exDb.collection('users').doc(user.uid).get().then(function(doc) {
+          if (!doc.exists) { window.location.href = 'instructor-onboarding.html'; return; }
+          var d = doc.data() || {};
+          if (d.role && d.role !== 'Instructor') { window.location.href = 'instructor-onboarding.html'; return; }
+          exData = d;
+          document.getElementById('exLoading').style.display = 'none';
+          exGate(d);
+        }).catch(function() { exFatal(); });
+      });
+    }
+
+    exInit();
+  </script>
+</body>
+</html>

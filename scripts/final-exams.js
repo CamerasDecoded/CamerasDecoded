@@ -586,20 +586,31 @@ window.CDFinalExams = (function () {
     }
   }
 
-  /* Called by /retake-success.html after the buyer returns from Stripe. */
+  /* Called by /retake-success.html after the buyer returns from Stripe.
+     The buyer page stashes which exam the purchase is for in
+     localStorage ('pending_exam_retake') before sending them to Stripe —
+     the Field Manual final ('camera-confidence') or the instructor
+     certification exam ('instructor-cert'). Same $2.99 link, same pipe. */
   async function requestRetake() {
     var u = user(), d = db();
     if (!u || !d) throw new Error('Sign in required');
+    var track = TRACK;
+    try {
+      var stashed = localStorage.getItem('pending_exam_retake');
+      if (stashed) track = stashed;
+    } catch (e) {}
     var ref = d.collection('retakeRequests').doc(u.uid);
     var existing = null;
     try { existing = (await ref.get()).data() || null; } catch (e) {}
-    if (existing && existing.status === 'approved' && !existing.usedAt) return existing;
+    if (existing && existing.status === 'approved' && !existing.usedAt && existing.trackId === track) return existing;
     var payload = {
       uid: u.uid,
       email: u.email || null,
-      trackId: TRACK,
+      trackId: track,
       amountUsd: RETAKE_USD,
       status: 'pending',
+      usedAt: null,
+      grantedAt: null,
       createdAt: (window.firebase && firebase.firestore.FieldValue)
         ? firebase.firestore.FieldValue.serverTimestamp() : new Date()
     };
