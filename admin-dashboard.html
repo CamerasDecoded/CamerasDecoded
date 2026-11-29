@@ -676,6 +676,17 @@
       </div>
     </div>
 
+    <!-- PARTNER APPLICATIONS (partner-signup applications awaiting review) -->
+    <div class="notif-panel" id="partnerApplicationsPanel">
+      <div class="panel-header">
+        <h3><i class="fas fa-file-lines"></i> Partner Applications <span id="paCount" class="pro-req-count" hidden></span></h3>
+        <span style="font-size:12px; color:var(--text-muted);">Approve to create the partner tenant · decline creates nothing</span>
+      </div>
+      <div id="paList" class="bc-list" aria-live="polite">
+        <p class="bc-empty">Loading applications…</p>
+      </div>
+    </div>
+
     <!-- PARTNER TENANTS (seat pilot: create tenant record + join code) -->
     <div class="notif-panel" id="partnerTenantsPanel">
       <div class="panel-header">
@@ -1392,27 +1403,21 @@
       }
     }
 
-    async function createPartnerTenant() {
-      var btn = document.getElementById('ptCreate');
-      var ownerUid = (document.getElementById('ptOwnerUid').value || '').trim();
-      var company = (document.getElementById('ptCompany').value || '').trim();
-      var tier = document.getElementById('ptTier').value;
-      var mode = document.getElementById('ptMode').value;
-      var billing = document.getElementById('ptBilling').value;
-      if (!ownerUid || !company) { cdToast('Owner UID and company name are required.', 'error'); return; }
-      if (btn) { btn.disabled = true; btn.textContent = 'Creating…'; }
-      try {
+    /* The one tenant-creation batch, shared by the create panel below
+       and the Partner Applications approve action. extraUserPatch rides
+       in the same users-doc update (the approve action uses it to mark
+       the application approved in the same write). Throws plain Errors;
+       callers toast them. */
+    async function ptCreateTenant(ownerUid, company, tier, mode, billing, extraUserPatch) {
         var ownerSnap = await db.collection('users').doc(ownerUid).get();
         if (!ownerSnap.exists) {
-          cdToast('No account with that UID. The partner owner signs up first (partner-signup), then you create the tenant.', 'error');
-          return;
+          throw new Error('No account with that UID. The partner owner signs up first (partner-signup), then you create the tenant.');
         }
         var ownerData = ownerSnap.data() || {};
         var partnerId = ownerData.partnerId || ptGenPartnerId();
         var existing = await db.collection('partners').doc(partnerId).get();
         if (existing.exists) {
-          cdToast('A tenant record already exists for ' + partnerId + '. Nothing overwritten.', 'error');
-          return;
+          throw new Error('A tenant record already exists for ' + partnerId + '. Nothing overwritten.');
         }
         var t = PT_TIERS[tier] || PT_TIERS.signal;
         var joinCode = ptGenJoinCode();
@@ -1467,18 +1472,173 @@
           role: 'owner',
           joinedAt: firebase.firestore.FieldValue.serverTimestamp()
         });
-        batch.update(db.collection('users').doc(ownerUid), {
+        var userPatch = {
           partnerId: partnerId,
           partnerRole: 'partner_admin',
           role: 'Partner'
-        });
+        };
+        if (extraUserPatch) {
+          Object.keys(extraUserPatch).forEach(function (k) { userPatch[k] = extraUserPatch[k]; });
+        }
+        batch.update(db.collection('users').doc(ownerUid), userPatch);
         await batch.commit();
-        cdToast('Partner tenant created: ' + partnerId + ' · join code ' + joinCode, 'success');
+        return { partnerId: partnerId, joinCode: joinCode };
+    }
+
+    async function createPartnerTenant() {
+      var btn = document.getElementById('ptCreate');
+      var ownerUid = (document.getElementById('ptOwnerUid').value || '').trim();
+      var company = (document.getElementById('ptCompany').value || '').trim();
+      var tier = document.getElementById('ptTier').value;
+      var mode = document.getElementById('ptMode').value;
+      var billing = document.getElementById('ptBilling').value;
+      if (!ownerUid || !company) { cdToast('Owner UID and company name are required.', 'error'); return; }
+      if (btn) { btn.disabled = true; btn.textContent = 'Creating…'; }
+      try {
+        var result = await ptCreateTenant(ownerUid, company, tier, mode, billing, null);
+        cdToast('Partner tenant created: ' + result.partnerId + ' · join code ' + result.joinCode, 'success');
         loadPartnerTenants();
       } catch (e) {
         cdToast(e.message || 'Create failed', 'error');
       } finally {
         if (btn) { btn.disabled = false; btn.textContent = 'Create partner tenant'; }
+      }
+    }
+
+    /* ---------------- partner applications ----------------
+       partner-signup writes a pending partnerApplication record on the
+       applicant's users doc (an application, not a grant). Approve
+       runs the same ptCreateTenant batch as the create panel, with
+       the application marked approved in the same write. Decline
+       marks it declined and creates nothing. Both re-read the doc
+       first, so an already-handled application can't be acted on
+       twice, and approve refuses when a tenant already exists for
+       the owner. */
+    var paUnsub = null;
+    function loadPartnerApplications() {
+      try { if (paUnsub) paUnsub(); } catch (e) {}
+      paUnsub = db.collection('users').where('partnerApplication.status', '==', 'pending').limit(50)
+        .onSnapshot(renderPartnerApplications, function (err) {
+          console.error('Partner applications listener error:', err);
+          var list = document.getElementById('paList');
+          if (list) list.innerHTML = '<p class="bc-empty">Could not load applications.</p>';
+        });
+    }
+    function paTierLabel(tier) {
+      if (tier === 'signal') return 'Signal — 100 seats';
+      if (tier === 'operator') return 'Operator — 300 seats';
+      if (tier === 'enterprise') return 'Enterprise — unlimited';
+      return tier || '—';
+    }
+    function paAppliedMs(app) {
+      try {
+        if (app.appliedAt && app.appliedAt.toMillis) return app.appliedAt.toMillis();
+        if (app.appliedAt && app.appliedAt.toDate) return app.appliedAt.toDate().getTime();
+      } catch (e) {}
+      return 0;
+    }
+    function renderPartnerApplications(snap) {
+      var list = document.getElementById('paList');
+      var count = document.getElementById('paCount');
+      if (!list) return;
+      var docs = [];
+      snap.forEach(function (d) { docs.push(d); });
+      docs.sort(function (a, b) {
+        return paAppliedMs((b.data() || {}).partnerApplication || {}) - paAppliedMs((a.data() || {}).partnerApplication || {});
+      });
+      if (count) {
+        count.hidden = docs.length === 0;
+        count.textContent = docs.length;
+      }
+      if (!docs.length) {
+        list.innerHTML = '<p class="bc-empty">No pending partner applications. They land here from partner-signup.</p>';
+        return;
+      }
+      list.innerHTML = '';
+      docs.forEach(function (d) {
+        var u = d.data() || {};
+        var app = u.partnerApplication || {};
+        var item = document.createElement('div');
+        item.className = 'pro-req-item';
+        var when = '';
+        try { if (app.appliedAt && app.appliedAt.toDate) when = app.appliedAt.toDate().toLocaleString(); } catch (e) {}
+        item.innerHTML =
+          '<div class="pro-req-main">' +
+            '<div class="pro-req-email"></div>' +
+            '<div class="pro-req-meta"><span></span><span></span><span></span></div>' +
+          '</div>' +
+          '<div class="pro-req-actions">' +
+            '<button class="btn-approve">Approve</button>' +
+            '<button class="btn-decline">Decline</button>' +
+          '</div>';
+        item.querySelector('.pro-req-email').textContent =
+          (app.companyName || u.companyName || '—') + ' · ' + paTierLabel(app.requestedTier);
+        var meta = item.querySelectorAll('.pro-req-meta span');
+        meta[0].textContent = 'Applicant: ' + (u.displayName || u.username || u.email || d.id);
+        meta[1].textContent = 'Billing: ' + (app.billingInterval || 'monthly');
+        meta[2].textContent = when;
+        var approveBtn = item.querySelector('.btn-approve');
+        var declineBtn = item.querySelector('.btn-decline');
+        approveBtn.addEventListener('click', function () { approvePartnerApplication(d.id, approveBtn, declineBtn); });
+        declineBtn.addEventListener('click', function () { declinePartnerApplication(d.id, approveBtn, declineBtn); });
+        list.appendChild(item);
+      });
+    }
+    async function approvePartnerApplication(uid, approveBtn, declineBtn) {
+      approveBtn.disabled = true; declineBtn.disabled = true;
+      approveBtn.textContent = 'Approving…';
+      try {
+        var userRef = db.collection('users').doc(uid);
+        var snap = await userRef.get();
+        if (!snap.exists) throw new Error('Applicant account not found.');
+        var u = snap.data() || {};
+        var app = u.partnerApplication || {};
+        if (app.status !== 'pending') {
+          throw new Error('This application was already ' + (app.status || 'handled') + '. Nothing changed.');
+        }
+        var company = (app.companyName || u.companyName || '').trim();
+        if (!company) throw new Error('Application has no company name.');
+        var tier = PT_TIERS[app.requestedTier] ? app.requestedTier : 'signal';
+        var billing = app.billingInterval === 'annual' ? 'annual' : 'monthly';
+        var owned = await db.collection('partners').where('ownerUid', '==', uid).limit(1).get();
+        var ownedId = null;
+        owned.forEach(function (d) { ownedId = d.id; });
+        if (ownedId) {
+          throw new Error('A tenant record already exists for this partner (' + ownedId + '). Nothing created.');
+        }
+        var result = await ptCreateTenant(uid, company, tier, 'shared', billing, {
+          'partnerApplication.status': 'approved',
+          'partnerApplication.approvedAt': firebase.firestore.FieldValue.serverTimestamp(),
+          'partnerApplication.approvedBy': currentUser ? currentUser.uid : null
+        });
+        loadPartnerTenants();
+        cdToast('Application approved · partner tenant created: ' + result.partnerId + ' · join code ' + result.joinCode, 'success');
+      } catch (e) {
+        approveBtn.disabled = false; declineBtn.disabled = false;
+        approveBtn.textContent = 'Approve';
+        cdToast(e.message || 'Approval failed', 'error');
+      }
+    }
+    async function declinePartnerApplication(uid, approveBtn, declineBtn) {
+      if (!confirm('Decline this partner application? No tenant is created.')) return;
+      approveBtn.disabled = true; declineBtn.disabled = true;
+      try {
+        var userRef = db.collection('users').doc(uid);
+        var snap = await userRef.get();
+        if (!snap.exists) throw new Error('Applicant account not found.');
+        var app = (snap.data() || {}).partnerApplication || {};
+        if (app.status !== 'pending') {
+          throw new Error('This application was already ' + (app.status || 'handled') + '. Nothing changed.');
+        }
+        await userRef.update({
+          'partnerApplication.status': 'declined',
+          'partnerApplication.declinedAt': firebase.firestore.FieldValue.serverTimestamp(),
+          'partnerApplication.declinedBy': currentUser ? currentUser.uid : null
+        });
+        cdToast('Application declined', 'success');
+      } catch (e) {
+        approveBtn.disabled = false; declineBtn.disabled = false;
+        cdToast(e.message || 'Decline failed', 'error');
       }
     }
 
@@ -2178,6 +2338,7 @@
         loadAndListenAnnouncement();
         loadBroadcasts();
         loadProRequests();
+        loadPartnerApplications();
         loadPartnerTenants();
         loadPartnerSeatRequests();
         loadWallClaims();
