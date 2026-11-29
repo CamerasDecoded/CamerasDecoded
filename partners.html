@@ -202,7 +202,8 @@
     /* ===== White-label mock =====
        One platform wearing the partner's brand. Every control writes ONE
        tenant-config field — partner.name, partner.tagline, partner.logoUrl,
-       partner.fontPairing, partner.colors.primary/accent/background/nameText,
+       partner.bannerUrl, partner.fontPairing,
+       partner.colors.primary/accent/background/nameText,
        partner.town, partner.mode — and the frame renders from that config.
        A new partner = one config record, zero new code. */
     .pv-mock-wrap { margin-top: 22px; }
@@ -255,6 +256,10 @@
     .pv-phone-logo {
       display: none; width: 44px; height: 44px; object-fit: contain;
       margin: 0 auto 8px; border-radius: 10px;
+    }
+    .pv-phone-banner {
+      display: none; width: 100%; height: 64px; object-fit: cover;
+      border-radius: 10px; margin: 0 0 10px;
     }
     .pv-phone-mono {
       width: 44px; height: 44px; margin: 0 auto 8px; border-radius: 12px;
@@ -949,6 +954,7 @@
             <div class="pv-phone-stage" id="pvPhoneStage">
             <div class="pv-phone" id="pvPhone" role="group" aria-label="Preview mock of a partner-branded Cameras Decoded app">
               <div class="pv-phone-head">
+                <img class="pv-phone-banner" id="pvMockBanner" alt="">
                 <img class="pv-phone-logo" id="pvMockLogo" alt="">
                 <div class="pv-phone-mono" id="pvMockMono" aria-hidden="true">Y</div>
                 <div class="pv-phone-brand" id="pvMockBrand">Your Studio</div>
@@ -1094,6 +1100,14 @@
               </div>
               <input type="file" id="pvLogoInput" accept="image/*" hidden>
               <p class="pv-logo-note">Preview only — the image never leaves your browser.</p>
+              <span class="pv-field-label" style="margin-top:14px;">Banner</span>
+              <div class="pv-logo-row">
+                <label class="pv-logo-btn" for="pvBannerInput">Upload banner</label>
+                <img class="pv-logo-thumb" id="pvBannerThumb" alt="">
+                <button type="button" class="pv-logo-clear" id="pvBannerClear">Remove</button>
+              </div>
+              <input type="file" id="pvBannerInput" accept="image/*" hidden>
+              <p class="pv-logo-note">Your cover photo — it tops your join page and your dashboard header.</p>
             </div>
             <div data-group="type">
               <span class="pv-field-label">Type pairing</span>
@@ -1289,7 +1303,8 @@
   <script>
     /* White-label mock: one platform wearing the partner's brand.
        Every control writes ONE tenant-config field on `partner` below —
-       partner.name, partner.tagline, partner.logoUrl, partner.fontPairing,
+       partner.name, partner.tagline, partner.logoUrl, partner.bannerUrl,
+       partner.fontPairing,
        partner.colors.primary/accent/background/nameText, partner.town, partner.mode —
        and renderMock() paints the frame from that config. That is the
        scaling proof: a new partner is one config record, zero new code.
@@ -1299,6 +1314,7 @@
         name: 'Your Studio',
         tagline: 'Learn. Prove it nightly.',
         logoUrl: '',
+        bannerUrl: '',
         fontPairing: 'signal',
         colors: { primary: '#8deb00', accent: '#8deb00', background: '#08080a', nameText: '' },
         town: 'Your Town',
@@ -1316,6 +1332,7 @@
       var tag = document.getElementById('pvMockTag');
       var mono = document.getElementById('pvMockMono');
       var logo = document.getElementById('pvMockLogo');
+      var banner = document.getElementById('pvMockBanner');
       var ask = document.getElementById('pvMockAsk');
       var src = document.getElementById('pvMockSrc');
       var arenaKicker = document.getElementById('pvArenaKicker');
@@ -1385,6 +1402,15 @@
             logo.removeAttribute('src');
             logo.style.display = 'none';
             mono.style.display = 'flex';
+          }
+        }
+        if (banner) {
+          if (partner.bannerUrl) {
+            banner.src = partner.bannerUrl;
+            banner.style.display = 'block';
+          } else {
+            banner.removeAttribute('src');
+            banner.style.display = 'none';
           }
         }
         if (ask) ask.textContent = "Answered from " + name + "'s enrollment information, labeled by source.";
@@ -1473,6 +1499,31 @@
       if (logoClear) logoClear.addEventListener('click', function () {
         if (logoInput) logoInput.value = '';
         setLogo('');
+      });
+
+      /* partner.bannerUrl — object URL only, same as the logo. */
+      var bannerInput = document.getElementById('pvBannerInput');
+      var bannerThumb = document.getElementById('pvBannerThumb');
+      var bannerClear = document.getElementById('pvBannerClear');
+      var bannerObjectUrl = '';
+      function setBanner(url) {
+        if (bannerObjectUrl) URL.revokeObjectURL(bannerObjectUrl);
+        bannerObjectUrl = url;
+        partner.bannerUrl = url;
+        if (bannerThumb) {
+          if (url) { bannerThumb.src = url; bannerThumb.style.display = 'block'; }
+          else { bannerThumb.removeAttribute('src'); bannerThumb.style.display = 'none'; }
+        }
+        if (bannerClear) bannerClear.style.display = url ? 'inline-block' : 'none';
+        renderMock();
+      }
+      if (bannerInput) bannerInput.addEventListener('change', function () {
+        var file = bannerInput.files && bannerInput.files[0];
+        if (file) setBanner(URL.createObjectURL(file));
+      });
+      if (bannerClear) bannerClear.addEventListener('click', function () {
+        if (bannerInput) bannerInput.value = '';
+        setBanner('');
       });
 
       /* partner.fontPairing */
