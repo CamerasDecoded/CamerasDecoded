@@ -348,7 +348,7 @@
     if (document.querySelector('script[src*="partner-seats.js"]')) return;
     if (window.CDPartner) return;
     const script = document.createElement('script');
-    script.src = '/scripts/partner-seats.js?v=20261127a';
+    script.src = '/scripts/partner-seats.js?v=20261128a';
     document.body.appendChild(script);
   }
 

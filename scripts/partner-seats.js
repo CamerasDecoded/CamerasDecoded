@@ -98,7 +98,10 @@
               }
               return { ok: true, reason: 'already-member', partnerId: partnerId, partner: p };
             }
-            if (p.joinEnabled === false || p.status === 'suspended' || p.status === 'closed') {
+            // Frozen (payment grace) and suspended tenants take no new
+            // claims. Existing members already returned above, so
+            // their seats keep resolving while the tenant is frozen.
+            if (p.joinEnabled === false || p.status === 'frozen' || p.status === 'suspended' || p.status === 'closed') {
               return { ok: false, reason: 'closed', partnerId: partnerId, partner: p };
             }
             // One partner seat per user (plan §11.11): a live seat with
@@ -272,6 +275,9 @@
           return db.collection('partners').doc(partnerId).get().then(function (pSnap) {
             if (!pSnap.exists) return null;
             var p = pSnap.data() || {};
+            // Suspended tenants lose branding (owner decision: members
+            // keep plain CD accounts); the seat itself is untouched.
+            if (p.status === 'suspended') { clearBranding(); return p; }
             var branding = p.branding || null;
             if (branding) { cacheBranding(partnerId, branding, p.mode); applyBranding(partnerId, branding, p.mode); }
             return p;
