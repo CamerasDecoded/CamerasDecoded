@@ -772,27 +772,49 @@
       const username = name ? name.toLowerCase().replace(/\s/g, '') : (user.email ? user.email.split('@')[0] : 'user' + Math.random().toString(36).substring(2,6));
       const referralCode = username.toLowerCase().replace(/[^a-z0-9]/g, '');
       const teachingExperience = document.getElementById('teachingExperience')?.value || '';
+      // Application, not a grant: a normal rules-safe account plus a
+      // pending instructorApplication record. Instructor status (role,
+      // instructor ID, commission tier) is granted only by the admin
+      // approval in the Instructor Applications panel. Existing
+      // accounts get the application fields only, so their role/tier
+      // never move.
+      const application = {
+        teachingExperience: teachingExperience,
+        billingInterval: instructorIsAnnual ? 'annual' : 'monthly',
+        status: 'pending',
+        appliedAt: firebase.firestore.FieldValue.serverTimestamp()
+      };
       let userData = {
         displayName: name,
         email: user.email || '',
         username: username,
         photoURL: user.photoURL || null,
-        role: 'Instructor',
+        role: 'Operator',
+        tier: 'free',
         teachingExperience: teachingExperience,
-        instructorLicense: 'educator',
         billingInterval: instructorIsAnnual ? 'annual' : 'monthly',
-        instructorId: 'INSTR-' + Math.random().toString(36).substring(2,8),
-        totalStudents: 0, totalWorkshops: 0, guideSales: 0, totalCohorts: 0,
-        nextBillingDate: new Date(Date.now() + 30*24*60*60*1000).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }),
+        instructorApplication: application,
         referralCode: referralCode,
         totalReferrals: 0, totalCommissionEarned: 0,
-        ambassadorTier: 'instructor',
+        ambassadorTier: 'signal',
         createdAt: firebase.firestore.FieldValue.serverTimestamp(),
         updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
         tourCompleted: false
       };
       if (storedReferral) userData.referredBy = storedReferral;
-      db.collection('users').doc(user.uid).set(userData, { merge: true })
+      const userRef = db.collection('users').doc(user.uid);
+      userRef.get()
+        .then(snap => {
+          if (snap.exists) {
+            return userRef.set({
+              teachingExperience: teachingExperience,
+              billingInterval: instructorIsAnnual ? 'annual' : 'monthly',
+              instructorApplication: application,
+              updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+            }, { merge: true });
+          }
+          return userRef.set(userData, { merge: true });
+        })
         .then(() => db.collection('referralCodes').doc(referralCode).set({ uid: user.uid, createdAt: firebase.firestore.FieldValue.serverTimestamp() }).catch(() => {}))
         .then(() => {
           if (storedReferral) {
@@ -840,16 +862,22 @@
       auth.createUserWithEmailAndPassword(email, password)
         .then(cred => cred.user.updateProfile({ displayName }).then(() => cred.user))
         .then(user => {
+          // Application, not a grant: a normal rules-safe account plus a
+          // pending instructorApplication record. Instructor status
+          // (role, instructor ID, commission tier) is granted only by
+          // the admin approval in the Instructor Applications panel.
           let userData = {
             displayName, email, username, photoURL: null,
-            role: 'Instructor', teachingExperience,
-            instructorLicense: 'educator',
+            role: 'Operator', tier: 'free', teachingExperience,
             billingInterval: instructorIsAnnual ? 'annual' : 'monthly',
-            instructorId: 'INSTR-' + Math.random().toString(36).substring(2,8),
-            totalStudents: 0, totalWorkshops: 0, guideSales: 0, totalCohorts: 0,
-            nextBillingDate: new Date(Date.now() + 30*24*60*60*1000).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }),
+            instructorApplication: {
+              teachingExperience: teachingExperience,
+              billingInterval: instructorIsAnnual ? 'annual' : 'monthly',
+              status: 'pending',
+              appliedAt: firebase.firestore.FieldValue.serverTimestamp()
+            },
             referralCode, totalReferrals: 0, totalCommissionEarned: 0,
-            ambassadorTier: 'instructor',
+            ambassadorTier: 'signal',
             createdAt: firebase.firestore.FieldValue.serverTimestamp(),
             updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
             tourCompleted: false
