@@ -698,6 +698,17 @@
       </div>
     </div>
 
+    <!-- INSTRUCTOR APPLICATIONS (teach-page applications awaiting review) -->
+    <div class="notif-panel" id="instructorApplicationsPanel">
+      <div class="panel-header">
+        <h3><i class="fas fa-chalkboard-user"></i> Instructor Applications <span id="iaCount" class="pro-req-count" hidden></span></h3>
+        <span style="font-size:12px; color:var(--text-muted);">Approve to grant instructor status · decline grants nothing</span>
+      </div>
+      <div id="iaList" class="bc-list" aria-live="polite">
+        <p class="bc-empty">Loading applications…</p>
+      </div>
+    </div>
+
     <!-- PARTNER TENANTS (seat pilot: create tenant record + join code) -->
     <div class="notif-panel" id="partnerTenantsPanel">
       <div class="panel-header">
@@ -1783,6 +1794,140 @@
       }
     }
 
+    /* ---------------- instructor applications ----------------
+       instructor-signup writes a pending instructorApplication record
+       on the applicant's users doc (an application, not a grant).
+       Approve grants instructor status in one admin update: role,
+       commission tier, license, a minted instructor ID, and the
+       application marked approved. Decline marks it declined and
+       grants nothing. Both re-read the doc first, so an
+       already-handled application can't be acted on twice. */
+    var iaUnsub = null;
+    function loadInstructorApplications() {
+      try { if (iaUnsub) iaUnsub(); } catch (e) {}
+      iaUnsub = db.collection('users').where('instructorApplication.status', '==', 'pending').limit(50)
+        .onSnapshot(renderInstructorApplications, function (err) {
+          console.error('Instructor applications listener error:', err);
+          var list = document.getElementById('iaList');
+          if (list) list.innerHTML = '<p class="bc-empty">Could not load applications.</p>';
+        });
+    }
+    function iaPlanLabel(interval) {
+      return interval === 'annual' ? 'Annual — $2,500/yr' : 'Monthly — $300/mo';
+    }
+    function iaExperienceLabel(exp) {
+      if (exp === '<1') return 'Less than 1 year';
+      if (exp === '1-3') return '1–3 years';
+      if (exp === '3-5') return '3–5 years';
+      if (exp === '5+') return '5+ years';
+      return exp || '—';
+    }
+    function renderInstructorApplications(snap) {
+      var list = document.getElementById('iaList');
+      var count = document.getElementById('iaCount');
+      if (!list) return;
+      var docs = [];
+      snap.forEach(function (d) { docs.push(d); });
+      docs.sort(function (a, b) {
+        return paAppliedMs((b.data() || {}).instructorApplication || {}) - paAppliedMs((a.data() || {}).instructorApplication || {});
+      });
+      if (count) {
+        count.hidden = docs.length === 0;
+        count.textContent = docs.length;
+      }
+      if (!docs.length) {
+        list.innerHTML = '<p class="bc-empty">No pending instructor applications. They land here from the teach page.</p>';
+        return;
+      }
+      list.innerHTML = '';
+      docs.forEach(function (d) {
+        var u = d.data() || {};
+        var app = u.instructorApplication || {};
+        var item = document.createElement('div');
+        item.className = 'pro-req-item';
+        var when = '';
+        try { if (app.appliedAt && app.appliedAt.toDate) when = app.appliedAt.toDate().toLocaleString(); } catch (e) {}
+        item.innerHTML =
+          '<div class="pro-req-main">' +
+            '<div class="pro-req-email"></div>' +
+            '<div class="pro-req-meta"><span></span><span></span><span></span></div>' +
+          '</div>' +
+          '<div class="pro-req-actions">' +
+            '<button class="btn-approve">Approve</button>' +
+            '<button class="btn-decline">Decline</button>' +
+          '</div>';
+        item.querySelector('.pro-req-email').textContent =
+          (u.displayName || u.username || u.email || d.id) + ' · ' + iaPlanLabel(app.billingInterval);
+        var meta = item.querySelectorAll('.pro-req-meta span');
+        meta[0].textContent = 'Email: ' + (u.email || '—');
+        meta[1].textContent = 'Teaching experience: ' + iaExperienceLabel(app.teachingExperience || u.teachingExperience);
+        meta[2].textContent = when;
+        var approveBtn = item.querySelector('.btn-approve');
+        var declineBtn = item.querySelector('.btn-decline');
+        approveBtn.addEventListener('click', function () { approveInstructorApplication(d.id, approveBtn, declineBtn); });
+        declineBtn.addEventListener('click', function () { declineInstructorApplication(d.id, approveBtn, declineBtn); });
+        list.appendChild(item);
+      });
+    }
+    async function approveInstructorApplication(uid, approveBtn, declineBtn) {
+      approveBtn.disabled = true; declineBtn.disabled = true;
+      approveBtn.textContent = 'Approving…';
+      try {
+        var userRef = db.collection('users').doc(uid);
+        var snap = await userRef.get();
+        if (!snap.exists) throw new Error('Applicant account not found.');
+        var u = snap.data() || {};
+        var app = u.instructorApplication || {};
+        if (app.status !== 'pending') {
+          throw new Error('This application was already ' + (app.status || 'handled') + '. Nothing changed.');
+        }
+        if (u.role === 'Instructor') {
+          throw new Error('This account already has instructor status. Nothing changed.');
+        }
+        var instructorId = 'INSTR-' + Math.random().toString(36).substring(2, 8).toUpperCase();
+        await userRef.update({
+          role: 'Instructor',
+          ambassadorTier: 'instructor',
+          instructorLicense: 'educator',
+          instructorId: instructorId,
+          teachingExperience: app.teachingExperience || u.teachingExperience || '',
+          billingInterval: app.billingInterval === 'annual' ? 'annual' : 'monthly',
+          totalStudents: 0, totalWorkshops: 0, guideSales: 0, totalCohorts: 0,
+          nextBillingDate: new Date(Date.now() + 30*24*60*60*1000).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }),
+          'instructorApplication.status': 'approved',
+          'instructorApplication.approvedAt': firebase.firestore.FieldValue.serverTimestamp(),
+          'instructorApplication.approvedBy': currentUser ? currentUser.uid : null
+        });
+        cdToast('Application approved · instructor ID ' + instructorId, 'success');
+      } catch (e) {
+        approveBtn.disabled = false; declineBtn.disabled = false;
+        approveBtn.textContent = 'Approve';
+        cdToast(e.message || 'Approval failed', 'error');
+      }
+    }
+    async function declineInstructorApplication(uid, approveBtn, declineBtn) {
+      if (!confirm('Decline this instructor application? No instructor status is granted.')) return;
+      approveBtn.disabled = true; declineBtn.disabled = true;
+      try {
+        var userRef = db.collection('users').doc(uid);
+        var snap = await userRef.get();
+        if (!snap.exists) throw new Error('Applicant account not found.');
+        var app = (snap.data() || {}).instructorApplication || {};
+        if (app.status !== 'pending') {
+          throw new Error('This application was already ' + (app.status || 'handled') + '. Nothing changed.');
+        }
+        await userRef.update({
+          'instructorApplication.status': 'declined',
+          'instructorApplication.declinedAt': firebase.firestore.FieldValue.serverTimestamp(),
+          'instructorApplication.declinedBy': currentUser ? currentUser.uid : null
+        });
+        cdToast('Application declined', 'success');
+      } catch (e) {
+        approveBtn.disabled = false; declineBtn.disabled = false;
+        cdToast(e.message || 'Decline failed', 'error');
+      }
+    }
+
     /* ---------------- partner seat requests ----------------
        Partners file add-seats / upgrade requests from their
        dashboard (after paying via a Stripe Payment Link). Approval
@@ -2480,6 +2625,7 @@
         loadBroadcasts();
         loadProRequests();
         loadPartnerApplications();
+        loadInstructorApplications();
         loadPartnerTenants();
         loadPartnerSeatRequests();
         loadWallClaims();
