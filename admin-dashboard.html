@@ -6,7 +6,7 @@
   <title>Admin Dashboard — Cameras Decoded</title>
 
   <!-- ===== MASTER LOADER (injects header HTML + bottom nav container, loads shared CSS & bottom-nav.js) ===== -->
-  <script src="/scripts/master-loader.js?v=20261127a"></script>
+  <script src="/scripts/master-loader.js?v=20261128a"></script>
 
   <!-- ===== FIREBASE SDKs ===== -->
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
@@ -450,6 +450,17 @@
       color:#ff4a4a; font-family:'Space Mono',monospace; font-weight:600; font-size:12px; cursor:pointer; }
     .btn-decline:hover { background:rgba(255,74,74,0.08); }
     .btn-decline:disabled { opacity:.5; cursor:wait; }
+    .btn-neutral { padding:8px 18px; background:transparent; border:1px solid var(--border-dim); border-radius:var(--radius);
+      color:var(--text-muted); font-family:'Space Mono',monospace; font-weight:600; font-size:12px; cursor:pointer; }
+    .btn-neutral:hover { border-color:var(--green); color:var(--green); }
+    .btn-neutral:disabled { opacity:.5; cursor:wait; }
+    /* Partner tenant billing controls (status + tier) */
+    .pt-item { flex-wrap:wrap; align-items:flex-start; }
+    .pt-controls { flex:1 1 100%; display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px; }
+    .pt-controls select { padding:8px 10px; background:rgba(255,255,255,0.03); border:1px solid var(--border-dim);
+      border-radius:var(--radius); color:#fff; font-family:'Montserrat',sans-serif; font-size:14px; color-scheme:dark; }
+    .pt-controls select:focus { border-color:var(--green); outline:none; }
+    .pt-controls select option { background:#0A0A0A; }
 
     /* ============================================================
        USER REVIEWS (win-moment review bank)
@@ -1366,6 +1377,109 @@
       if (!p || p.seatPool === null || p.seatPool === undefined) return null;
       return p.seatPool + (p.seatsAddon || 0);
     }
+    function ptStatusLabel(status) {
+      if (status === 'frozen') return 'Frozen';
+      if (status === 'suspended') return 'Suspended';
+      if (status === 'closed') return 'Closed';
+      return 'Active';
+    }
+
+    /* ---------------- partner billing controls ----------------
+       Status + tier controls per tenant (control sequence step 3).
+       Frozen = payment grace: no new claims, members unaffected.
+       Suspended = no new claims and branding off; members keep
+       plain CD accounts. The claim transaction in partner-seats.js
+       enforces both. Tier changes rewrite tier/pool/prices and the
+       join-code mirror's effective pool; a downgrade below current
+       usage grandfathers existing members (claims pause until usage
+       drops below the new pool — the claim path already waitlists
+       at pool). */
+    async function ptSetStatus(partnerId, newStatus, btn) {
+      var item = btn && btn.closest ? btn.closest('.pt-item') : null;
+      var name = partnerId;
+      if (item) {
+        var emailEl = item.querySelector('.pro-req-email');
+        if (emailEl && emailEl.textContent) name = emailEl.textContent;
+      }
+      if (newStatus === 'frozen' &&
+          !confirm('Freeze ' + name + '? New seat claims pause. Existing members keep their seats and accounts.')) return;
+      if (newStatus === 'suspended' &&
+          !confirm('Suspend ' + name + '? New seat claims pause and their branding turns off. Members keep plain Cameras Decoded accounts.')) return;
+      var btns = item ? item.querySelectorAll('.pt-status-btn') : [];
+      btns.forEach(function (b) { b.disabled = true; });
+      try {
+        var pRef = db.collection('partners').doc(partnerId);
+        var pSnap = await pRef.get();
+        if (!pSnap.exists) throw new Error('Partner record not found.');
+        var p = pSnap.data() || {};
+        if ((p.status || 'active') === newStatus) {
+          cdToast('Already ' + ptStatusLabel(newStatus).toLowerCase() + '.', 'error');
+          loadPartnerTenants();
+          return;
+        }
+        var batch = db.batch();
+        batch.update(pRef, { status: newStatus, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+        if (p.joinCode) {
+          batch.update(db.collection('partnerJoinCodes').doc(p.joinCode), { status: newStatus });
+        }
+        await batch.commit();
+        cdToast(partnerId + ' is now ' + ptStatusLabel(newStatus).toLowerCase(), 'success');
+        loadPartnerTenants();
+      } catch (e) {
+        btns.forEach(function (b) { b.disabled = false; });
+        cdToast(e.message || 'Status change failed', 'error');
+      }
+    }
+
+    async function ptSetTier(partnerId, newTier, btn) {
+      var item = btn && btn.closest ? btn.closest('.pt-item') : null;
+      var name = partnerId;
+      if (item) {
+        var emailEl = item.querySelector('.pro-req-email');
+        if (emailEl && emailEl.textContent) name = emailEl.textContent;
+      }
+      if (btn) btn.disabled = true;
+      try {
+        var pRef = db.collection('partners').doc(partnerId);
+        var pSnap = await pRef.get();
+        if (!pSnap.exists) throw new Error('Partner record not found.');
+        var p = pSnap.data() || {};
+        var t = PT_TIERS[newTier];
+        if (!t) throw new Error('Unknown tier: ' + newTier);
+        if (p.tier === newTier) {
+          cdToast('Already on ' + newTier + '.', 'error');
+          if (btn) btn.disabled = false;
+          return;
+        }
+        var newPool = ptEffectivePool({ seatPool: t.seatPool, seatsAddon: p.seatsAddon || 0 });
+        var used = p.seatsUsed || 0;
+        var priceLine = p.billing === 'annual' ? ('$' + t.annual + '/yr') : ('$' + t.monthly + '/mo');
+        var msg = 'Move ' + name + ' to ' + newTier + ' — ' +
+          (newPool === null ? 'unlimited seats' : newPool + ' seats') + ', ' + priceLine + '?';
+        if (newPool !== null && used > newPool) {
+          msg += '\n\nThey currently use ' + used + ' seats, above the new pool of ' + newPool +
+            '. Nobody loses their seat — new claims pause until usage drops below ' + newPool + '.';
+        }
+        if (!confirm(msg)) { if (btn) btn.disabled = false; return; }
+        var batch = db.batch();
+        batch.update(pRef, {
+          tier: newTier,
+          seatPool: t.seatPool,
+          priceMonthly: t.monthly,
+          priceAnnual: t.annual,
+          updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+        });
+        if (p.joinCode) {
+          batch.update(db.collection('partnerJoinCodes').doc(p.joinCode), { seatPool: newPool });
+        }
+        await batch.commit();
+        cdToast(partnerId + ' moved to ' + newTier, 'success');
+        loadPartnerTenants();
+      } catch (e) {
+        if (btn) btn.disabled = false;
+        cdToast(e.message || 'Tier change failed', 'error');
+      }
+    }
 
     async function loadPartnerTenants() {
       var list = document.getElementById('ptList');
@@ -1383,19 +1497,45 @@
           var p = d.data() || {};
           var pool = ptEffectivePool(p);
           var item = document.createElement('div');
-          item.className = 'pro-req-item';
+          item.className = 'pro-req-item pt-item';
           item.innerHTML =
             '<div class="pro-req-main">' +
               '<div class="pro-req-email"></div>' +
-              '<div class="pro-req-meta"><span></span><span></span><span></span><span></span></div>' +
+              '<div class="pro-req-meta"><span></span><span></span><span></span><span></span><span></span><span></span></div>' +
+            '</div>' +
+            '<div class="pt-controls">' +
+              '<button class="btn-approve pt-status-btn" data-status="active">Set Active</button>' +
+              '<button class="btn-neutral pt-status-btn" data-status="frozen">Freeze</button>' +
+              '<button class="btn-decline pt-status-btn" data-status="suspended">Suspend</button>' +
+              '<select class="pt-tier-select" aria-label="Tier">' +
+                '<option value="signal">Signal — 100 seats · $175/mo</option>' +
+                '<option value="operator">Operator — 300 seats · $495/mo</option>' +
+                '<option value="enterprise">Enterprise — unlimited · $995/mo</option>' +
+              '</select>' +
+              '<button class="btn-neutral pt-tier-apply">Apply tier</button>' +
             '</div>';
           item.querySelector('.pro-req-email').textContent =
             ((p.branding && p.branding.name) || p.companyName || d.id) + ' · ' + d.id;
+          var tt = PT_TIERS[p.tier] || {};
+          var priceTxt = p.billing === 'annual'
+            ? '$' + (p.priceAnnual != null ? p.priceAnnual : (tt.annual || 0)) + '/yr'
+            : '$' + (p.priceMonthly != null ? p.priceMonthly : (tt.monthly || 0)) + '/mo';
           var meta = item.querySelectorAll('.pro-req-meta span');
           meta[0].textContent = 'Tier: ' + (p.tier || '—');
           meta[1].textContent = 'Seats: ' + (p.seatsUsed || 0) + ' / ' + (pool === null ? 'unlimited' : pool);
-          meta[2].textContent = 'Mode: ' + (p.mode || 'shared');
-          meta[3].textContent = 'Join: ' + (p.joinEnabled === false ? 'paused' : 'open') + (p.joinCode ? ' · ' + p.joinCode : '');
+          meta[2].textContent = 'Status: ' + ptStatusLabel(p.status);
+          meta[3].textContent = 'Billing: ' + (p.billing || 'monthly') + ' · ' + priceTxt;
+          meta[4].textContent = 'Mode: ' + (p.mode || 'shared');
+          meta[5].textContent = 'Join: ' + (p.joinEnabled === false ? 'paused' : 'open') + (p.joinCode ? ' · ' + p.joinCode : '');
+          var statusBtns = item.querySelectorAll('.pt-status-btn');
+          statusBtns.forEach(function (b) {
+            if (b.getAttribute('data-status') === (p.status || 'active')) b.disabled = true;
+            b.addEventListener('click', function () { ptSetStatus(d.id, b.getAttribute('data-status'), b); });
+          });
+          var tierSel = item.querySelector('.pt-tier-select');
+          if (tierSel && PT_TIERS[p.tier]) tierSel.value = p.tier;
+          var applyBtn = item.querySelector('.pt-tier-apply');
+          applyBtn.addEventListener('click', function () { ptSetTier(d.id, tierSel.value, applyBtn); });
           list.appendChild(item);
         });
       } catch (e) {
