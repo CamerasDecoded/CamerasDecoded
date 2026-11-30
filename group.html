@@ -25,6 +25,9 @@ background:var(--bg);color:var(--text);font-family:var(--font-b);min-height:100d
 .wrap{max-width:640px;margin:0 auto;padding:16px 16px 120px}
 .back{font-family:var(--font-d);font-size:12px;color:var(--muted);text-decoration:none;display:inline-block;margin-bottom:16px}
 .club-hero{background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:20px;margin-bottom:16px}
+/* Partner banner cover: same treatment as the partner dashboard header
+   (scrim keeps the club name readable over the image). */
+.club-hero.has-banner{background-size:cover;background-position:center;padding:64px 18px 18px}
 .club-hero-name{font-size:20px;font-weight:800;margin-bottom:6px}
 .club-hero p{font-size:13px;color:var(--muted);line-height:1.5;margin-bottom:14px}
 .club-hero-meta{display:flex;align-items:center;gap:12px;font-family:var(--font-d);font-size:11px;color:var(--muted-2)}
@@ -94,6 +97,7 @@ async function init(){
   hero.innerHTML=`<div class="club-hero"><div class="club-hero-name">${esc(clubData.name)}</div>`+
     (clubData.description?`<p>${esc(clubData.description)}</p>`:'')+
     `<div class="club-hero-meta"><span>${clubData.memberCount||1} members</span><span>by ${esc(clubData.ownerName||'Operator')}</span></div></div>`;
+  loadPartnerBanner();
 
   const u=firebase.auth().currentUser;
   if(u){
@@ -101,6 +105,29 @@ async function init(){
     isMember=m.exists;
   }
   renderJoin(); loadPosts();
+}
+
+/* Partner banner cover: branding.bannerUrl on the tenant record the
+   group belongs to, painted as the hero background with the same
+   scrim as the partner dashboard header. No banner (or any read
+   failure) leaves the hero exactly as it was. */
+async function loadPartnerBanner(){
+  if(!clubData||!clubData.partnerId) return;
+  try{
+    const db=firebase.firestore();
+    const snap=await db.collection('partners').doc(clubData.partnerId).get();
+    const url=snap.exists&&snap.data().branding&&snap.data().branding.bannerUrl;
+    if(!url) return;
+    const img=new Image();
+    img.onload=function(){
+      const el=document.querySelector('.club-hero');
+      if(!el) return;
+      el.classList.add('has-banner');
+      el.style.backgroundImage=
+        'linear-gradient(180deg, rgba(8,8,10,.18), rgba(8,8,10,.86)), url("'+url+'")';
+    };
+    img.src=url;
+  }catch(e){}
 }
 
 function renderJoin(){
