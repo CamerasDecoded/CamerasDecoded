@@ -111,6 +111,46 @@ check("closed by votes: 0-0 still crowns the earlier submitter", () => {
   assert.strictEqual(st.winner, "challenger");
 });
 
+/* --- open challenges (v2): a duel whose opponent slot is empty until claimed --- */
+function openDuel(over) {
+  return duel(Object.assign({
+    open: true, opponentUid: "", opponentName: "", opponentAvatar: "",
+  }, over || {}));
+}
+check("open unclaimed: pending inside the accept window", () => {
+  const st = logic.deriveDuelState(openDuel({ acceptBy: NOW + H }), entries(null, null), [], NOW);
+  assert.strictEqual(st.key, "pending");
+  assert.strictEqual(st.deadlineMs, NOW + H);
+});
+check("open unclaimed: expired void past acceptBy (no winner)", () => {
+  const st = logic.deriveDuelState(openDuel(), entries(null, null), [], NOW);
+  assert.strictEqual(st.key, "expired");
+  assert.strictEqual(st.winner, null);
+});
+check("open claimed: submitting inside the window", () => {
+  const st = logic.deriveDuelState(
+    openDuel({ opponentUid: "uid-o", opponentName: "Omar",
+               acceptedAt: NOW - 2 * H, submitBy: NOW + 20 * H }),
+    entries(NOW - H, null), [], NOW);
+  assert.strictEqual(st.key, "submitting");
+});
+check("open claimed: claimer no-show loses by default", () => {
+  const st = logic.deriveDuelState(
+    openDuel({ opponentUid: "uid-o", opponentName: "Omar",
+               acceptedAt: NOW - 30 * H, submitBy: NOW - H }),
+    entries(NOW - 20 * H, null), [], NOW);
+  assert.strictEqual(st.key, "default");
+  assert.strictEqual(st.winner, "challenger");
+});
+check("open claimed: closed by votes crowns the winner", () => {
+  const st = logic.deriveDuelState(
+    openDuel({ opponentUid: "uid-o", opponentName: "Omar",
+               acceptedAt: NOW - 50 * H, submitBy: NOW - 30 * H, voteBy: NOW - H }),
+    entries(NOW - 40 * H, NOW - 38 * H), votes(3, 1), NOW);
+  assert.strictEqual(st.key, "closed");
+  assert.strictEqual(st.winner, "challenger");
+});
+
 /* --- settled state is authoritative --- */
 check("settled: state closed + closeReason votes is never re-derived", () => {
   const st = logic.deriveDuelState(

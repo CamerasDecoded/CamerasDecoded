@@ -1783,7 +1783,7 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
     </button>
     <h3 id="ppChallengeH">Challenge <span class="sig" id="ppChallengeName">—</span></h3>
-    <p class="pp-sheet-sub">Pick a theme. They have 24 hours to accept, then you both have 24 hours to shoot it. The community votes on the winner — miss your shot and you lose by default.</p>
+    <p class="pp-sheet-sub" id="ppChallengeSub">Pick a theme. They have 24 hours to accept, then you both have 24 hours to shoot it. The community votes on the winner — miss your shot and you lose by default.</p>
     <label class="pp-field-label" for="ppThemeInput">Theme</label>
     <input type="text" class="pp-theme-input" id="ppThemeInput" maxlength="60" placeholder="Night neon" autocomplete="off">
     <p class="pp-err" id="ppChallengeErr" role="alert"></p>
@@ -1796,6 +1796,8 @@
     </button>
     <h3 id="ppDuelsH">Your <span class="sig">duels</span></h3>
     <div class="ppds-stats" id="ppdsStats"></div>
+    <button type="button" class="pp-btn" id="ppOpenChallengeBtn" style="width:100%;justify-content:center;">Post an open challenge</button>
+    <div id="ppdsOpenChallenges"></div>
     <div id="ppdsBody"><p class="ppd-empty">Loading duels…</p></div>
   </div>
   <!-- Photo edit sheet: one pencil on the avatar covers both options —
@@ -4132,10 +4134,17 @@ var _pfProCache = null;
       if (d.voteBy) return now > ppTsMs(d.voteBy);
       return now > ppTsMs(d.submitBy);
     }
+    var PP_CHALLENGE_SUB_NAMED = 'Pick a theme. They have 24 hours to accept, then you both have 24 hours to shoot it. The community votes on the winner — miss your shot and you lose by default.';
+    var PP_CHALLENGE_SUB_OPEN = 'Anyone can take this on — the first operator to accept duels you. They have 24 hours to accept, then you both have 24 hours to shoot it. The community votes on the winner — miss your shot and you lose by default.';
     function ppOpenChallengeSheet(info) {
       ppChallengeTarget = info;
+      var isOpen = !!(info && info.open);
       var nameEl = document.getElementById('ppChallengeName');
-      if (nameEl) nameEl.textContent = info.displayName || info.username || 'Operator';
+      if (nameEl) nameEl.textContent = isOpen ? 'anyone' : (info.displayName || info.username || 'Operator');
+      var subEl = document.getElementById('ppChallengeSub');
+      if (subEl) subEl.textContent = isOpen ? PP_CHALLENGE_SUB_OPEN : PP_CHALLENGE_SUB_NAMED;
+      var sendBtn = document.getElementById('ppChallengeSend');
+      if (sendBtn) sendBtn.textContent = isOpen ? 'Post open challenge' : 'Send challenge';
       var input = document.getElementById('ppThemeInput');
       if (input) input.value = '';
       var err = document.getElementById('ppChallengeErr');
@@ -4172,6 +4181,37 @@ var _pfProCache = null;
       meInfo.then(function (mine) {
         var myName = (mine && (mine.displayName || mine.username)) || me.displayName || 'Operator';
         var myAvatar = (mine && mine.avatarUrl) || me.photoURL || '';
+        var col0 = db.collection('duels');
+        if (opp.open) {
+          /* Open challenge: no named opponent — the slot stays empty until
+             the first claim fills it. Guard: one live open challenge at a
+             time; a second post goes to the existing one. */
+          return col0.where('challengerUid', '==', me.uid).get().catch(function () { return null; }).then(function (snap) {
+            var now0 = Date.now(), liveOpen = null;
+            if (snap) snap.forEach(function (d) {
+              var data = d.data();
+              if (data.open && !data.opponentUid && !data.acceptedAt && !ppIsDuelTerminal(data, now0)) liveOpen = liveOpen || d.id;
+            });
+            if (liveOpen) { window.location.href = '/duel.html?d=' + liveOpen; return null; }
+            return col0.add({
+              challengerUid: me.uid,
+              challengerName: myName,
+              challengerAvatar: myAvatar,
+              opponentUid: '',
+              opponentName: '',
+              opponentAvatar: '',
+              open: true,
+              theme: theme,
+              createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+              acceptBy: firebase.firestore.Timestamp.fromDate(new Date(now0 + 24 * 3600 * 1000)),
+              acceptedAt: null,
+              submitBy: null,
+              declinedAt: null,
+              voteBy: null,
+              winnerUid: null
+            });
+          });
+        }
         /* Duplicate guard: single-field queries (no composite index), filtered here. */
         var col = db.collection('duels');
         var q1 = col.where('challengerUid', '==', me.uid).get().catch(function () { return null; });
@@ -4227,6 +4267,8 @@ var _pfProCache = null;
       if (d.declinedAt) return { label: 'Declined', action: false };
       if (!d.acceptedAt && now > ppTsMs(d.acceptBy)) return { label: 'Expired', action: false };
       if (!d.acceptedAt) {
+        /* My unclaimed open challenge — live for anyone to take. */
+        if (d.open && !d.opponentUid) return { label: 'Open', deadlineMs: ppTsMs(d.acceptBy), action: false };
         var mine = d.opponentUid === meUid;
         return { label: mine ? 'Your move' : 'Waiting', deadlineMs: ppTsMs(d.acceptBy), action: mine };
       }
@@ -4241,14 +4283,29 @@ var _pfProCache = null;
       var col = db.collection('duels');
       var q1 = col.where('challengerUid', '==', uid).get().catch(function () { return null; });
       var q2 = col.where('opponentUid', '==', uid).get().catch(function () { return null; });
-      Promise.all([q1, q2]).then(function (res) {
+      var q3 = col.where('open', '==', true).get().catch(function () { return null; });
+      Promise.all([q1, q2, q3]).then(function (res) {
         var list = [], seen = {};
-        res.forEach(function (snap) {
+        [res[0], res[1]].forEach(function (snap) {
           if (!snap) return;
           snap.forEach(function (d) {
             if (!seen[d.id]) { seen[d.id] = 1; list.push({ id: d.id, data: d.data() }); }
           });
         });
+        /* Open challenges anyone can take: unclaimed, unexpired, not mine. */
+        ppOpenChallenges = [];
+        if (res[2]) {
+          var nowOc = Date.now();
+          res[2].forEach(function (d) {
+            var data = d.data();
+            if (data.open && !data.opponentUid && !data.acceptedAt && !data.declinedAt && !data.state &&
+                data.challengerUid !== uid && nowOc <= ppTsMs(data.acceptBy)) {
+              ppOpenChallenges.push({ id: d.id, data: data });
+            }
+          });
+          ppOpenChallenges.sort(function (a, b) { return ppTsMs(b.data.createdAt) - ppTsMs(a.data.createdAt); });
+          ppOpenChallenges = ppOpenChallenges.slice(0, 20);
+        }
         var now = Date.now();
         list.sort(function (a, b) {
           var sa = ppDuelRowState(a.data, uid, now), sb = ppDuelRowState(b.data, uid, now);
@@ -4276,9 +4333,9 @@ var _pfProCache = null;
           while (body.firstChild) body.removeChild(body.firstChild);
           items.forEach(function (it) {
             var d = it.data;
-            var oppIsChallenger = d.opponentUid === uid;
-            var oppName = oppIsChallenger ? d.challengerName : d.opponentName;
-            var oppAvatar = oppIsChallenger ? d.challengerAvatar : d.opponentAvatar;
+            var oppInfo = ppDuelOpp(d, uid);
+            var oppName = oppInfo.name;
+            var oppAvatar = oppInfo.avatar;
             var st = ppDuelRowState(d, uid, Date.now());
             var label = st.label;
             if (st.needsEntryCheck && it.submitted) { label = 'Shot in'; st.action = false; }
@@ -4314,6 +4371,7 @@ var _pfProCache = null;
     }
     /* ---------- Duels sheet: full open + closed history, record, duel XP ---------- */
     var ppDuelsCache = null;          /* { uid, items } from ppLoadDuelsCard */
+    var ppOpenChallenges = [];        /* unclaimed open challenges from others */
     var ppDuelsRecord = null;         /* duelRecords/{uid} once loaded */
     var ppDuelsRecordLoaded = false;
     var ppDuelsVotes = {};            /* duelId -> true once its tally was fetched */
@@ -4363,6 +4421,7 @@ var _pfProCache = null;
       catch (e) { return ''; }
     }
     function ppDuelOpp(d, uid) {
+      if (d.open && !d.opponentUid) return { name: 'Open to anyone', avatar: '' };
       var oppIsChallenger = d.opponentUid === uid;
       return {
         name: oppIsChallenger ? d.challengerName : d.opponentName,
@@ -4394,10 +4453,54 @@ var _pfProCache = null;
       row.appendChild(av); row.appendChild(mid); row.appendChild(rightEl);
       return row;
     }
+    function ppRenderOpenChallenges() {
+      var wrap = document.getElementById('ppdsOpenChallenges');
+      if (!wrap) return;
+      while (wrap.firstChild) wrap.removeChild(wrap.firstChild);
+      var sec = document.createElement('div');
+      sec.className = 'ppds-sec';
+      sec.textContent = 'Open challenges · ' + ppOpenChallenges.length;
+      wrap.appendChild(sec);
+      if (!ppOpenChallenges.length) {
+        var none = document.createElement('p');
+        none.className = 'ppd-empty';
+        none.textContent = 'No open challenges right now.';
+        wrap.appendChild(none);
+        return;
+      }
+      ppOpenChallenges.forEach(function (it) {
+        var d = it.data;
+        var row = document.createElement('a');
+        row.className = 'ppd-row';
+        row.href = '/duel.html?d=' + encodeURIComponent(it.id);
+        var av;
+        if (d.challengerAvatar) {
+          av = document.createElement('img');
+          av.className = 'ppd-av'; av.src = d.challengerAvatar; av.alt = '';
+        } else {
+          av = document.createElement('span');
+          av.className = 'ppd-av-ph';
+          av.innerHTML = '<i class="fas fa-user"></i>';
+        }
+        var mid = document.createElement('span');
+        mid.className = 'ppd-mid';
+        var nm = document.createElement('b');
+        nm.textContent = d.challengerName || 'Operator';
+        var th = document.createElement('span');
+        th.textContent = d.theme || '';
+        mid.appendChild(nm); mid.appendChild(th);
+        var stEl = document.createElement('span');
+        stEl.className = 'ppd-state action';
+        stEl.textContent = 'Take it · ' + ppFmtLeft(ppTsMs(d.acceptBy) - Date.now());
+        row.appendChild(av); row.appendChild(mid); row.appendChild(stEl);
+        wrap.appendChild(row);
+      });
+    }
     function ppRenderDuelsSheet() {
       var statsEl = document.getElementById('ppdsStats');
       var body = document.getElementById('ppdsBody');
       if (!statsEl || !body) return;
+      ppRenderOpenChallenges();
       if (!ppDuelsCache) {
         statsEl.innerHTML = '';
         body.innerHTML = '<p class="ppd-empty">Loading duels…</p>';
@@ -4538,6 +4641,13 @@ var _pfProCache = null;
       }
       var duelsClose = document.getElementById('ppDuelsClose');
       if (duelsClose) duelsClose.addEventListener('click', ppCloseDuelsSheet);
+      var openBtn = document.getElementById('ppOpenChallengeBtn');
+      if (openBtn) openBtn.addEventListener('click', function () {
+        /* Sheets share one z-index and the duels sheet is later in the DOM —
+           close it first or it paints over the challenge sheet. */
+        ppCloseDuelsSheet();
+        ppOpenChallengeSheet({ open: true });
+      });
     })();
 
     function renderPublicView(info, viewerUid) {

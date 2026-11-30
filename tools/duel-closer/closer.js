@@ -144,7 +144,9 @@ async function processDuel(db, duelRef, duel, duelId, now, nowMs, stats) {
   const st = logic.deriveDuelState(duel, entries, votes, nowMs);
 
   /* --- challenge ping (once) --- */
-  if (st.key === "pending" && !duel.challengeNotifiedAt) {
+  /* Unclaimed open challenges have no opponent to ping — the slot is empty
+     until the first claim fills it. */
+  if (st.key === "pending" && duel.opponentUid && !duel.challengeNotifiedAt) {
     const batch = db.batch();
     notifyItem(db, batch, duel.opponentUid, {
       title: "You've been challenged",
@@ -260,9 +262,13 @@ async function processDuel(db, duelRef, duel, duelId, now, nowMs, stats) {
       state: "closed", closeReason: "expired", winnerUid: null,
       closedAt: FieldValue.serverTimestamp(),
     });
+    /* An unclaimed open challenge expires void — nobody picked it up. */
+    const wasOpen = !!(duel.open && !duel.opponentUid);
     notifyItem(db, batch, duel.challengerUid, {
-      title: "Your challenge expired",
-      body: oName + " didn't answer in 24 hours.",
+      title: wasOpen ? "Your open challenge expired" : "Your challenge expired",
+      body: wasOpen
+        ? "Nobody picked up '" + theme + "' in 24 hours."
+        : oName + " didn't answer in 24 hours.",
       href: duelHref(duelId),
     });
     await batch.commit();
