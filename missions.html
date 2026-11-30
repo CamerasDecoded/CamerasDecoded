@@ -104,7 +104,7 @@ body{
   #amPaneDaily:not([hidden]),#amPaneMission:not([hidden]){
     display:grid;
     grid-template-columns:330px minmax(0,1fr);
-    grid-template-areas:"brief head" "brief grid" "agenda grid" "submit grid" "votes votes" "tz tz";
+    grid-template-areas:"brief head" "brief grid" "agenda grid" "peek grid" "submit grid" "votes votes" "tz tz";
     column-gap:18px;
     align-items:start;
   }
@@ -114,6 +114,7 @@ body{
   #amPaneDaily .am-grid,#amPaneMission .am-grid{grid-area:grid;min-width:0}
   #amPaneDaily .am-votebar,#amPaneMission .am-votebar{grid-area:votes}
   #amPaneDaily .am-schedule{grid-area:agenda}
+  #amPaneDaily .am-peek{grid-area:peek}
   #amPaneDaily .am-sched-tz,#amPaneMission .am-sched-tz{grid-area:tz}
 }
 ::selection{background:rgba(141,235,0,.3);color:#fff}
@@ -245,6 +246,17 @@ button{font-family:inherit;cursor:pointer}
 .am-sched-row.live b{color:var(--green)}
 .am-sched-tz{margin:0 0 2px;text-align:center;font:400 11px var(--font-d);color:var(--muted-2);letter-spacing:.08em}
 .am-schedule .am-sched-tz{text-align:right;font-size:10px;letter-spacing:.18em;margin:0}
+/* ---------- tomorrow peek: tomorrow's daily challenge + countdown to
+   midnight. Signed-in sees the full brief; signed-out sees the category
+   and first word only. ---------- */
+.am-peek{border:1px solid var(--border);border-radius:14px;background:var(--surface);padding:12px 14px;margin:0 0 8px}
+.am-peek-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin:0 0 6px}
+.am-peek-kicker{font:700 10px var(--font-d);letter-spacing:.22em;text-transform:uppercase;color:var(--green)}
+.am-peek-title{font:400 20px/1.3 Georgia,'Times New Roman',serif;margin:0 0 6px}
+.am-peek-brief{color:var(--muted);font-size:14px;line-height:1.6;margin:0;max-width:64ch}
+.am-peek-cta{display:inline-block;margin-top:10px;font:700 13px var(--font-b);color:var(--green);text-decoration:none;border:1px solid var(--green-border);background:var(--green-soft);border-radius:999px;padding:8px 14px}
+.am-peek-cta[hidden]{display:none}
+.am-peek.flash{border-color:var(--green-border);box-shadow:0 0 0 1px var(--green-border),0 0 24px rgba(141,235,0,.12)}
 .am-round-title{font:400 26px/1.28 Georgia,'Times New Roman',serif;margin:0 0 8px;letter-spacing:0}
 .am-round-brief{color:var(--muted);font-size:15px;line-height:1.65;margin:0 0 12px;max-width:64ch}
 /* Empty-state line inside the card: the grid's empty card is hidden while
@@ -654,7 +666,7 @@ button{font-family:inherit;cursor:pointer}
      scrolls. The 240px floor keeps a shrink from ever clipping the brief. */
   #amPaneDaily .am-round.am-fit{flex:0 1 auto;min-height:240px}
   #amPaneDaily .am-round:not(.am-fit){flex:none}
-  #amPaneDaily .am-schedule,#amPaneDaily .am-submit,#amPaneDaily .am-feed-head,#amPaneDaily .am-grid,#amPaneDaily .am-votebar{flex:none}
+  #amPaneDaily .am-schedule,#amPaneDaily .am-peek,#amPaneDaily .am-submit,#amPaneDaily .am-feed-head,#amPaneDaily .am-grid,#amPaneDaily .am-votebar{flex:none}
 }
 
 /* ---------- fixed entry CTA (one-screen reformat): the single loud button
@@ -809,6 +821,17 @@ button{font-family:inherit;cursor:pointer}
         <span class="am-sched-row live" id="amSchedVote"><b>7:00 PM</b>submissions close · voting opens</span>
         <span class="am-sched-row" id="amSchedClose"><b>11:00 PM</b>voting closes · winner overnight</span>
         <span class="am-sched-tz">ALL TIMES CST</span>
+      </div>
+      <!-- ===== tomorrow peek: full brief for signed-in operators;
+           category + first word only for signed-out visitors ===== -->
+      <div class="am-peek" id="amPeek" hidden>
+        <div class="am-peek-head">
+          <span class="am-peek-kicker">Tomorrow's challenge</span>
+          <span class="am-countdown" id="amPeekCount"></span>
+        </div>
+        <h3 class="am-peek-title" id="amPeekTitle"></h3>
+        <p class="am-peek-brief" id="amPeekBrief"></p>
+        <a class="am-peek-cta" id="amPeekCta" href="/signup.html?next=%2Fmissions.html%3Fpeek%3D1" hidden>See the full brief — join free</a>
       </div>
       <div class="am-submit" id="amSubmitDaily"></div>
       <div class="am-feed-head" id="amFeedHeadDaily">
@@ -1112,6 +1135,124 @@ button{font-family:inherit;cursor:pointer}
     function fmtClock(ms) {
       try { return new Date(ms).toLocaleString(undefined, { hour: 'numeric', minute: '2-digit' }); }
       catch (e) { return ''; }
+    }
+
+    /* ---------- tomorrow peek ----------
+       Tomorrow's daily prompt (arenaPrompts/{tomorrow}, Chicago date).
+       Signed-in operators see the full brief; signed-out visitors see
+       only the category and the first word — the full prompt text is
+       never rendered for them. Entries open at midnight CST; the
+       countdown ticks to it and reloads the peek when it rolls. */
+    var peekData = null;      /* { name, brief, lane } once parsed */
+    var peekTargetMs = 0;     /* next Chicago midnight, ms epoch */
+    var peekLandingDone = false;
+    var peekParam = (function () {
+      try { return new URLSearchParams(window.location.search).get('peek') === '1'; }
+      catch (e) { return false; }
+    })();
+    function chicagoParts(d) {
+      var out = { y: 0, mo: 0, d: 0, h: 0, mi: 0, s: 0 };
+      try {
+        var parts = new Intl.DateTimeFormat('en-US', {
+          timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit',
+          hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
+        }).formatToParts(d);
+        parts.forEach(function (p) {
+          if (p.type === 'year') out.y = Number(p.value);
+          else if (p.type === 'month') out.mo = Number(p.value);
+          else if (p.type === 'day') out.d = Number(p.value);
+          else if (p.type === 'hour') out.h = Number(p.value) % 24;
+          else if (p.type === 'minute') out.mi = Number(p.value);
+          else if (p.type === 'second') out.s = Number(p.value);
+        });
+      } catch (e) {
+        out = { y: d.getUTCFullYear(), mo: d.getUTCMonth() + 1, d: d.getUTCDate(), h: d.getUTCHours(), mi: d.getUTCMinutes(), s: d.getUTCSeconds() };
+      }
+      return out;
+    }
+    function tomorrowChicago() {
+      var p = chicagoParts(new Date());
+      var t = new Date(Date.UTC(p.y, p.mo - 1, p.d) + 86400000);
+      return { ymd: ymdUTC(t), y: t.getUTCFullYear(), mo: t.getUTCMonth() + 1, d: t.getUTCDate() };
+    }
+    /* UTC ms of Chicago midnight (00:00 CST) on the given Chicago date.
+       Iterates the zone offset so DST transition days land correctly. */
+    function chicagoMidnightMs(y, mo, d) {
+      var guess = Date.UTC(y, mo - 1, d);
+      for (var i = 0; i < 3; i++) {
+        var p = chicagoParts(new Date(guess));
+        var asUTC = Date.UTC(p.y, p.mo - 1, p.d, p.h, p.mi, p.s);
+        var target = Date.UTC(y, mo - 1, d) - (asUTC - guess);
+        if (target === guess) break;
+        guess = target;
+      }
+      return guess;
+    }
+    function parsePromptDoc(doc) {
+      var text = String((doc && doc.text) || '');
+      var dash = text.indexOf(' \u2014 ');
+      return {
+        name: dash > 0 ? text.slice(0, dash) : text,
+        brief: dash > 0 ? text.slice(dash + 3) : '',
+        lane: (doc && doc.lane) || 'challenge'
+      };
+    }
+    function peekCategory(lane) {
+      return lane === 'mission' ? 'Weekly Mission' : 'Daily Challenge';
+    }
+    function loadPeek() {
+      var box = el('amPeek');
+      if (!box) return;
+      if (!hasFirebase || !db) { box.hidden = true; return; }
+      var tm = tomorrowChicago();
+      peekTargetMs = chicagoMidnightMs(tm.y, tm.mo, tm.d);
+      db.collection('arenaPrompts').doc(tm.ymd).get()
+        .then(function (snap) {
+          if (snap.exists) {
+            peekData = parsePromptDoc(snap.data() || {});
+          } else {
+            /* not seeded yet — same hardcoded fallback the daily lane runs */
+            var p = FALLBACK_PROMPTS[dayOfYearUTC(new Date(Date.UTC(tm.y, tm.mo - 1, tm.d))) % FALLBACK_PROMPTS.length];
+            peekData = { name: p.t, brief: p.b, lane: 'challenge' };
+          }
+          renderPeek();
+        })
+        .catch(function () { box.hidden = true; });
+    }
+    function renderPeek() {
+      var box = el('amPeek');
+      if (!box || !peekData) return;
+      var title = el('amPeekTitle'), brief = el('amPeekBrief'), cta = el('amPeekCta');
+      box.hidden = false;
+      if (user) {
+        if (title) title.textContent = peekData.name;
+        if (brief) brief.textContent = peekData.brief;
+        if (cta) cta.hidden = true;
+      } else {
+        /* signed-out tease: category + first word only. The rest of the
+           prompt never reaches the DOM. */
+        var firstWord = String(peekData.name || '').trim().split(/\s+/)[0] || '';
+        if (title) title.textContent = firstWord + '\u2026';
+        if (brief) brief.textContent = peekCategory(peekData.lane) + ' \u00b7 the full brief unlocks when you join.';
+        if (cta) cta.hidden = false;
+      }
+      tickPeek();
+      /* ?peek=1 landing (fresh signup): bring the peek into view once. */
+      if (peekParam && user && !peekLandingDone) {
+        peekLandingDone = true;
+        setTimeout(function () {
+          try { box.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) {}
+          box.classList.add('flash');
+          setTimeout(function () { box.classList.remove('flash'); }, 3200);
+        }, 450);
+      }
+    }
+    function tickPeek() {
+      var c = el('amPeekCount');
+      if (!c || !peekTargetMs) return;
+      var ms = peekTargetMs - Date.now();
+      if (ms <= 0) { peekTargetMs = 0; loadPeek(); return; }
+      c.textContent = 'Entries open in ' + fmtCountdown(ms);
     }
 
     /* ---------- tabs ---------- */
@@ -1452,6 +1593,8 @@ button{font-family:inherit;cursor:pointer}
       /* CTA countdown line (enter/vote modes only — the span exists only then). */
       var ctaCount = el('amCtaCount');
       if (ctaCount) ctaCount.textContent = ctaCountdownText();
+      /* Tomorrow peek countdown (to midnight CST). */
+      tickPeek();
     }
 
     /* ---------- submit slot + fixed CTA (one-screen reformat) ----------
@@ -2555,6 +2698,7 @@ button{font-family:inherit;cursor:pointer}
         if (e.key === 'Escape') { closeSheets(); closeLightbox(); }
       });
 
+      loadPeek();
       if (!hasFirebase || !auth) {
         renderScore();
         refreshLane('mission'); refreshLane('daily');
@@ -2565,6 +2709,7 @@ button{font-family:inherit;cursor:pointer}
         loadScore();
         refreshLane('mission');
         refreshLane('daily');
+        renderPeek();
       });
       countTimer = setInterval(tickCountdowns, reduced ? 30000 : 1000);
       /* PR C backstop: re-evaluate the arena edge on its own cadence so the
