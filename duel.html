@@ -203,7 +203,7 @@
         <a class="du-op" id="duOpO" href="#">
           <span id="duAvO"></span>
           <span class="nm" id="duNameO">—</span>
-          <span class="rl">Challenged</span>
+          <span class="rl" id="duRoleO">Challenged</span>
           <span class="tag" id="duTagO" hidden>Winner</span>
         </a>
       </div>
@@ -285,6 +285,7 @@
     var lastDeadlineReload = 0;
     var previewBlob = null;
     var previewUrl = null;
+    var claimLostMsg = false;   /* set when an open-challenge claim race is lost */
 
     function derive() {
       var now = Date.now();
@@ -317,6 +318,8 @@
       }
       if (duel.declinedAt) return { key: 'declined', tallyC: tallyC, tallyO: tallyO, myVote: myVote };
       if (!duel.acceptedAt && now > tsMs(duel.acceptBy)) return { key: 'expired', tallyC: tallyC, tallyO: tallyO, myVote: myVote };
+      /* Open challenge, unclaimed: opponent slot empty until someone takes it. */
+      if (!duel.acceptedAt && duel.open && !duel.opponentUid) return { key: 'open', deadlineMs: tsMs(duel.acceptBy), tallyC: tallyC, tallyO: tallyO, myVote: myVote };
       if (!duel.acceptedAt) return { key: 'pending', deadlineMs: tsMs(duel.acceptBy), tallyC: tallyC, tallyO: tallyO, myVote: myVote };
       if (duel.voteBy && now > voteByMs) return { key: 'closed', winner: winnerByVotes(), byDefault: false, tallyC: tallyC, tallyO: tallyO, myVote: myVote };
       if (voteByMs) return { key: 'voting', deadlineMs: voteByMs, tallyC: tallyC, tallyO: tallyO, myVote: myVote };
@@ -337,8 +340,11 @@
       return null;
     }
     function nameOf(side) {
-      return side === 'challenger' ? (duel.challengerName || 'Operator') : (duel.opponentName || 'Operator');
+      if (side === 'challenger') return duel.challengerName || 'Operator';
+      if (duel.open && !duel.opponentUid) return 'Open slot';
+      return duel.opponentName || 'Operator';
     }
+    function openUnclaimed() { return !!(duel && duel.open && !duel.opponentUid); }
 
     function avatarEl(url, name) {
       if (url) {
@@ -362,12 +368,14 @@
       var st = derive();
       var cName = nameOf('challenger'), oName = nameOf('opponent');
       setText('duTheme', duel.theme || 'Untitled duel');
+      var unclaimed = openUnclaimed();
       el('duOpC').href = '/profile.html?u=' + encodeURIComponent(duel.challengerUid);
-      el('duOpO').href = '/profile.html?u=' + encodeURIComponent(duel.opponentUid);
+      el('duOpO').href = unclaimed ? '#' : '/profile.html?u=' + encodeURIComponent(duel.opponentUid);
       setAvatar('duAvC', duel.challengerAvatar, cName);
-      setAvatar('duAvO', duel.opponentAvatar, oName);
+      setAvatar('duAvO', unclaimed ? '' : duel.opponentAvatar, oName);
       setText('duNameC', cName);
-      setText('duNameO', oName);
+      setText('duNameO', unclaimed ? 'Open to anyone' : oName);
+      setText('duRoleO', unclaimed ? 'Open slot' : 'Challenged');
       el('duTagC').hidden = true; el('duTagO').hidden = true;
       el('duOpC').classList.remove('winner'); el('duOpO').classList.remove('winner');
 
@@ -375,7 +383,20 @@
       var action = el('duAction'), ents = el('duEntries'), win = el('duWinner');
       action.innerHTML = ''; ents.innerHTML = ''; win.hidden = true;
 
-      if (st.key === 'pending') {
+      if (st.key === 'open') {
+        big = 'Open challenge';
+        sub = cName + ' put this one up for grabs — the first operator to accept takes it on.';
+        showCount = true;
+        if (isChallenger()) {
+          action.innerHTML = '<div class="du-card"><h3>Your open challenge is live</h3><p>Anyone can take it on. The first operator to accept duels you — then you both have 24 hours to shoot. If nobody picks it up in 24 hours, it expires, no harm done.</p></div>';
+        } else {
+          action.innerHTML = '<div class="du-card"><h3>Take this duel</h3>' +
+            '<p>Accept and you duel ' + esc(cName) + ' on <b>' + esc(duel.theme || '') + '</b> — you both have 24 hours to shoot it, then the community votes on the winner.</p>' +
+            '<div class="du-btn-row"><button type="button" class="du-btn chase" id="duClaimBtn">Accept the duel</button></div>' +
+            '<p class="du-err" id="duActErr"></p></div>';
+          el('duClaimBtn').onclick = claimOpenDuel;
+        }
+      } else if (st.key === 'pending') {
         big = 'Waiting on ' + oName;
         sub = cName + ' challenged ' + oName + ' — ' + oName + ' has 24 hours to accept.';
         showCount = true;
@@ -395,7 +416,9 @@
         sub = oName + ' passed on this one. No winner, no loss.';
       } else if (st.key === 'expired') {
         big = 'Challenge expired';
-        sub = oName + ' didn&rsquo;t answer in 24 hours. The duel is void — no winner, no loss.';
+        sub = unclaimed
+          ? 'Nobody picked it up in 24 hours. The duel is void — no winner, no loss.'
+          : oName + ' didn&rsquo;t answer in 24 hours. The duel is void — no winner, no loss.';
       } else if (st.key === 'submitting') {
         big = 'Duel on — shoot your shot';
         sub = 'Both sides have 24 hours from acceptance to submit. Miss it and you lose by default.';
@@ -449,6 +472,14 @@
       } else if (st.key === 'void') {
         big = 'No duel';
         sub = 'Neither side submitted in time. The duel is void — no winner, no loss.';
+      }
+
+      if (claimLostMsg) {
+        claimLostMsg = false;
+        var note = document.createElement('div');
+        note.className = 'du-card';
+        note.innerHTML = '<h3>Already claimed</h3><p>Someone else took this one on first. You can still vote when both shots are in.</p>';
+        action.insertBefore(note, action.firstChild);
       }
 
       setText('duStatusBig', big);
@@ -507,6 +538,45 @@
         acceptedAt: clientTs(now),
         submitBy: clientTs(now + DAY_MS)
       }).then(load).catch(function () {
+        if (btn) btn.disabled = false;
+        actErr('Could not accept — check your connection and try again.');
+      });
+    }
+
+    /* Claim an open challenge: one transaction fills the opponent slot and
+       starts the submit clock — the exact accept transition, with the
+       claimer as the opponent. Racers serialize on the transaction; the
+       loser re-reads a filled slot and gets the claimed error. */
+    function claimOpenDuel() {
+      if (!user) { needAuth(); return; }
+      var btn = el('duClaimBtn'); if (btn) btn.disabled = true;
+      actErr('');
+      var uid = user.uid;
+      var myName = (window.USER && window.USER.name) || user.displayName || 'Operator';
+      var myAvatar = (window.USER && window.USER.avatar) || user.photoURL || '';
+      var now = Date.now();
+      var ref = db.collection('duels').doc(duelId);
+      db.runTransaction(function (tx) {
+        return tx.get(ref).then(function (snap) {
+          if (!snap || !snap.exists) throw new Error('gone');
+          var d = snap.data();
+          if (!d.open || d.opponentUid || d.acceptedAt || d.declinedAt || Date.now() > tsMs(d.acceptBy)) {
+            throw new Error('claimed');
+          }
+          tx.update(ref, {
+            opponentUid: uid,
+            opponentName: myName,
+            opponentAvatar: myAvatar,
+            acceptedAt: clientTs(now),
+            submitBy: clientTs(now + DAY_MS)
+          });
+        });
+      }).then(load).catch(function (err) {
+        if (err && err.message === 'claimed') {
+          claimLostMsg = true;
+          load();
+          return;
+        }
         if (btn) btn.disabled = false;
         actErr('Could not accept — check your connection and try again.');
       });
@@ -636,7 +706,9 @@
     function shareDuel() {
       if (!duel) return;
       var url = window.location.href;
-      var text = nameOf('challenger') + ' challenged ' + nameOf('opponent') + ': ' + (duel.theme || '') + '. Vote for the winner.';
+      var text = openUnclaimed()
+        ? nameOf('challenger') + ' posted an open duel: ' + (duel.theme || '') + '. First to accept takes it on.'
+        : nameOf('challenger') + ' challenged ' + nameOf('opponent') + ': ' + (duel.theme || '') + '. Vote for the winner.';
       if (navigator.share) {
         navigator.share({ title: 'Duel — Cameras Decoded', text: text, url: url }).catch(function () {});
       } else if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -675,7 +747,10 @@
         duel._id = snap.id;
         var cUid = duel.challengerUid, oUid = duel.opponentUid;
         var entryC = duelRef.collection('entries').doc(cUid).get().catch(function () { return null; });
-        var entryO = duelRef.collection('entries').doc(oUid).get().catch(function () { return null; });
+        /* Unclaimed open challenge: no opponent doc id yet — doc('') throws. */
+        var entryO = oUid
+          ? duelRef.collection('entries').doc(oUid).get().catch(function () { return null; })
+          : Promise.resolve(null);
         var voteQ = duelRef.collection('votes').get().catch(function () { return null; });
         return Promise.all([entryC, entryO, voteQ]).then(function (res) {
           entries.challenger = (res[0] && res[0].exists) ? res[0].data() : null;
