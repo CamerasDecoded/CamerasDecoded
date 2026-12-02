@@ -4624,6 +4624,39 @@ var _pfProCache = null;
               declinedAt: null,
               voteBy: null,
               winnerUid: null
+            }).then(function (ref) {
+              /* Announce the open challenge in the Signal feed so any
+                 operator can discover it (owner, 2026-12-02). Mirrors the
+                 duel-closer's feed-post shape. Best-effort: the challenge
+                 stands even if the feed write fails, and the redirect to
+                 the duel page still fires. */
+              var postRef = db.collection('feedItems').doc();
+              return postRef.set({
+                type: 'duel_open',
+                actorUid: me.uid,
+                actorName: myName,
+                actorAvatar: myAvatar || null,
+                title: theme,
+                text: 'Open challenge — "' + theme + '". First operator to claim it takes the duel.',
+                imageUrl: null,
+                targetType: 'duel',
+                targetId: ref.id,
+                actionUrl: '/duel.html?d=' + ref.id,
+                actionLabel: 'Take this duel',
+                createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+                visibility: 'public'
+              }).then(function () {
+                /* Back-reference for later lifecycle steps (closer-side
+                   claim/expiry handling). Needs the rules allowance for
+                   signalPostIds on client updates; until that paste lands
+                   this fails quietly in the console and the feed post
+                   still carries targetId. */
+                return ref.update({ 'signalPostIds.open': postRef.id }).catch(function (e) {
+                  console.warn('[duel] open-challenge feed back-ref failed', e);
+                });
+              }).catch(function (e) {
+                console.warn('[duel] open-challenge feed post failed', e);
+              }).then(function () { return ref; });
             });
           });
         }
