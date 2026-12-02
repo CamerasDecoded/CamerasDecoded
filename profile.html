@@ -688,6 +688,40 @@
     }
     .biz-ghost-btn:hover { border-color: var(--green); color: var(--green); }
 
+    /* Sessions packages (own editor + public display). Divider rows in
+       the booking card's language; the public Book button is the branded
+       outline .pp-btn — the chase stays on Book a shoot alone. */
+    .sess-row { padding: 12px 0; border-bottom: 1px solid var(--border-dim); text-align: left; }
+    .sess-row:last-child { border-bottom: none; }
+    .sess-row-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+    .sess-name { font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
+    .sess-meta { font-family: var(--mono); font-size: 12px; color: var(--green); white-space: nowrap; }
+    .sess-desc { font-size: 13px; color: var(--text-muted); margin: 4px 0 0; line-height: 1.5; overflow-wrap: anywhere; }
+    .sess-actions { display: flex; gap: 6px; flex-shrink: 0; }
+    .sess-form-label { display: block; font-family: var(--mono); font-size: 11px; letter-spacing: 2px; text-transform: uppercase; color: var(--text-muted); margin-top: 12px; }
+    .sess-form .biz-row-input { margin-top: 6px; }
+    .sess-add-wrap { margin-top: 14px; }
+    .pp-sess-book { text-decoration: none; margin-top: 10px; padding: 9px 20px; font-size: 11px; }
+    .sess-row .pp-calendly { text-align: left; }
+    /* Sessions background images: an operator-chosen photo behind the
+       package, under a #08080a tint so the text never fights it. The
+       image is absolutely positioned — it can never change the row's
+       layout — and a failed load drops the row back to the plain look
+       (the .sess-row-img class comes off, tint and all). Still a flat
+       divider row on mobile: no border, radius, or shadow added. */
+    .sess-row-img { position: relative; padding: 14px; }
+    .sess-bg-img, .sess-tint { display: none; }
+    .sess-row-img .sess-bg-img { display: block; position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+    .sess-row-img .sess-tint { display: block; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(8,8,10,.70) 0%, rgba(8,8,10,.84) 100%); }
+    .sess-row-img .sess-content { position: relative; min-height: 88px; }
+    .sess-row-img .sess-desc { color: rgba(255,255,255,.78); }
+    /* Editor: thumbnail in the package row + the form's image control. */
+    .sess-row-flex { display: flex; gap: 10px; align-items: flex-start; }
+    .sess-row-body { flex: 1; min-width: 0; }
+    .sess-thumb { width: 64px; height: 48px; object-fit: cover; border-radius: 6px; flex-shrink: 0; }
+    .sess-form-thumb { display: block; width: 100%; height: 84px; object-fit: cover; border-radius: 6px; margin-top: 6px; }
+    .sess-img-btns { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+
     .btn-save {
       padding: 10px 28px;
       background: var(--green);
@@ -1548,6 +1582,12 @@
           <h3 style="font-family:var(--mono);font-size:11px;letter-spacing:2px;color:var(--text-faint);text-transform:uppercase;margin:0 0 8px;">Booking info</h3>
           <div id="ppBookingBody"></div>
         </div>
+        <!-- Sessions: the operator's priced packages (filled by
+             ppRenderSessions when packages exist). -->
+        <div class="pp-card" id="ppSessionsCard" style="display:none;margin-top:12px;">
+          <h3 style="font-family:var(--mono);font-size:11px;letter-spacing:2px;color:var(--text-faint);text-transform:uppercase;margin:0 0 8px;">Sessions</h3>
+          <div id="ppSessionsBody"></div>
+        </div>
       </div>
       <div id="ppTabPublicPosts" hidden>
         <div class="pp-card" id="ppPostsCardPublic" style="margin-top:12px;">
@@ -1703,6 +1743,32 @@
           </div>
         </div>
         <div id="bizRows" style="display:none;"></div>
+      </div>
+
+      <!-- Sessions: priced packages clients book from your public profile.
+           Each package carries your own link — a Calendly event type, your
+           website checkout, any booking page. A Calendly link opens inline
+           on your profile; any other link opens out. -->
+      <div class="card" id="sessionsCard">
+        <div class="card-header" style="display:flex;align-items:center;justify-content:space-between;">
+          <div>
+            <img src="/custom-site-titles/sessions.png?v=20261202a" alt="Sessions" onerror="this.style.display='none';this.nextElementSibling.hidden=false;" />
+            <span class="title-fallback" hidden>Sessions</span>
+          </div>
+          <span class="pf-count" id="sessCount">0 / 6</span>
+        </div>
+        <p class="biz-note">Your priced packages. Each one shows on your public profile with its price and your booking link.</p>
+        <p class="biz-note" id="sessLoading">Loading your sessions…</p>
+        <div id="sessLoadFail" style="display:none;">
+          <p class="biz-note">Your sessions couldn't be loaded. Nothing here can be changed until they load — your saved packages are untouched.</p>
+          <div class="save-row">
+            <button type="button" class="btn-save" id="sessRetryBtn">Try again</button>
+          </div>
+        </div>
+        <div id="sessRows" style="display:none;"></div>
+        <div class="sess-add-wrap" id="sessAddWrap" style="display:none;">
+          <button type="button" class="biz-ghost-btn" id="sessAddBtn">Add package</button>
+        </div>
       </div>
 
       <div class="card" id="selectedWorkCard" style="display:none;">
@@ -2439,6 +2505,7 @@
         setupCopyReferral();
         setupPortfolio();
         setupBookingCard();
+        setupSessionsCard();
         setupSelectedWork();
         setupCoverUpload();
         setupBioEditor();
@@ -3128,11 +3195,11 @@ var _pfProCache = null;
     // listeners travel with them — moving a node never unbinds it).
     // Portfolio shows everything; the other tabs show their section.
     var PP_TAB_CARDS = {
-      portfolio: ['portfolioCard', 'selectedWorkCard', 'duelsCard', 'statsCard', 'badgeCard', 'bookingCard'],
+      portfolio: ['portfolioCard', 'selectedWorkCard', 'duelsCard', 'statsCard', 'badgeCard', 'bookingCard', 'sessionsCard'],
       posts: ['postsCard'],
       awards: ['badgeCard'],
       duels: ['duelsCard'],
-      about: ['statsCard', 'bookingCard']
+      about: ['statsCard', 'bookingCard', 'sessionsCard']
     };
     function ppShowTab(name) {
       _ppActiveTab = name;
@@ -3720,6 +3787,105 @@ var _pfProCache = null;
       card.style.display = html ? 'block' : 'none';
     }
 
+    /* Sessions packages (public display): the operator's priced packages
+       from publicProfiles.sessions. Each package's Book action follows
+       the booking-link rules: a Calendly URL opens the inline scheduler
+       for that package, any other link opens out, and a package with no
+       link falls back to the profile bookingLink. Book a shoot stays
+       the loud CTA — package buttons are the outline .pp-btn. */
+    function ppSessClean(list) {
+      if (!Array.isArray(list)) return [];
+      return list.filter(function (p) { return p && typeof p === 'object' && String(p.name || '').trim(); })
+        .slice(0, 6)
+        .map(function (p) {
+          return {
+            name: String(p.name || '').trim(),
+            price: Number(p.price) || 0,
+            durationMinutes: Number(p.durationMinutes) || 0,
+            description: String(p.description || '').trim(),
+            link: String(p.link || '').trim(),
+            imageUrl: String(p.imageUrl || '').trim()
+          };
+        });
+    }
+    function ppSessPrice(p) {
+      var n = Number(p);
+      if (!isFinite(n) || n <= 0) return '';
+      return '$' + (Math.round(n) === n ? String(Math.round(n)) : n.toFixed(2).replace(/0+$/, '').replace(/\.$/, ''));
+    }
+    function ppSessAction(pkg, info) {
+      var url = pkg.link ? ppNormUrl(pkg.link) : (info && info.bookingLink ? ppNormUrl(info.bookingLink) : '');
+      if (!url) return null;
+      var cal = ppIsCalendly(url);
+      return cal ? { type: 'cal', url: cal } : { type: 'link', url: url };
+    }
+    function ppToggleSessionCalendly(btn, wrap, url) {
+      if (!wrap) return;
+      if (!wrap.hidden) { wrap.hidden = true; if (btn) btn.textContent = 'Book'; return; }
+      wrap.hidden = false;
+      if (btn) btn.textContent = 'Close';
+      if (wrap.dataset.loaded) return;
+      wrap.dataset.loaded = '1';
+      wrap.innerHTML = '<p class="cal-loading">Loading booking calendar…</p>';
+      ppLoadCalendly(function (ok) {
+        var fail = '<p class="cal-fallback">The booking calendar couldn’t load. <a href="' + ppEsc(url) + '" target="_blank" rel="noopener">Open it in Calendly</a>.</p>';
+        if (!ok || !window.Calendly || !window.Calendly.initInlineWidget) { wrap.innerHTML = fail; return; }
+        wrap.innerHTML = '';
+        var holder = document.createElement('div');
+        holder.style.minWidth = '320px';
+        holder.style.height = '630px';
+        wrap.appendChild(holder);
+        try { window.Calendly.initInlineWidget({ url: url, parentElement: holder }); }
+        catch (e) { wrap.innerHTML = fail; }
+      });
+    }
+    function ppRenderSessions(info) {
+      var card = document.getElementById('ppSessionsCard');
+      var body = document.getElementById('ppSessionsBody');
+      if (!card || !body) return;
+      var pkgs = ppSessClean(info && info.sessions);
+      if (!pkgs.length) { card.style.display = 'none'; body.innerHTML = ''; return; }
+      var html = '';
+      pkgs.forEach(function (pkg) {
+        var meta = [];
+        var price = ppSessPrice(pkg.price);
+        if (price) meta.push(price);
+        if (pkg.durationMinutes > 0) meta.push(pkg.durationMinutes + ' min');
+        var inner = '<div class="sess-row-head"><span class="sess-name">' + ppEsc(pkg.name) + '</span>';
+        if (meta.length) inner += '<span class="sess-meta">' + ppEsc(meta.join(' · ')) + '</span>';
+        inner += '</div>';
+        if (pkg.description) inner += '<p class="sess-desc">' + ppEsc(pkg.description) + '</p>';
+        var act = ppSessAction(pkg, info);
+        if (act && act.type === 'cal') {
+          inner += '<button class="pp-btn pp-sess-book" type="button" data-sess-cal="' + ppEsc(act.url) + '">Book</button>';
+          inner += '<div class="pp-calendly" hidden></div>';
+        } else if (act) {
+          inner += '<a class="pp-btn pp-sess-book" href="' + ppEsc(act.url) + '" target="_blank" rel="noopener">Book</a>';
+        }
+        if (pkg.imageUrl) {
+          /* Background photo under a #08080a tint. A failed load removes
+             the imaged class (tint and padding go with it) and the img,
+             so the row falls back to the plain look with no broken icon
+             and no layout shift — the img is absolutely positioned. */
+          html += '<div class="sess-row sess-row-img">';
+          html += `<img class="sess-bg-img" src="${ppEsc(pkg.imageUrl)}" alt="" onerror="var r=this.closest('.sess-row');if(r)r.classList.remove('sess-row-img');this.remove();" />`;
+          html += '<div class="sess-tint"></div>';
+          html += '<div class="sess-content">' + inner + '</div>';
+          html += '</div>';
+        } else {
+          html += '<div class="sess-row">' + inner + '</div>';
+        }
+      });
+      body.innerHTML = html;
+      body.querySelectorAll('[data-sess-cal]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var wrap = btn.parentElement ? btn.parentElement.querySelector('.pp-calendly') : null;
+          ppToggleSessionCalendly(btn, wrap, btn.getAttribute('data-sess-cal') || '');
+        });
+      });
+      card.style.display = 'block';
+    }
+
     /* Own view: the booking card edits socials + booking link.
        One row per field, each with its own Edit + Save — saving the handle
        never touches the website or the booking link, and a field left
@@ -3765,6 +3931,15 @@ var _pfProCache = null;
     var bizLoaded = null;      // {instagram, website, bookingLink} once read; null until loaded
     var bizLoadFailed = false;
     var bizEditing = null;     // 'instagram' | 'website' | 'bookingLink' | null
+    /* Sessions packages (own editor): same publicProfiles doc, same REST
+       read as the booking card. sessList is null until that read lands —
+       the editor never writes the array from an unloaded state, so a
+       failed load can never wipe saved packages. */
+    var sessList = null;       // cleaned package array once read; null until loaded
+    var sessLoadFailed = false;
+    var sessEditing = null;    // package index | 'new' | null
+    var sessFormImage = '';    // background image URL in the open form (unsaved until Save)
+    var SESS_MAX = 6;
     var bizFields = [
       { kind: 'location', label: 'Location', placeholder: 'Start typing your city \u2014 e.g. Chicago, IL', autocomplete: 'off' },
       { kind: 'instagram', label: 'Instagram', placeholder: '@handle or link' },
@@ -3854,15 +4029,39 @@ var _pfProCache = null;
             openToHire: (fields.openToHire && fields.openToHire.booleanValue) === true,
             categories: catVals.map(function (v) { return (v && v.stringValue) || ''; }).filter(Boolean)
           };
+          /* Sessions packages ride the same read: an array of maps.
+             Numbers arrive as integerValue / doubleValue strings. */
+          var sessVals = (((fields.sessions || {}).arrayValue || {}).values) || [];
+          function sessNum(x) {
+            if (!x) return 0;
+            if (x.doubleValue !== undefined) return Number(x.doubleValue) || 0;
+            if (x.integerValue !== undefined) return Number(x.integerValue) || 0;
+            return 0;
+          }
+          sessList = sessVals.map(function (v) {
+            var f = (((v || {}).mapValue || {}).fields) || {};
+            return {
+              name: str(f.name),
+              price: sessNum(f.price),
+              durationMinutes: sessNum(f.durationMinutes),
+              description: str(f.description),
+              link: str(f.link),
+              imageUrl: str(f.imageUrl)
+            };
+          }).filter(function (p) { return String(p.name || '').trim(); }).slice(0, SESS_MAX);
           bizLoadFailed = false;
+          sessLoadFailed = false;
           bizRenderRows();
+          sessRenderRows();
           ppRenderOwnHeaderMeta();
         })
         .catch(function () {
           /* A failed read retries on the next render — and the rows stay
              usable: a save from this state only adds what was typed. */
           bizLoadFailed = true;
+          sessLoadFailed = true;
           bizRenderRows();
+          sessRenderRows();
         });
     }
     /* ---- Location picker ----
@@ -4093,6 +4292,222 @@ var _pfProCache = null;
       if (retryBtn) retryBtn.addEventListener('click', function () {
         bizLoadFailed = false;
         bizRenderRows();
+        bizLoadCard();
+      });
+    }
+
+    /* ---- Sessions packages editor (own view) ----
+       One row per package with Edit / Remove; editing opens a small form
+       (name, price, duration, description, link). Every save writes the
+       whole sessions array + the bizInfoUpdatedAt stamp, and only from
+       a loaded state — an unloaded editor shows the load state instead
+       of guessing, so saved packages can never be wiped by a bad read. */
+    /* Background-image control inside the package form. sessFormImage is
+       the form's working value; upload/remove update only this block (a
+       full re-render would wipe typed form fields), and Save writes it
+       into the package. */
+    function sessFormImageInnerHtml() {
+      var html = '';
+      if (sessFormImage) {
+        html += `<img class="sess-form-thumb" src="${ppEsc(sessFormImage)}" alt="" onerror="this.style.display='none'" />`;
+      }
+      html += '<div class="sess-img-btns">';
+      html += '<button type="button" class="biz-ghost-btn" data-act="sess-img-add">' + (sessFormImage ? 'Replace image' : 'Add image') + '</button>';
+      if (sessFormImage) html += '<button type="button" class="biz-ghost-btn" data-act="sess-img-remove">Remove image</button>';
+      html += '</div>';
+      html += '<input type="file" accept="image/*" data-sess-file hidden />';
+      html += '<p class="biz-row-note">Optional. Shows behind this package on your profile, darkened so your text stays readable.</p>';
+      return html;
+    }
+    function sessFormImageRender(row) {
+      var ctl = row ? row.querySelector('[data-sess-img-ctl]') : null;
+      if (ctl) ctl.innerHTML = sessFormImageInnerHtml();
+    }
+    function sessFormHtml(pkg) {
+      var p = pkg || { name: '', price: '', durationMinutes: '', description: '', link: '', imageUrl: '' };
+      var html = '<div class="sess-form">';
+      html += '<label class="sess-form-label" for="sessInName">Package name</label>';
+      html += '<input type="text" class="biz-row-input" id="sessInName" data-sess-field="name" value="' + ppEsc(p.name) + '" placeholder="Portrait Session" autocomplete="off" />';
+      html += '<label class="sess-form-label" for="sessInPrice">Price ($)</label>';
+      html += '<input type="text" class="biz-row-input" id="sessInPrice" data-sess-field="price" value="' + ppEsc(p.price === '' ? '' : String(p.price)) + '" placeholder="150" inputmode="decimal" autocomplete="off" />';
+      html += '<label class="sess-form-label" for="sessInDur">Duration (minutes)</label>';
+      html += '<input type="text" class="biz-row-input" id="sessInDur" data-sess-field="duration" value="' + ppEsc(p.durationMinutes === '' ? '' : String(p.durationMinutes)) + '" placeholder="60" inputmode="numeric" autocomplete="off" />';
+      html += '<label class="sess-form-label" for="sessInDesc">Description</label>';
+      html += '<input type="text" class="biz-row-input" id="sessInDesc" data-sess-field="description" value="' + ppEsc(p.description) + '" placeholder="One hour, one location, 25 edited photos" autocomplete="off" />';
+      html += '<label class="sess-form-label" for="sessInLink">Booking link</label>';
+      html += '<input type="text" class="biz-row-input" id="sessInLink" data-sess-field="link" value="' + ppEsc(p.link) + '" placeholder="https://calendly.com/you/portrait" inputmode="url" autocomplete="off" />';
+      html += '<p class="biz-row-note">Your link — a Calendly event type, your website checkout, any booking page. A Calendly link opens inline on your profile. Leave it blank to use your profile booking link.</p>';
+      html += '<span class="sess-form-label">Background image</span>';
+      html += '<div data-sess-img-ctl>' + sessFormImageInnerHtml() + '</div>';
+      html += '<div class="biz-row-actions"><button type="button" class="btn-save" data-act="sess-save">Save package</button><button type="button" class="biz-ghost-btn" data-act="sess-cancel">Cancel</button></div>';
+      html += '</div>';
+      return html;
+    }
+    function sessRowHtml(pkg, idx) {
+      var html = '<div class="sess-row" data-sess-idx="' + idx + '">';
+      if (sessEditing === idx) {
+        html += sessFormHtml(pkg);
+      } else {
+        var meta = [];
+        var price = ppSessPrice(pkg.price);
+        if (price) meta.push(price);
+        if (pkg.durationMinutes > 0) meta.push(pkg.durationMinutes + ' min');
+        var inner = '<div class="sess-row-head"><span class="sess-name">' + ppEsc(pkg.name) + '</span>';
+        inner += '<span class="sess-actions">';
+        inner += '<button type="button" class="biz-row-btn" data-act="sess-edit">Edit</button>';
+        inner += '<button type="button" class="biz-row-btn" data-act="sess-remove">Remove</button>';
+        inner += '</span></div>';
+        if (meta.length) inner += '<div class="sess-meta" style="margin-top:2px;">' + ppEsc(meta.join(' · ')) + '</div>';
+        if (pkg.description) inner += '<p class="sess-desc">' + ppEsc(pkg.description) + '</p>';
+        if (pkg.link) inner += '<div class="biz-row-value">' + bizLinkFor('website', pkg.link) + '</div>';
+        if (pkg.imageUrl) {
+          html += `<div class="sess-row-flex"><img class="sess-thumb" src="${ppEsc(pkg.imageUrl)}" alt="" onerror="this.style.display='none'" /><div class="sess-row-body">` + inner + '</div></div>';
+        } else {
+          html += inner;
+        }
+      }
+      html += '</div>';
+      return html;
+    }
+    function sessRenderRows() {
+      var loading = document.getElementById('sessLoading');
+      var fail = document.getElementById('sessLoadFail');
+      var rows = document.getElementById('sessRows');
+      var addWrap = document.getElementById('sessAddWrap');
+      var count = document.getElementById('sessCount');
+      if (loading) loading.style.display = (sessList === null && !sessLoadFailed) ? 'block' : 'none';
+      if (fail) fail.style.display = sessLoadFailed ? 'block' : 'none';
+      if (count) count.textContent = (sessList ? sessList.length : 0) + ' / ' + SESS_MAX;
+      if (!rows) return;
+      if (sessList === null) { rows.style.display = 'none'; if (addWrap) addWrap.style.display = 'none'; return; }
+      var html = sessList.map(sessRowHtml).join('');
+      if (sessEditing === 'new') {
+        html += '<div class="sess-row" data-sess-idx="new">' + sessFormHtml(null) + '</div>';
+      } else if (!sessList.length) {
+        html += '<p class="biz-note" style="margin:0;">No packages yet. Add your first session package — it shows on your public profile with its price and booking link.</p>';
+      }
+      rows.innerHTML = html;
+      rows.style.display = 'block';
+      if (addWrap) addWrap.style.display = (sessEditing === null && sessList.length < SESS_MAX) ? 'block' : 'none';
+      if (sessEditing !== null) {
+        var first = rows.querySelector('[data-sess-field="name"]');
+        if (first) first.focus();
+      }
+    }
+    function sessReadForm(row) {
+      function val(field) {
+        var el = row ? row.querySelector('[data-sess-field="' + field + '"]') : null;
+        return el ? (el.value || '').trim() : '';
+      }
+      var name = val('name');
+      if (!name) { cdToast('Give the package a name first.', 'error'); return null; }
+      var priceRaw = val('price').replace(/^\$/, '').replace(/,/g, '');
+      var price = priceRaw === '' ? 0 : Number(priceRaw);
+      if (!isFinite(price) || price < 0) { cdToast('Price needs to be a number, like 150.', 'error'); return null; }
+      var durRaw = val('duration');
+      var dur = durRaw === '' ? 0 : Number(durRaw);
+      if (!isFinite(dur) || dur < 0) { cdToast('Duration needs to be minutes, like 60.', 'error'); return null; }
+      return {
+        name: name,
+        price: price,
+        durationMinutes: Math.round(dur),
+        description: val('description'),
+        link: ppNormUrl(val('link')),
+        imageUrl: sessFormImage || ''
+      };
+    }
+    function sessSaveList(nextList, btn, doneMsg) {
+      if (!currentUser || !db || sessList === null) return;
+      if (btn) btn.disabled = true;
+      var ref = db.collection('publicProfiles').doc(currentUser.uid);
+      var stamp = firebase.firestore.FieldValue.serverTimestamp();
+      ref.set({ sessions: nextList, bizInfoUpdatedAt: stamp }, { merge: true }).then(function () {
+        if (btn) btn.disabled = false;
+        sessList = nextList;
+        sessEditing = null;
+        sessFormImage = '';
+        sessRenderRows();
+        cdToast(doneMsg);
+      }).catch(function () {
+        if (btn) btn.disabled = false;
+        cdToast('Your sessions could not be saved. Check your connection and try again.', 'error');
+      });
+    }
+    function setupSessionsCard() {
+      var rows = document.getElementById('sessRows');
+      if (rows) rows.addEventListener('click', function (e) {
+        var btn = e.target.closest('[data-act]');
+        if (!btn) return;
+        var row = btn.closest('.sess-row');
+        var act = btn.getAttribute('data-act');
+        var idxRaw = row ? row.getAttribute('data-sess-idx') : null;
+        var idx = idxRaw === 'new' ? 'new' : parseInt(idxRaw, 10);
+        if (act === 'sess-edit') {
+          sessEditing = idx;
+          sessFormImage = (sessList && sessList[idx] && sessList[idx].imageUrl) || '';
+          sessRenderRows();
+        } else if (act === 'sess-cancel') {
+          sessEditing = null;
+          sessFormImage = '';
+          sessRenderRows();
+        } else if (act === 'sess-img-add') {
+          var fileInput = row ? row.querySelector('[data-sess-file]') : null;
+          if (fileInput) fileInput.click();
+        } else if (act === 'sess-img-remove') {
+          sessFormImage = '';
+          sessFormImageRender(row);
+        } else if (act === 'sess-save') {
+          if (sessList === null) return;
+          var pkg = sessReadForm(row);
+          if (!pkg) return;
+          var next = sessList.slice();
+          if (idx === 'new') {
+            if (next.length >= SESS_MAX) { cdToast('Six packages max — remove one to add another.', 'error'); return; }
+            next.push(pkg);
+          } else if (isFinite(idx) && next[idx]) {
+            next[idx] = pkg;
+          } else return;
+          sessSaveList(next, btn, 'Package saved');
+        } else if (act === 'sess-remove') {
+          if (sessList === null || !isFinite(idx) || !sessList[idx]) return;
+          if (!confirm('Remove the "' + sessList[idx].name + '" package?')) return;
+          var after = sessList.slice();
+          after.splice(idx, 1);
+          sessSaveList(after, btn, 'Package removed');
+        }
+      });
+      if (rows) rows.addEventListener('change', function (e) {
+        var input = e.target;
+        if (!input || !input.hasAttribute || !input.hasAttribute('data-sess-file')) return;
+        var row = input.closest ? input.closest('.sess-row') : null;
+        var file = input.files && input.files[0];
+        input.value = '';
+        if (!file) return;
+        if (file.size > 5 * 1024 * 1024) { cdToast('File too large (max 5MB)', 'error'); return; }
+        if (!window.CDUpload || !window.CDUpload.upload) { cdToast('Image uploads are not available right now. Try again in a moment.', 'error'); return; }
+        cdToast('Uploading image...');
+        window.CDUpload.upload(file).then(function (up) {
+          if (!up || !up.url) throw new Error('Upload failed');
+          sessFormImage = up.url;
+          sessFormImageRender(row);
+          cdToast('Image added — save the package to keep it.');
+        }).catch(function () {
+          cdToast('Your image could not be uploaded. Check your connection and try again.', 'error');
+        });
+      });
+      var addBtn = document.getElementById('sessAddBtn');
+      if (addBtn) addBtn.addEventListener('click', function () {
+        if (sessList === null) return;
+        if (sessList.length >= SESS_MAX) { cdToast('Six packages max — remove one to add another.', 'error'); return; }
+        sessEditing = 'new';
+        sessFormImage = '';
+        sessRenderRows();
+      });
+      var retryBtn = document.getElementById('sessRetryBtn');
+      if (retryBtn) retryBtn.addEventListener('click', function () {
+        sessLoadFailed = false;
+        bizLoadFailed = false;
+        sessRenderRows();
         bizLoadCard();
       });
     }
@@ -4706,6 +5121,9 @@ var _pfProCache = null;
 
       // Booking info (public read): what they shoot, where, how to book.
       ppRenderBooking(info);
+
+      // Sessions packages (public read): priced packages + booking links.
+      ppRenderSessions(info);
 
       // Portfolio showcase (public read)
       pfRenderPublic(info.uid, info.displayName || info.username);
