@@ -112,6 +112,10 @@ body{display:block !important;justify-content:normal !important;align-items:norm
 .feed-action{display:inline-block;font-family:var(--font-d);font-size:12px;color:var(--green);
   text-decoration:none;border:1px solid var(--green-border);border-radius:8px;padding:8px 14px;
   background:var(--green-soft)}
+/* Expired open challenge: dimmed, muted label + action — never reads as takeable */
+.feed-type.expired{color:var(--muted-2);border-color:var(--border);background:transparent}
+.feed-card.duel-expired .feed-card-header,.feed-card.duel-expired .feed-text{opacity:.55}
+button.feed-action.duel-expired-action{color:var(--muted-2);border-color:var(--border);background:transparent;cursor:pointer}
 /* link cards: the first camerasdecoded.com link in a post body gets a
    compact card (title + image from the page's OG tags). Non-CD links
    get nothing — no card, no fetch, no linkify. The slot is a pure
@@ -335,12 +339,12 @@ padding:8px 4px;cursor:pointer;border-radius:8px}
 .del-wrap.sealing .del-ring{opacity:1}
 .del-wrap.sealing .del-ring circle{transition:stroke-dashoffset .4s ease;stroke-dashoffset:0}
 .del-wrap.sealing .del-disc .del-bin{color:#8deb00}
-/* Undo / error toast — clears the bottom nav */
-.del-toast{position:fixed;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom,0px) + 88px);
+/* Toast — clears the safe zone, sits below the floating header (standing rule) */
+.del-toast{position:fixed;left:16px;right:16px;top:calc(max(12px, env(safe-area-inset-top, 0px)) + 66px);
   z-index:302;max-width:480px;margin:0 auto;background:#151517;border:1px solid var(--border);
   border-radius:12px;padding:12px 14px;display:flex;align-items:center;justify-content:space-between;
   gap:12px;box-shadow:0 8px 28px rgba(0,0,0,.5);
-  opacity:0;transform:translateY(12px);pointer-events:none;transition:opacity .25s ease,transform .25s ease}
+  opacity:0;transform:translateY(-12px);pointer-events:none;transition:opacity .25s ease,transform .25s ease}
 .del-toast.show{opacity:1;transform:translateY(0);pointer-events:auto}
 .del-toast-msg{font-size:14px;color:var(--text)}
 .del-toast-undo{background:none;border:none;color:#8deb00;font-family:var(--font-b);
@@ -783,6 +787,29 @@ async function arenaPhaseFor(db, roundId){
   arenaPhaseCache.set(roundId, phase);
   return phase;
 }
+/* Open-challenge duel states, one read per distinct duel id, cached for
+   the page session. Powers the expired treatment on duel_open cards.
+   A failed read resolves to 'unknown' — the card keeps its takeable
+   rendering; the feed never breaks over one card. */
+const duelStateCache = new Map();
+function duelStateOf(d){
+  if (d.opponentUid || d.acceptedAt) return 'claimed';
+  const v = d.acceptBy;
+  const ab = v && v.toMillis ? v.toMillis() : (typeof v === 'number' ? v : (v && v.seconds ? v.seconds * 1000 : 0));
+  if (ab && Date.now() > ab) return 'expired';
+  return 'open';
+}
+async function duelStateFor(db, duelId){
+  if (!duelId) return 'unknown';
+  if (duelStateCache.has(duelId)) return duelStateCache.get(duelId);
+  let state = 'unknown';
+  try {
+    const snap = await db.collection('duels').doc(duelId).get();
+    if (snap.exists) state = duelStateOf(snap.data() || {});
+  } catch (e) {}
+  duelStateCache.set(duelId, state);
+  return state;
+}
 /* The Arena door on entry/winner cards: lands on the round — and on the
    entry itself, so a tap during voting opens that shot ready to vote.
    The Arena side stays blind (aliases until close); this link adds no
@@ -1127,6 +1154,14 @@ async function loadFeed() {
       if ((d.type === 'arena_entry' || d.type === 'arena_winner') && d.targetId) arenaTargets.add(d.targetId);
     });
     await Promise.all(Array.from(arenaTargets).map(id => arenaPhaseFor(db, id)));
+
+    /* Same for open-challenge cards: resolve each duel's live state so
+       an expired challenge renders expired, not takeable. */
+    const duelTargets = new Set();
+    ordered.forEach(d => {
+      if (d.type === 'duel_open' && d.targetId) duelTargets.add(d.targetId);
+    });
+    await Promise.all(Array.from(duelTargets).map(id => duelStateFor(db, id)));
 
     let shown = 0;
     const frag = document.createDocumentFragment();
@@ -1638,6 +1673,7 @@ async function loadFeed() {
       delEls.toast.classList.add('show');
       delUndoTimer = setTimeout(delHideToast, 3500);
     }
+    function showExpiredDuelToast(){ delShowError('This open challenge expired.'); }
     function delClearUndo(){
       if(delUndoTimer){ clearTimeout(delUndoTimer); delUndoTimer = null; }
       delUndo = null;
@@ -1687,6 +1723,9 @@ async function loadFeed() {
         else if(act.dataset.act === 'del-comment') handleCommentDelete(act);
         return;
       }
+      /* Expired open challenge: the action no longer navigates — a tap
+         informs instead of dead-ending. */
+      if(e.target.closest('[data-duel-expired]')){ showExpiredDuelToast(); return; }
       /* Plasma (PR B): a tap on a transmission card's body opens that
          transmission in the Cynetis plasma modal. Interactive elements
          (links, buttons, inputs, the action bar, comments) returned above
@@ -1694,6 +1733,9 @@ async function loadFeed() {
       if(e.target.closest('a, button, input, textarea, select, .comments, .flash-row')) return;
       const cynCard = e.target.closest('.feed-card.cynetis');
       if(cynCard && cynCard._feedData) cdpOpenTransmission(cynCard._feedData);
+      /* Same for the expired card's body: a tap anywhere on it (outside
+         the action bar / comments, which returned above) informs. */
+      if(e.target.closest('.feed-card.duel-expired')){ showExpiredDuelToast(); return; }
       const cs = e.target.closest('[data-csend]');
       if(cs){ sendComment(cs.dataset.csend); return; }
     };
@@ -1727,9 +1769,11 @@ async function loadFeed() {
         try {
           const doc = await firebase.firestore().collection('feedItems').doc(id).get();
           if (doc.exists) {
+            const dd = doc.data();
+            if (dd.type === 'duel_open' && dd.targetId) await duelStateFor(firebase.firestore(), dd.targetId);
             const empty = feedList.querySelector('.feed-empty');
             if (empty) feedList.innerHTML = '';
-            card = renderCard(Object.assign({ _id: doc.id }, doc.data()));
+            card = renderCard(Object.assign({ _id: doc.id }, dd));
             feedList.prepend(card);
             if (typeof loadFlashData === 'function') loadFlashData();
             if (typeof initCarousels === 'function') initCarousels(feedList);
@@ -1823,15 +1867,17 @@ async function loadFeed() {
         return el;
       }
       /* social: default */
-      el.className = d.type === 'cynetis_post' ? 'feed-card cynetis' : (d.type === 'arena_winner' ? 'feed-card winner' : 'feed-card');
-      const typeCls = d.type === 'arena_winner' ? 'feed-type winner' : 'feed-type';
+      const duelExpired = d.type === 'duel_open' && duelStateCache.get(d.targetId) === 'expired';
+      el.className = (d.type === 'cynetis_post' ? 'feed-card cynetis' : (d.type === 'arena_winner' ? 'feed-card winner' : 'feed-card')) + (duelExpired ? ' duel-expired' : '');
+      const typeCls = d.type === 'arena_winner' ? 'feed-type winner' : (duelExpired ? 'feed-type expired' : 'feed-type');
+      const typeLabel = duelExpired ? 'Expired' : (TYPE_LABELS[d.type] || d.type);
       const avatarHtml = d.actorAvatar ? `<img src="${esc(d.actorAvatar)}" alt=""/>` : esc((d.actorName||'?')[0].toUpperCase());
       const headerHtml =
         `<div class="feed-card-header">` +
           `<div class="feed-avatar">${avatarHtml}</div>` +
           `<div class="feed-meta"><div class="feed-actor">${esc(d.actorName||'Operator')}</div>` +
           `<div class="feed-time">${timeAgo(d.createdAt)}</div></div>` +
-          (d.type === 'post' ? '' : `<div class="${typeCls}">${esc(TYPE_LABELS[d.type]||d.type)}</div>`) +
+          (d.type === 'post' ? '' : `<div class="${typeCls}">${esc(typeLabel)}</div>`) +
         `</div>`;
       /* transmissions carry her loop as the card visual, header over it */
       const cynStage = d.type === 'cynetis_post' ?
@@ -1846,7 +1892,9 @@ async function loadFeed() {
         linkCardSlotHTML(d) +
         carouselHTML(getImageUrls(d)) +
         arenaCardLinkHTML(d) +
-        (d.actionUrl ? `<a class="feed-action" href="${esc(d.actionUrl)}">${esc(d.actionLabel||'View')}</a>` : '')+
+        (duelExpired
+          ? `<button type="button" class="feed-action duel-expired-action" data-duel-expired="1">Expired</button>`
+          : (d.actionUrl ? `<a class="feed-action" href="${esc(d.actionUrl)}">${esc(d.actionLabel||'View')}</a>` : ''))+
         actionBarHTML(d);
       el._feedData = d;
       return el;
@@ -1871,6 +1919,9 @@ async function loadFeed() {
       const targets = new Set();
       items.forEach(d => { if ((d.type === 'arena_entry' || d.type === 'arena_winner') && d.targetId) targets.add(d.targetId); });
       await Promise.all(Array.from(targets).map(id => arenaPhaseFor(db, id)));
+      const duelTargets = new Set();
+      items.forEach(d => { if (d.type === 'duel_open' && d.targetId) duelTargets.add(d.targetId); });
+      await Promise.all(Array.from(duelTargets).map(id => duelStateFor(db, id)));
       const frag = document.createDocumentFragment();
       items.forEach(d => frag.appendChild(renderCard(d)));
       const empty = feedList.querySelector('.feed-empty');
