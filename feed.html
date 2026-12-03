@@ -239,6 +239,28 @@ padding:12px;min-height:60px;resize:vertical;margin-bottom:10px}
 .sg-post:disabled{opacity:.5;cursor:default}
 .sg-post:disabled::before{animation:none}
 @media(prefers-reduced-motion:reduce){.sg-post::before{animation:none}}
+/* Duels tab CTA: the tab's single primary action — the composer Post
+   button's chase treatment, reused (same --sg-angle/sgSpin). Flat: no
+   card box, one quiet line over the button. */
+.duels-cta{margin:0 0 16px}
+.duels-cta[hidden]{display:none}
+.duels-cta-line{font-size:13px;color:var(--muted);line-height:1.5;margin:0 0 10px}
+.duels-challenge-cta{position:relative;display:flex;align-items:center;justify-content:center;box-sizing:border-box;
+  width:100%;height:52px;border-radius:12px;border:1px solid transparent;cursor:pointer;text-decoration:none;
+  background-color:#0e0f0e;
+  background-image:linear-gradient(120deg, rgba(255,255,255,.10), rgba(255,255,255,0) 42%),
+    linear-gradient(165deg, rgba(141,235,0,.20) 0%, rgba(141,235,0,.07) 60%, rgba(141,235,0,.13) 100%);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.09), 0 6px 22px rgba(141,235,0,.10)}
+.duels-challenge-cta::before{content:'';position:absolute;inset:-0.5px;border-radius:inherit;
+  padding:1.5px;opacity:.4;pointer-events:none;
+  background:conic-gradient(from var(--sg-angle,120deg),
+    transparent 20%, #8deb00 40%, transparent 60%, #8deb00 80%, transparent 100%);
+  -webkit-mask:linear-gradient(#000,#000) content-box, linear-gradient(#000,#000);
+  -webkit-mask-composite:xor; mask:linear-gradient(#000,#000) content-box, linear-gradient(#000,#000);
+  mask-composite:exclude; animation:sgSpin 6s linear infinite}
+.duels-challenge-cta span{font-weight:800;font-size:13px;letter-spacing:.12em;color:#8deb00;
+  text-transform:uppercase;text-shadow:0 0 18px rgba(141,235,0,.45);font-family:var(--font-d)}
+@media(prefers-reduced-motion:reduce){.duels-challenge-cta::before{animation:none}}
 .composer button:not(.sg-post):not(.composer-tool){background:var(--green);border:none;color:#0a0a0a;border-radius:8px;
 padding:10px 20px;font-family:var(--font-d);font-size:12px;font-weight:700;cursor:pointer}
 .composer-row{display:flex;gap:8px;align-items:center}
@@ -549,6 +571,7 @@ font-size:11px;cursor:pointer}
     <div class="filter-tabs" id="filterTabs" role="radiogroup" aria-label="Feed filters">
       <button class="jelly-chip active" data-f="all" role="radio" aria-checked="true">All<span class="tab-dot" hidden></span></button>
       <button class="jelly-chip" data-f="arena" role="radio" aria-checked="false">Arena<span class="tab-dot" hidden></span></button>
+      <button class="jelly-chip" data-f="duels" role="radio" aria-checked="false">Duels<span class="tab-dot" hidden></span></button>
       <button class="jelly-chip" data-f="photos" role="radio" aria-checked="false">Photos<span class="tab-dot" hidden></span></button>
       <button class="jelly-chip" data-f="clubs" role="radio" aria-checked="false">Clubs<span class="tab-dot" hidden></span></button>
       <button class="jelly-chip" data-f="ideas" role="radio" aria-checked="false">Ideas<span class="tab-dot" hidden></span></button>
@@ -556,6 +579,10 @@ font-size:11px;cursor:pointer}
       <button class="jelly-chip" data-f="content" role="radio" aria-checked="false">Articles<span class="tab-dot" hidden></span></button>
     </div>
   </div>
+    <div class="duels-cta" id="duelsCta" hidden>
+      <p class="duels-cta-line">One theme, 24 hours to shoot — the community picks the winner.</p>
+      <a class="duels-challenge-cta" href="/profile.html?challenge=open"><span>Challenge someone</span></a>
+    </div>
     <div class="sig-pill-wrap"><button id="sigPill" class="sig-pill" type="button"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg><span id="sigPillTxt">New signals</span></button></div>
     <div id="feedList"><div class="feed-loading">Loading the signal…</div></div>
   </div>
@@ -908,12 +935,20 @@ const sigLive = { queue: [], newestMs: 0, timer: null, visHandler: null, checkin
 const FILTER_TYPES = {
   all: null,
   arena: ['arena_entry','arena_winner','arena_drop'],
+  duels: ['duel_open','duel_entry','duel_result'],
   photos: ['post','club_post','arena_entry','arena_winner','duel_entry','duel_result'],
   clubs: ['club_post'],
   ideas: ['suggestion'],
   milestones: ['xp_milestone'],
   content: ['blog_post','protocol','podcast']
 };
+/* The Duels tab carries the Challenge CTA; every other tab hides it.
+   Synced on tab switch (click/keyboard) and on every loadFeed, so
+   auth-triggered reloads and search-exit filter resets stay correct. */
+function syncDuelsCta(){
+  const el = document.getElementById('duelsCta');
+  if (el) el.hidden = activeFilter !== 'duels';
+}
 /* JellyRadio filter chips: selected swells, neighbors barge outward with stagger */
 (function(){
   var tabs = document.getElementById('filterTabs');
@@ -947,6 +982,7 @@ const FILTER_TYPES = {
     if(idx < 0) return;
     jellyTo(idx);
     activeFilter = b.dataset.f;
+    syncDuelsCta();
     loadFeed();
   });
   // keyboard: arrows move selection
@@ -962,6 +998,7 @@ const FILTER_TYPES = {
     chips[next].focus();
     jellyTo(next);
     activeFilter = chips[next].dataset.f;
+    syncDuelsCta();
     loadFeed();
   });
 })();
@@ -1090,6 +1127,7 @@ async function loadFeed() {
       return;
     }
     updateComposer();
+    syncDuelsCta();
     const db = firebase.firestore();
     const snap = await db.collection('feedItems').orderBy('createdAt','desc').limit(50).get();
     feedList.innerHTML = '';
@@ -2060,7 +2098,9 @@ async function loadFeed() {
     if (shown === 0) {
       const msg = activeFilter === 'all'
         ? 'Nothing here yet.<br/>Enter the Arena or hit a milestone to light up the feed.'
-        : 'Nothing in this view yet.';
+        : (activeFilter === 'duels'
+          ? 'No duels yet.<br/>Challenge someone to start the first one.'
+          : 'Nothing in this view yet.');
       feedList.innerHTML = '<div class="feed-empty"><div class="big">◌</div><div>'+msg+'</div></div>';
       armSignalLive();
       updateTabDots(true);
