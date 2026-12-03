@@ -473,6 +473,28 @@
     .ppds-result.won { color: var(--green); }
     .ppds-sub { display: block; font-family: 'Space Mono', monospace; font-size: 10px; letter-spacing: .5px; color: var(--text-muted); margin-top: 2px; white-space: nowrap; }
 
+    /* Duels showcase (public tab + own tab header): the record as a
+       trophy display — big numbers, green on the wins — with honor
+       chips and the visitor's way in below. Flat by design: divider
+       rhythm, no card chrome of its own. */
+    .ppdv-record { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 2px 0 4px; }
+    .ppdv-stat { background: rgba(255,255,255,.04); border: 1px solid var(--border-dim); border-radius: 12px; padding: 12px 6px; text-align: center; }
+    .ppdv-stat b { display: block; font-size: 24px; letter-spacing: -.01em; line-height: 1.1; }
+    .ppdv-stat b .grn { color: var(--green); }
+    .ppdv-stat span { font-family: 'Space Mono', monospace; font-size: 9px; letter-spacing: 1.5px; text-transform: uppercase; color: var(--text-muted); }
+    .ppdv-awards { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 2px; }
+    .ppdv-award { font-family: 'Space Mono', monospace; font-size: 11px; letter-spacing: 1px; text-transform: uppercase; color: var(--green); border: 1px solid var(--border-dim); border-color: rgba(141,235,0,.35); border-radius: 999px; padding: 5px 12px; background: rgba(141,235,0,.05); }
+    .ppdv-award b { color: #fff; font-weight: 700; }
+    .ppdv-cta { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border-dim); text-align: center; }
+    .ppdv-cta-line { font-size: 14px; line-height: 1.55; color: var(--text-muted); margin: 0 0 12px; }
+    .ppdv-cta-line b { color: #fff; }
+    .ppdv-cta .pp-btn { min-width: min(280px, 100%); justify-content: center; }
+    .pp-brief-input { width: 100%; resize: vertical; font-family: inherit; line-height: 1.5; }
+    @media (max-width: 640px) {
+      .ppdv-stat { background: transparent; border: none; border-radius: 0; padding: 8px 2px; }
+      .ppdv-record { gap: 2px; }
+    }
+
     /* Cover Share button (icon-only): 2px vertical padding so the 11px
        icon fits the shared 19px pill height without overflowing. Dark
        back so it reads over any cover photo. */
@@ -1571,10 +1593,13 @@
         <div class="pp-pins-head">Pinned <span class="tag" id="ppPinsTag"></span></div>
         <div class="pp-pins" id="ppPinsRow"></div>
       </div>
-      <!-- Tabs: Portfolio / Posts / About (public view has no duels or badge-case data). -->
+      <!-- Tabs: Portfolio / Posts / Duels / About. Duels is the showcase:
+           the operator's record, honors, and recent results — duelRecords
+           is public-read, so visitors see the proof. -->
       <div class="pp-tabs" id="ppTabsPublic" role="tablist">
         <button type="button" class="pp-tab active" data-tab="portfolio" role="tab">Portfolio</button>
         <button type="button" class="pp-tab" data-tab="posts" role="tab">Posts</button>
+        <button type="button" class="pp-tab" data-tab="duels" role="tab">Duels</button>
         <button type="button" class="pp-tab" data-tab="about" role="tab">About</button>
       </div>
       <div id="ppTabPublicPortfolio">
@@ -1608,6 +1633,14 @@
           <button type="button" class="pp-btn pp-posts-more" id="ppPostsMorePublic" hidden>Load more</button>
         </div>
       </div>
+      <div id="ppTabPublicDuels" hidden>
+        <div class="pp-card" style="margin-top:12px;">
+          <div id="ppDuelsShowcasePublic"><p class="ppd-empty">Loading duels…</p></div>
+        </div>
+      </div>
+      <!-- Same footer as the own view: its trailing space is what lets the
+           last panel's final element scroll clear of the bottom nav. -->
+      <footer class="profile-footer">© 2026 Cameras Decoded · All signals locked</footer>
     </div>
 
     <!-- ===== PROFILE CONTENT ===== -->
@@ -1840,7 +1873,9 @@
       </div>
       </div><!-- /#ppTabPortfolio -->
       <div id="ppTabAwards" hidden></div>
-      <div id="ppTabDuels" hidden></div>
+      <!-- Own Duels tab: the showcase (record + honors) renders into the
+           mount; ppShowTab appends the duelsCard after it. -->
+      <div id="ppTabDuels" hidden><div id="ppDuelsShowcaseOwn"></div></div>
       <div id="ppTabAbout" hidden></div>
       <div id="ppTabPosts" hidden>
         <div class="card" id="postsCard">
@@ -1871,6 +1906,8 @@
     <p class="pp-sheet-sub" id="ppChallengeSub">Pick a theme. They have 24 hours to accept, then you both have 24 hours to shoot it. The community votes on the winner — miss your shot and you lose by default.</p>
     <label class="pp-field-label" for="ppThemeInput">Theme</label>
     <input type="text" class="pp-theme-input" id="ppThemeInput" maxlength="60" placeholder="Night neon" autocomplete="off">
+    <label class="pp-field-label" for="ppBriefInput" style="margin-top:14px;">Brief — what you&rsquo;re both shooting</label>
+    <textarea class="pp-theme-input pp-brief-input" id="ppBriefInput" maxlength="240" rows="3" placeholder="One or two lines. The scene, the light, the moment — enough that you both know the assignment." autocomplete="off"></textarea>
     <p class="pp-err" id="ppChallengeErr" role="alert"></p>
     <button type="button" class="pp-btn chasing-border" id="ppChallengeSend" style="width:100%;justify-content:center;margin-top:12px;">Send challenge</button>
   </div>
@@ -3275,19 +3312,26 @@ var _pfProCache = null;
       // Posts load lazily on first open — no reads for visitors who never
       // look at the tab.
       if (name === 'posts') ppOpenPostsTab('own');
+      // The Duels tab opens with the showcase (record + honors) above the
+      // card; it renders from the same cache the card loads.
+      if (name === 'duels') ppRenderOwnDuelsShowcase();
     }
     function ppShowTabPublic(name) {
       _ppActivePublicTab = name;
       var port = document.getElementById('ppTabPublicPortfolio');
       var posts = document.getElementById('ppTabPublicPosts');
+      var duels = document.getElementById('ppTabPublicDuels');
       var about = document.getElementById('ppTabPublicAbout');
       if (port) port.hidden = (name !== 'portfolio');
       if (posts) posts.hidden = (name !== 'posts');
+      if (duels) duels.hidden = (name !== 'duels');
       if (about) about.hidden = (name !== 'about');
       document.querySelectorAll('#ppTabsPublic .pp-tab').forEach(function (b) {
         b.classList.toggle('active', b.getAttribute('data-tab') === name);
       });
       if (name === 'posts') ppOpenPostsTab('pub');
+      // Duels showcase loads lazily on first open, same as posts.
+      if (name === 'duels') ppLoadPublicDuels();
     }
     function setupProfileTabs() {
       if (window._ppTabsWired) return;
@@ -4605,8 +4649,8 @@ var _pfProCache = null;
       if (d.voteBy) return now > ppTsMs(d.voteBy);
       return now > ppTsMs(d.submitBy);
     }
-    var PP_CHALLENGE_SUB_NAMED = 'Pick a theme. They have 24 hours to accept, then you both have 24 hours to shoot it. The community votes on the winner — miss your shot and you lose by default.';
-    var PP_CHALLENGE_SUB_OPEN = 'Anyone can take this on — the first operator to accept duels you. They have 24 hours to accept, then you both have 24 hours to shoot it. The community votes on the winner — miss your shot and you lose by default.';
+    var PP_CHALLENGE_SUB_NAMED = 'Pick a theme and write the brief — what you\u2019re both shooting. They have 24 hours to accept, then you both have 24 hours to shoot it. The community votes on the winner — miss your shot and you lose by default.';
+    var PP_CHALLENGE_SUB_OPEN = 'Anyone can take this on — the first operator to accept duels you. Pick a theme and write the brief — what you\u2019re both shooting. They have 24 hours to accept, then you both have 24 hours to shoot it. The community votes on the winner — miss your shot and you lose by default.';
     function ppOpenChallengeSheet(info) {
       ppChallengeTarget = info;
       var isOpen = !!(info && info.open);
@@ -4618,6 +4662,8 @@ var _pfProCache = null;
       if (sendBtn) sendBtn.textContent = isOpen ? 'Post open challenge' : 'Send challenge';
       var input = document.getElementById('ppThemeInput');
       if (input) input.value = '';
+      var briefInput = document.getElementById('ppBriefInput');
+      if (briefInput) briefInput.value = '';
       var err = document.getElementById('ppChallengeErr');
       if (err) err.textContent = '';
       var v = document.getElementById('ppVeil'), sh = document.getElementById('ppChallengeSheet');
@@ -4633,11 +4679,30 @@ var _pfProCache = null;
       if (sh) sh.classList.remove('open');
       setTimeout(function () { if (sh && !sh.classList.contains('open')) sh.hidden = true; }, 340);
     }
+    /* Create with the brief; if the live rules predate the brief
+       allowance (permission-denied), retry theme-only so the duel still
+       creates — the brief lands once the owner pastes the allowance. */
+    function ppAddDuel(col, payload) {
+      return col.add(payload).catch(function (e) {
+        if (e && e.code === 'permission-denied' && payload.brief) {
+          var retry = {};
+          Object.keys(payload).forEach(function (k) { if (k !== 'brief') retry[k] = payload[k]; });
+          return col.add(retry);
+        }
+        throw e;
+      });
+    }
     function ppSendChallenge() {
       var input = document.getElementById('ppThemeInput');
       var errEl = document.getElementById('ppChallengeErr');
       var theme = input ? input.value.trim() : '';
       if (!theme) { if (errEl) errEl.textContent = 'Give the duel a theme first.'; return; }
+      /* The brief is the assignment — a theme alone ("Neon") leaves both
+         operators guessing. Required for new duels; older duels without
+         one still render theme-only everywhere. */
+      var briefInput = document.getElementById('ppBriefInput');
+      var brief = briefInput ? briefInput.value.trim() : '';
+      if (!brief) { if (errEl) errEl.textContent = 'Add the brief — one or two lines on what you\u2019re both shooting.'; return; }
       if (!ppChallengeTarget) return;
       var me = auth && auth.currentUser;
       if (!me || !db) return;
@@ -4664,7 +4729,7 @@ var _pfProCache = null;
               if (data.open && !data.opponentUid && !data.acceptedAt && !ppIsDuelTerminal(data, now0)) liveOpen = liveOpen || d.id;
             });
             if (liveOpen) { window.location.href = '/duel.html?d=' + liveOpen; return null; }
-            return col0.add({
+            return ppAddDuel(col0, {
               challengerUid: me.uid,
               challengerName: myName,
               challengerAvatar: myAvatar,
@@ -4673,6 +4738,7 @@ var _pfProCache = null;
               opponentAvatar: '',
               open: true,
               theme: theme,
+              brief: brief,
               createdAt: firebase.firestore.FieldValue.serverTimestamp(),
               acceptBy: firebase.firestore.Timestamp.fromDate(new Date(now0 + 24 * 3600 * 1000)),
               acceptedAt: null,
@@ -4693,7 +4759,7 @@ var _pfProCache = null;
                 actorName: myName,
                 actorAvatar: myAvatar || null,
                 title: theme,
-                text: 'Open challenge — "' + theme + '". First operator to claim it takes the duel.',
+                text: 'Open challenge — "' + theme + '". ' + brief + ' First operator to claim it takes the duel.',
                 imageUrl: null,
                 targetType: 'duel',
                 targetId: ref.id,
@@ -4733,7 +4799,7 @@ var _pfProCache = null;
             });
           });
           if (live) { window.location.href = '/duel.html?d=' + live; return null; }
-          return col.add({
+          return ppAddDuel(col, {
             challengerUid: me.uid,
             challengerName: myName,
             challengerAvatar: myAvatar,
@@ -4741,6 +4807,7 @@ var _pfProCache = null;
             opponentName: opp.displayName || opp.username || 'Operator',
             opponentAvatar: opp.avatarUrl || '',
             theme: theme,
+            brief: brief,
             createdAt: firebase.firestore.FieldValue.serverTimestamp(),
             acceptBy: firebase.firestore.Timestamp.fromDate(new Date(now + 24 * 3600 * 1000)),
             acceptedAt: null,
@@ -5120,7 +5187,180 @@ var _pfProCache = null;
         _ppDuelsRecordResolved = true;
         ppRenderTrophyDuels();
         if (ppDuelsSheetVisible()) ppRenderDuelsSheet();
+        if (_ppActiveTab === 'duels') ppRenderOwnDuelsShowcase();
       }).catch(function () { ppDuelsRecord = null; _ppDuelsRecordResolved = true; ppRenderTrophyDuels(); });
+    }
+
+    /* ---------- Duels showcase: record + honors (public tab, own tab) ----------
+       Proof on display: the record reads like a trophy case, honors are
+       computed facts only (undefeated, win streaks from closed-duel
+       history), and on the public tab the Challenge entry is the
+       visitor's way in. duelRecords is public-read; the stored record
+       wins over the list count when it exists (same rule as the sheet). */
+    var ppPublicInfo = null;
+    var ppPublicViewerUid = null;
+    var ppPublicDuelsState = { uid: null, loaded: false, loading: false };
+
+    function ppDuelShowcaseData(items, uid, record) {
+      var wins = 0, losses = 0, closed = [], now = Date.now();
+      items.forEach(function (it) {
+        var st = ppDuelRowState(it.data, uid, now);
+        if (PPDS_CLOSED_LABELS[st.label]) closed.push({ it: it, st: st, label: st.label });
+        if (st.label === 'Won') wins++;
+        else if (st.label === 'Lost') losses++;
+      });
+      if (record) { wins = record.wins || 0; losses = record.losses || 0; }
+      closed.sort(function (a, b) {
+        return (ppTsMs(b.it.data.closedAt) || ppTsMs(b.it.data.createdAt)) -
+               (ppTsMs(a.it.data.closedAt) || ppTsMs(a.it.data.createdAt));
+      });
+      /* Streaks over played duels only (Won/Lost), newest first —
+         expired/declined/void duels neither extend nor break a streak. */
+      var played = closed.filter(function (c) { return c.label === 'Won' || c.label === 'Lost'; });
+      var cur = 0;
+      for (var i = 0; i < played.length; i++) { if (played[i].label === 'Won') cur++; else break; }
+      var best = 0, run = 0;
+      played.forEach(function (c) { run = (c.label === 'Won') ? run + 1 : 0; if (run > best) best = run; });
+      var playedCount = wins + losses;
+      return {
+        wins: wins, losses: losses, played: playedCount,
+        winRate: playedCount ? Math.round(wins / playedCount * 100) + '%' : '—',
+        xp: wins * PPDS_DUEL_WIN_XP,
+        streak: cur, bestStreak: best,
+        undefeated: wins > 0 && losses === 0,
+        total: items.length, closed: closed
+      };
+    }
+
+    function ppDuelsShowcaseCta(opts, first) {
+      var wrap = document.createElement('div');
+      wrap.className = 'ppdv-cta';
+      var name = opts.name || 'Operator';
+      var line = document.createElement('p');
+      line.className = 'ppdv-cta-line';
+      line.innerHTML = first
+        ? 'Be the first duel on this record. <b>One theme, 24 hours to shoot</b> — the community picks the winner.'
+        : 'Think you can take ' + ppEsc(name) + '? <b>One theme, 24 hours to shoot</b> — the community picks the winner.';
+      wrap.appendChild(line);
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pp-btn';
+      btn.id = 'ppdvChallengeBtn';
+      btn.textContent = 'Challenge ' + name;
+      btn.addEventListener('click', function () {
+        if (!ppPublicViewerUid) {
+          if (window.CDSocial) window.CDSocial.toast('Sign in to challenge operators');
+          setTimeout(function () { window.location.href = 'login.html'; }, 1400);
+          return;
+        }
+        if (ppPublicInfo) ppOpenChallengeSheet(ppPublicInfo);
+      });
+      wrap.appendChild(btn);
+      return wrap;
+    }
+
+    function ppRenderDuelsShowcase(mount, d, opts) {
+      if (!mount) return;
+      opts = opts || {};
+      var showCta = !opts.own && ppPublicViewerUid !== opts.uid;
+      while (mount.firstChild) mount.removeChild(mount.firstChild);
+      if (!d.total && !d.played) {
+        var empty = document.createElement('p');
+        empty.className = 'ppd-empty';
+        empty.textContent = opts.own
+          ? 'No duels yet — challenge an operator from their profile, or post an open challenge from your duels sheet.'
+          : 'No duels yet — the record starts with the first one.';
+        mount.appendChild(empty);
+        if (showCta) mount.appendChild(ppDuelsShowcaseCta(opts, true));
+        return;
+      }
+      var rec = document.createElement('div');
+      rec.className = 'ppdv-record';
+      rec.innerHTML =
+        '<div class="ppdv-stat"><b><span class="grn">' + d.wins + '</span>–' + d.losses + '</b><span>Record</span></div>' +
+        '<div class="ppdv-stat"><b>' + d.winRate + '</b><span>Win rate</span></div>' +
+        '<div class="ppdv-stat"><b>' + d.xp + '</b><span>Duel XP</span></div>' +
+        '<div class="ppdv-stat"><b>' + (d.played ? d.streak : '—') + '</b><span>Win streak</span></div>';
+      mount.appendChild(rec);
+      /* Honors: computed facts only, each shown only while it is true. */
+      var awards = [];
+      if (d.undefeated) awards.push('Undefeated');
+      if (d.streak >= 2) awards.push('<b>' + d.streak + '</b>-win streak');
+      if (d.bestStreak >= 2 && d.bestStreak > d.streak) awards.push('Longest streak · <b>' + d.bestStreak + '</b>');
+      if (awards.length) {
+        var aw = document.createElement('div');
+        aw.className = 'ppdv-awards';
+        awards.forEach(function (a) {
+          var chip = document.createElement('span');
+          chip.className = 'ppdv-award';
+          chip.innerHTML = a;
+          aw.appendChild(chip);
+        });
+        mount.appendChild(aw);
+      }
+      if (opts.own) return; /* the card below carries the full list */
+      var sec = document.createElement('div');
+      sec.className = 'ppds-sec';
+      sec.textContent = 'Recent duels';
+      mount.appendChild(sec);
+      if (!d.closed.length) {
+        var none = document.createElement('p');
+        none.className = 'ppd-empty';
+        none.textContent = 'No closed duels yet.';
+        mount.appendChild(none);
+      }
+      d.closed.slice(0, 5).forEach(function (c) {
+        var right = document.createElement('span');
+        right.className = 'ppds-right';
+        var res = document.createElement('span');
+        res.className = 'ppds-result' + (c.label === 'Won' ? ' won' : '');
+        res.textContent = c.label;
+        right.appendChild(res);
+        var sub = document.createElement('span');
+        sub.className = 'ppds-sub';
+        sub.textContent = ppFmtDuelDate(ppTsMs(c.it.data.closedAt) || ppTsMs(c.it.data.createdAt));
+        right.appendChild(sub);
+        mount.appendChild(ppDuelSheetRow(c.it, opts.uid, right));
+      });
+      if (showCta) mount.appendChild(ppDuelsShowcaseCta(opts, false));
+    }
+
+    function ppRenderOwnDuelsShowcase() {
+      var mount = document.getElementById('ppDuelsShowcaseOwn');
+      if (!mount || !ppDuelsCache) return;
+      var record = (ppDuelsRecordLoaded && ppDuelsRecord) ? ppDuelsRecord : null;
+      var d = ppDuelShowcaseData(ppDuelsCache.items, ppDuelsCache.uid, record);
+      ppRenderDuelsShowcase(mount, d, { own: true, uid: ppDuelsCache.uid });
+    }
+
+    function ppLoadPublicDuels() {
+      var uid = ppPublicDuelsState.uid;
+      var mount = document.getElementById('ppDuelsShowcasePublic');
+      if (!uid || !mount || !db || ppPublicDuelsState.loading || ppPublicDuelsState.loaded) return;
+      ppPublicDuelsState.loading = true;
+      var col = db.collection('duels');
+      var q1 = col.where('challengerUid', '==', uid).get().catch(function () { return null; });
+      var q2 = col.where('opponentUid', '==', uid).get().catch(function () { return null; });
+      var q3 = db.collection('duelRecords').doc(uid).get().catch(function () { return null; });
+      Promise.all([q1, q2, q3]).then(function (res) {
+        ppPublicDuelsState.loading = false;
+        if (ppPublicDuelsState.uid !== uid) return; /* profile changed under us */
+        var list = [], seen = {};
+        [res[0], res[1]].forEach(function (snap) {
+          if (!snap) return;
+          snap.forEach(function (doc) {
+            if (!seen[doc.id]) { seen[doc.id] = 1; list.push({ id: doc.id, data: doc.data() }); }
+          });
+        });
+        var record = (res[2] && res[2].exists) ? (res[2].data() || {}) : null;
+        var d = ppDuelShowcaseData(list, uid, record);
+        ppPublicDuelsState.loaded = true;
+        var name = ppPublicInfo ? (ppPublicInfo.displayName || ppPublicInfo.username || 'Operator') : 'Operator';
+        ppRenderDuelsShowcase(mount, d, { uid: uid, name: name });
+      }).catch(function () {
+        ppPublicDuelsState.loading = false;
+        if (mount) mount.innerHTML = '<p class="ppd-empty">Could not load duels.</p>';
+      });
     }
     function ppLoadDuelVotes(duelId, d, uid) {
       if (!db || ppDuelsVotes[duelId]) return;
@@ -5178,6 +5418,13 @@ var _pfProCache = null;
     })();
 
     function renderPublicView(info, viewerUid) {
+      /* The Duels showcase (public tab) reads these: who the profile is,
+         who is looking, and a fresh lazy-load state per profile. */
+      ppPublicInfo = info;
+      ppPublicViewerUid = viewerUid;
+      ppPublicDuelsState = { uid: info.uid, loaded: false, loading: false };
+      var pubDuelsMount = document.getElementById('ppDuelsShowcasePublic');
+      if (pubDuelsMount) pubDuelsMount.innerHTML = '<p class="ppd-empty">Loading duels…</p>';
       document.getElementById('loadingState').style.display = 'none';
       document.getElementById('profileContent').style.display = 'none';
       var pv = document.getElementById('publicProfileView');
