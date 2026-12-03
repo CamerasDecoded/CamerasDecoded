@@ -2494,6 +2494,27 @@
       } catch (e) { /* fail closed: no row */ }
     }
 
+    /* Deep link: /profile.html?challenge=open (the Signal feed's Duels
+       tab CTA) opens the existing challenge composer in open-challenge
+       mode once the own profile has rendered. Waits for the boot veil
+       to clear (same pattern as the onboarding Next card below) so the
+       sheet never opens under the tap-to-enter veil. Runs once. */
+    var ppChallengeDeepLinkDone = false;
+    function ppMaybeOpenChallengeDeepLink() {
+      if (ppChallengeDeepLinkDone) return;
+      try {
+        if (new URLSearchParams(window.location.search).get('challenge') !== 'open') return;
+      } catch (e) { return; }
+      ppChallengeDeepLinkDone = true;
+      function open() { try { ppOpenChallengeSheet({ open: true }); } catch (e) {} }
+      if (!document.getElementById('cdBootVeil')) { open(); return; }
+      var mo = new MutationObserver(function () {
+        if (!document.getElementById('cdBootVeil')) { mo.disconnect(); open(); }
+      });
+      mo.observe(document.documentElement, { childList: true });
+      setTimeout(function () { mo.disconnect(); if (!document.getElementById('cdBootVeil')) open(); }, 30000);
+    }
+
     function renderProfile(data) {
       // Update shared components
       if (window.Header && typeof window.Header.setUserData === 'function') {
@@ -5647,6 +5668,7 @@ var _pfProCache = null;
         const data = await getUserData(user);
         renderProfile(data);
         ppMaybeShowSetupRow(data);
+        ppMaybeOpenChallengeDeepLink();
         ppLoadDuelsCard(user.uid);
         ppLoadDuelsRecord(user.uid); // trophy case: duel wins
         // Open to hire toggle: own view only, independent of CDSocial.
