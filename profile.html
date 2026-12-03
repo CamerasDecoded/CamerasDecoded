@@ -433,6 +433,17 @@
       border-bottom: 1px solid var(--border-dim); text-decoration: none; color: inherit;
     }
     .ppd-row:last-child { border-bottom: 0; }
+
+    /* Finish-your-setup row (own profile): flat divider row in the
+       .ppd-row language — no card chrome. Shown by ppMaybeShowSetupRow
+       only while the scripted operator setup is incomplete. */
+    .pp-setup-row {
+      display: flex; align-items: center; gap: 12px; padding: 12px 4px;
+      border-bottom: 1px solid var(--border-dim); text-decoration: none; color: inherit;
+      margin-bottom: 14px;
+    }
+    .pp-setup-row[hidden] { display: none; }
+    .pp-setup-row i { font-size: 10px; color: var(--text-muted); flex: 0 0 auto; }
     .ppd-av { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; flex: 0 0 auto; background: #141416; border: 1px solid var(--border-dim); }
     .ppd-av-ph { width: 44px; height: 44px; border-radius: 50%; flex: 0 0 auto; background: #141416; border: 1px solid var(--border-dim); display: flex; align-items: center; justify-content: center; color: var(--text-muted); }
     .ppd-mid { flex: 1; min-width: 0; display: flex; flex-direction: column; }
@@ -1676,6 +1687,14 @@
         <button type="button" id="ownEditBooking">Edit booking info</button>
       </div>
 
+      <!-- Finish your setup: resume entry for the scripted operator
+           setup (operator-setup.html). Own profile only, shown by
+           ppMaybeShowSetupRow while setup is incomplete. -->
+      <a class="pp-setup-row" id="ppSetupRow" href="/operator-setup.html" hidden>
+        <span class="ppd-mid"><b>Finish your setup</b><span>Pick up where you left off</span></span>
+        <i class="fas fa-chevron-right" aria-hidden="true"></i>
+      </a>
+
       <!-- Pinned photos: the first three portfolio shots. -->
       <div id="pinsSection" style="display:none;">
         <div class="pp-pins-head">Pinned <span class="tag" id="pinsTag"></span></div>
@@ -2399,6 +2418,43 @@
         obs.observe(document.body, { childList: true, subtree: true });
         setTimeout(function () { try { obs.disconnect(); } catch (e) {} fire(); }, 6000);
       } catch (e) { setTimeout(play, 600); }
+    }
+
+    /* Finish-your-setup row gate — mirrors operator-setup.html's gate
+       exactly (same helpers, same 14-day legacy constant): complete ->
+       no row; setupStep 1-6 -> row; no step + legacy signals -> no row
+       ever; fresh account -> row. Called only on the own-profile path,
+       so other profiles and signed-out visitors never see it. */
+    var PP_SETUP_LEGACY_DAYS = 14;
+    function ppSetupCreatedMs(d) {
+      var c = d.createdAt;
+      if (!c) return null;
+      if (typeof c.toMillis === 'function') return c.toMillis();
+      if (typeof c === 'number') return c;
+      if (typeof c.seconds === 'number') return c.seconds * 1000;
+      return null;
+    }
+    function ppSetupIsLegacy(d) {
+      var p = d.profile || {};
+      if (p.cameraBrand || (d.bio && String(d.bio).trim()) || (d.totalPoints > 0) ||
+          (Array.isArray(d.dailyChallengesCompleted) && d.dailyChallengesCompleted.length)) return true;
+      var ms = ppSetupCreatedMs(d);
+      if (ms !== null && (Date.now() - ms) > PP_SETUP_LEGACY_DAYS * 24 * 3600 * 1000) return true;
+      return false;
+    }
+    function ppSetupIncomplete(d) {
+      if (!d || d.setupComplete === true) return false;
+      var step = parseInt(d.setupStep, 10);
+      if (step >= 1 && step <= 6) return true;
+      if (ppSetupIsLegacy(d)) return false;
+      return true;
+    }
+    function ppMaybeShowSetupRow(data) {
+      try {
+        var row = document.getElementById('ppSetupRow');
+        if (!row) return;
+        row.hidden = !ppSetupIncomplete(data);
+      } catch (e) { /* fail closed: no row */ }
     }
 
     function renderProfile(data) {
@@ -5343,6 +5399,7 @@ var _pfProCache = null;
       try {
         const data = await getUserData(user);
         renderProfile(data);
+        ppMaybeShowSetupRow(data);
         ppLoadDuelsCard(user.uid);
         ppLoadDuelsRecord(user.uid); // trophy case: duel wins
         // Open to hire toggle: own view only, independent of CDSocial.
