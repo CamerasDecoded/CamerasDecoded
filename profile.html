@@ -23,7 +23,7 @@
   <script src="/scripts/haptics.js?v=20261006a"></script>
   <script src="/scripts/gear-awards.js?v=20261001a"></script>
   <script src="/scripts/gear-share.js?v=20261014a"></script>
-  <script src="/scripts/social.js?v=20261123a"></script>
+  <script src="/scripts/social.js?v=20261203a"></script>
 
   <!-- ===== SHARED COMPONENT SCRIPTS ===== -->
   <script src="/header.js?v=20261109a"></script>
@@ -5495,8 +5495,19 @@ var _pfProCache = null;
       document.getElementById('ppBadges').textContent = info.badgeCount || 0;
       document.getElementById('ppStreak').textContent = info.streakDays || 0;
       document.getElementById('ppArenaWins').textContent = info.arenaWins || 0;
-      document.getElementById('ppFollowers').textContent = info.followerCount || 0;
-      document.getElementById('ppFollowing').textContent = info.followingCount || 0;
+      /* Follower/following numbers are counted live from the follows
+         records — the stored counter fields on the card are vestigial
+         and never read. A failed count leaves the last value standing. */
+      if (window.CDSocial && window.CDSocial.getFollowerCount) {
+        window.CDSocial.getFollowerCount(info.uid).then(function (n) {
+          var el = document.getElementById('ppFollowers');
+          if (el && n != null) el.textContent = n;
+        }).catch(function () {});
+        window.CDSocial.getFollowingCount(info.uid).then(function (n) {
+          var el = document.getElementById('ppFollowing');
+          if (el && n != null) el.textContent = n;
+        }).catch(function () {});
+      }
       watchFlashes(info.uid, 'ppLikes');
 
       // Booking info (public read): what they shoot, where, how to book.
@@ -5693,12 +5704,18 @@ var _pfProCache = null;
               });
             };
           }
-          // Own-profile social stats strip: populate counts + bind tappable lists.
-          window.CDSocial.getPublicProfile(user.uid).then(function (info) {
-            if (!info) return;
-            document.getElementById('opFollowers').textContent = info.followerCount || 0;
-            document.getElementById('opFollowing').textContent = info.followingCount || 0;
-          }).catch(function () {});
+          // Own-profile social stats strip: counts come live from the
+          // follows records (stored card counters are vestigial).
+          if (window.CDSocial && window.CDSocial.getFollowerCount) {
+            window.CDSocial.getFollowerCount(user.uid).then(function (n) {
+              var el = document.getElementById('opFollowers');
+              if (el && n != null) el.textContent = n;
+            }).catch(function () {});
+            window.CDSocial.getFollowingCount(user.uid).then(function (n) {
+              var el = document.getElementById('opFollowing');
+              if (el && n != null) el.textContent = n;
+            }).catch(function () {});
+          }
           watchFlashes(user.uid, 'opSignals');
           var ownName = data.displayName || data.username || 'Operator';
           function bindOwnStat(id, fetchUids, sheetTitle, emptyTitle, emptySub) {

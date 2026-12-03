@@ -223,7 +223,10 @@
   }
 
   // Writes the signed-in user's public card. Call after the profile renders.
-  // Only public-safe fields; counts are maintained by follow/like writes.
+  // Only public-safe fields. Follower/following/like counts are NOT stored
+  // here — they are counted live from the follows/profileLikes records
+  // (see getFollowerCount below). Any counter fields left on old docs are
+  // vestigial and never read.
   function syncPublicProfile(data) {
     var uid = currentUid();
     var d = db();
@@ -251,23 +254,21 @@
 
   function followId(a, b) { return a + '_' + b; }
 
+  /* Follow writes ONLY the follows doc. The old batch also incremented
+     counters on the OTHER operator's publicProfiles card, which the rules
+     reserve for the owner — the whole batch was denied and Follow failed
+     silently for every visitor. Counts are counted from the records. */
   function follow(targetUid) {
     var uid = currentUid();
     var d = db();
     if (!uid) return Promise.reject(new Error('Sign in required'));
     if (!d || !targetUid || targetUid === uid) return Promise.reject(new Error('Invalid target'));
     var ref = d.collection('follows').doc(followId(uid, targetUid));
-    var batch = d.batch();
-    batch.set(ref, {
+    return ref.set({
       followerUid: uid,
       targetUid: targetUid,
       createdAt: firebase.firestore.FieldValue.serverTimestamp()
     });
-    batch.set(d.collection('publicProfiles').doc(targetUid),
-      { followerCount: firebase.firestore.FieldValue.increment(1) }, { merge: true });
-    batch.set(d.collection('publicProfiles').doc(uid),
-      { followingCount: firebase.firestore.FieldValue.increment(1) }, { merge: true });
-    return batch.commit();
   }
 
   function unfollow(targetUid) {
@@ -276,13 +277,7 @@
     if (!uid) return Promise.reject(new Error('Sign in required'));
     if (!d || !targetUid) return Promise.reject(new Error('Invalid target'));
     var ref = d.collection('follows').doc(followId(uid, targetUid));
-    var batch = d.batch();
-    batch.delete(ref);
-    batch.set(d.collection('publicProfiles').doc(targetUid),
-      { followerCount: firebase.firestore.FieldValue.increment(-1) }, { merge: true });
-    batch.set(d.collection('publicProfiles').doc(uid),
-      { followingCount: firebase.firestore.FieldValue.increment(-1) }, { merge: true });
-    return batch.commit();
+    return ref.delete();
   }
 
   function isFollowing(targetUid) {
@@ -341,6 +336,43 @@
         });
         return out;
       }).catch(function () { return []; });
+  }
+
+  /* ---------- live counts (counted from the records) ----------
+     Follower / following / flash numbers are never stored — they are
+     counted from the follows / profileLikes docs themselves, so they
+     cannot drift and cannot be faked by writing a counter field.
+     Resolves null on any failure so callers can keep the last-known
+     value on screen instead of blanking it. */
+
+  function countQuery(q) {
+    if (q && typeof q.count === 'function') {
+      return q.count().get().then(function (snap) {
+        var n = snap && typeof snap.data === 'function' ? snap.data().count : null;
+        return (typeof n === 'number') ? n : null;
+      }).catch(function () { return null; });
+    }
+    // Older SDK without count() aggregation: bounded read of the matches.
+    return q.get().then(function (qs) { return qs.size; })
+      .catch(function () { return null; });
+  }
+
+  function getFollowerCount(uid) {
+    var d = db();
+    if (!uid || !d) return Promise.resolve(null);
+    return countQuery(d.collection('follows').where('targetUid', '==', uid));
+  }
+
+  function getFollowingCount(uid) {
+    var d = db();
+    if (!uid || !d) return Promise.resolve(null);
+    return countQuery(d.collection('follows').where('followerUid', '==', uid));
+  }
+
+  function getLikeCount(uid) {
+    var d = db();
+    if (!uid || !d) return Promise.resolve(null);
+    return countQuery(d.collection('profileLikes').where('targetUid', '==', uid));
   }
 
   /* ---------- user list bottom sheet ---------- */
@@ -475,21 +507,14 @@
     if (!d || !targetUid || targetUid === uid) return Promise.reject(new Error('Invalid target'));
     var ref = d.collection('profileLikes').doc(likeId(targetUid, uid));
     return ref.get().then(function (snap) {
-      var batch = d.batch();
       if (snap.exists) {
-        batch.delete(ref);
-        batch.set(d.collection('publicProfiles').doc(targetUid),
-          { likeCount: firebase.firestore.FieldValue.increment(-1) }, { merge: true });
-        return batch.commit().then(function () { return false; });
+        return ref.delete().then(function () { return false; });
       }
-      batch.set(ref, {
+      return ref.set({
         likerUid: uid,
         targetUid: targetUid,
         createdAt: firebase.firestore.FieldValue.serverTimestamp()
-      });
-      batch.set(d.collection('publicProfiles').doc(targetUid),
-        { likeCount: firebase.firestore.FieldValue.increment(1) }, { merge: true });
-      return batch.commit().then(function () { return true; });
+      }).then(function () { return true; });
     });
   }
 
@@ -560,6 +585,9 @@
     getFollowingOf: getFollowingOf,
     getFollowers: getFollowers,
     getLikers: getLikers,
+    getFollowerCount: getFollowerCount,
+    getFollowingCount: getFollowingCount,
+    getLikeCount: getLikeCount,
     openUserList: openUserList,
     hasLiked: hasLiked,
     toggleLike: toggleLike,
