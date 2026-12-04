@@ -570,6 +570,7 @@ font-size:11px;cursor:pointer}
     <div id="searchResults" hidden></div>
     <div class="filter-tabs" id="filterTabs" role="radiogroup" aria-label="Feed filters">
       <button class="jelly-chip active" data-f="all" role="radio" aria-checked="true">All<span class="tab-dot" hidden></span></button>
+      <button class="jelly-chip" data-f="following" role="radio" aria-checked="false">Following<span class="tab-dot" hidden></span></button>
       <button class="jelly-chip" data-f="arena" role="radio" aria-checked="false">Arena<span class="tab-dot" hidden></span></button>
       <button class="jelly-chip" data-f="duels" role="radio" aria-checked="false">Duels<span class="tab-dot" hidden></span></button>
       <button class="jelly-chip" data-f="photos" role="radio" aria-checked="false">Photos<span class="tab-dot" hidden></span></button>
@@ -893,10 +894,11 @@ async function todaysDropItem(db){
 /* Followed-first ranking: the viewer's follow list, fetched once per
    page session (follows where followerUid == me — the same query
    CDSocial runs). Signed-out or any error -> empty set -> the plain
-   ordering below, unchanged. */
+   ordering below, unchanged. The Following tab passes force=true so
+   its hard filter always reads the live follow list. */
 let followingCache = null;
-async function loadFollowing(db){
-  if (followingCache) return followingCache;
+async function loadFollowing(db, force){
+  if (followingCache && !force) return followingCache;
   const u = (typeof firebase !== 'undefined' && firebase.auth) ? firebase.auth().currentUser : null;
   if (!u) return new Set();
   try {
@@ -934,6 +936,8 @@ let deepLinkHandledHash = null;
 const sigLive = { queue: [], newestMs: 0, timer: null, visHandler: null, checking: false };
 const FILTER_TYPES = {
   all: null,
+  /* Following: every type, hard-filtered by author in loadFeed. */
+  following: null,
   arena: ['arena_entry','arena_winner','arena_drop'],
   duels: ['duel_open','duel_entry','duel_result'],
   photos: ['post','club_post','arena_entry','arena_winner','duel_entry','duel_result'],
@@ -1138,18 +1142,24 @@ async function loadFeed() {
        nothing ever crosses a day boundary. Days run newest first. */
     const items = [];
     const rawItems = [];
+    /* Following tab: hard author filter over the fetched items (no
+       Firestore `in` query — the follow set is checked client-side).
+       Force a live read so the tab reflects follows made anywhere. */
+    const following = await loadFollowing(db, activeFilter === 'following');
     snap.forEach(doc => {
       const d = doc.data(); d._id = doc.id;
       rawItems.push(d);
       if(types && !types.includes(d.type)) return;
       if(activeFilter === 'photos' && !getImageUrls(d).length) return;
+      if(activeFilter === 'following' && !following.has(d.actorUid)) return;
       items.push(d);
     });
     lastFeedItems = rawItems;
     rawItems.forEach(d => { const ms = d.createdAt && d.createdAt.toMillis ? d.createdAt.toMillis() : 0; if (ms > sigLive.newestMs) sigLive.newestMs = ms; });
     const dropItem = await todaysDropItem(db);
-    if (dropItem && (!types || types.includes('arena_drop'))) items.unshift(dropItem);
-    const following = await loadFollowing(db);
+    /* The synthesized Arena drop has no author — it never belongs in
+       the Following view. */
+    if (dropItem && activeFilter !== 'following' && (!types || types.includes('arena_drop'))) items.unshift(dropItem);
     function dayKey(d){
       const t = d.createdAt && d.createdAt.toDate ? d.createdAt.toDate() : null;
       if(!t || isNaN(t.getTime())) return '9999-12-31';
@@ -1161,8 +1171,12 @@ async function loadFeed() {
       if(!byDay.has(k)) byDay.set(k, []);
       byDay.get(k).push(d);
     });
-    const ordered = [];
-    Array.from(byDay.keys()).sort().reverse().forEach(k => {
+    let ordered = [];
+    /* Following is a plain newest-first stream of the followed
+       operators' items — no slot ranking, no editorial weave. */
+    if (activeFilter === 'following') {
+      ordered = items.slice().sort((a, b) => sigMs(b.createdAt) - sigMs(a.createdAt));
+    } else Array.from(byDay.keys()).sort().reverse().forEach(k => {
       const dayItems = byDay.get(k);
       const drops = dayItems.filter(d => d.type === 'arena_drop');
       const featured = dayItems.filter(d => d.type === 'featured_operator');
@@ -2043,6 +2057,9 @@ async function loadFeed() {
         if (d.type === 'arena_drop') return;
         if (types && !types.includes(d.type)) return;
         if (filter === 'photos' && !getImageUrls(d).length) return;
+        /* Following dots only for followed authors; before the follow
+           list loads there is nothing to dot. */
+        if (filter === 'following' && !(followingCache && followingCache.has(d.actorUid))) return;
         const ms = sigMs(d.createdAt);
         if (ms > newest) newest = ms;
       });
@@ -2100,7 +2117,13 @@ async function loadFeed() {
         ? 'Nothing here yet.<br/>Enter the Arena or hit a milestone to light up the feed.'
         : (activeFilter === 'duels'
           ? 'No duels yet.<br/>Challenge someone to start the first one.'
-          : 'Nothing in this view yet.');
+          : (activeFilter === 'following'
+            ? (!firebase.auth().currentUser
+              ? 'Sign in to see your Following feed.<br/><a href="/login.html?redirect=%2Ffeed.html">Sign in</a>'
+              : (following.size === 0
+                ? 'You\u2019re not following anyone yet.<br/>Search above to find operators, then follow them from their profile.'
+                : 'Nothing from the operators you follow yet.<br/>Their posts, entries, and duels will land here.'))
+            : 'Nothing in this view yet.'));
       feedList.innerHTML = '<div class="feed-empty"><div class="big">◌</div><div>'+msg+'</div></div>';
       armSignalLive();
       updateTabDots(true);
