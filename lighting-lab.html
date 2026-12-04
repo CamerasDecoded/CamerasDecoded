@@ -1,0 +1,1719 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no">
+  <title>Lighting Lab — Cameras Decoded</title>
+  <meta name="description" content="Lighting Lab — plot your light before you shoot. Drag fixtures onto the floorplan, check the power draw, save the setup, share it. From Cameras Decoded.">
+  <meta property="og:title" content="Lighting Lab — Cameras Decoded">
+  <meta property="og:description" content="Plot your light before you shoot. Fixtures, beam cones, power estimate, gear list — free in the browser.">
+  <meta property="og:image" content="https://camerasdecoded.com/og-image.jpg">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://camerasdecoded.com/lighting-lab.html">
+
+  <link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Montserrat:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <script src="/scripts/master-loader.js?v=20261204a"></script>
+
+  <style>
+    :root {
+      --green: #8deb00;
+      --green-hi: #a0f520;
+      --ink: #08080a;
+      --card: rgba(12,12,14,0.92);
+      --line: rgba(255,255,255,0.08);
+      --line-green: rgba(141,235,0,0.22);
+      --text-dim: rgba(255,255,255,0.6);
+      --text-muted: rgba(255,255,255,0.35);
+      --radius: 16px;
+      --radius-sm: 10px;
+      --mono: 'Space Mono', monospace;
+      --sans: 'Montserrat', sans-serif;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { height: 100%; }
+
+    /* Body-layout guard: design-system.css loads later via master-loader and
+       forces flex centering + 20px padding; this page claims its own layout. */
+    body {
+      display: block !important;
+      justify-content: normal !important;
+      align-items: normal !important;
+      padding: 0 !important;
+      background-color: var(--ink);
+      background-image:
+        radial-gradient(ellipse at 30% 20%, rgba(141, 235, 0, 0.04) 0%, transparent 60%),
+        radial-gradient(ellipse at 70% 80%, rgba(141, 235, 0, 0.02) 0%, transparent 50%),
+        radial-gradient(rgba(255, 255, 255, 0.015) 1px, transparent 1px);
+      background-size: 100% 100%, 100% 100%, 24px 24px;
+      color: #ffffff;
+      font-family: var(--sans);
+      overflow: hidden;
+      position: relative;
+    }
+    a { text-decoration: none; color: inherit; }
+    button { font-family: inherit; }
+
+    /* ---------- signature button (canonical .sg machinery, chase on primary only) ---------- */
+    @property --sg-angle { syntax:'<angle>'; initial-value:0deg; inherits:false; }
+    @keyframes sgSpin { to { --sg-angle:360deg; } }
+    .sg {
+      position:relative; display:inline-flex; align-items:center; justify-content:center;
+      height:40px; padding:0 20px; border-radius:10px; border:1px solid transparent;
+      background:
+        linear-gradient(120deg, rgba(255,255,255,.10), rgba(255,255,255,0) 42%),
+        linear-gradient(165deg, rgba(141,235,0,.20) 0%, rgba(141,235,0,.07) 60%, rgba(141,235,0,.13) 100%);
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.09), 0 6px 22px rgba(141,235,0,.10);
+      cursor:pointer;
+    }
+    .sg::before {
+      content:''; position:absolute; inset:-0.5px; border-radius:inherit;
+      padding:1.5px; opacity:.4; pointer-events:none;
+      background:conic-gradient(from var(--sg-angle,120deg), transparent 20%, #8deb00 40%, transparent 60%, #8deb00 80%, transparent 100%);
+      -webkit-mask:linear-gradient(#000,#000) content-box, linear-gradient(#000,#000);
+      -webkit-mask-composite:xor;
+              mask:linear-gradient(#000,#000) content-box, linear-gradient(#000,#000);
+              mask-composite:exclude;
+    }
+    .sg-animated::before { animation:sgSpin 6s linear infinite; }
+    .sg span {
+      font-weight:800; font-size:12px; letter-spacing:.06em; color:#8deb00; text-transform:uppercase;
+      text-shadow:0 0 18px rgba(141,235,0,.45); font-family:var(--sans); white-space:nowrap;
+    }
+    @media (prefers-reduced-motion:reduce) { .sg-animated::before { animation:none; } }
+
+    /* ---------- layout ---------- */
+    .ll-main {
+      height: 100dvh;
+      display: flex; flex-direction: column;
+      max-width: 1100px; margin: 0 auto;
+      padding: calc(max(12px, env(safe-area-inset-top, 0px)) + 72px) 14px calc(84px + env(safe-area-inset-bottom, 0px));
+      position: relative; z-index: 1;
+    }
+    .ll-kicker { font-family: var(--mono); font-size: 11px; letter-spacing: 2.5px; color: var(--green); text-transform: uppercase; margin-bottom: 6px; }
+    .ll-title-img { display: block; width: min(260px, 68%); max-width: 100%; height: auto; }
+    #llTitleFb { font-family: var(--mono); font-size: 34px; line-height: 1.15; background: linear-gradient(90deg, #1db31b 0%, #c9e265 100%); -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text; }
+    .ll-sub { font-size: 13px; color: var(--text-dim); margin-top: 6px; }
+
+    .ll-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; }
+    .ll-name {
+      flex: 1 1 150px; min-width: 0; height: 40px;
+      background: rgba(12,12,14,0.6); border: 1px solid var(--line); border-radius: var(--radius-sm);
+      color: #ffffff; font-family: var(--sans); font-size: 13px; font-weight: 600; padding: 0 12px; outline: none;
+    }
+    .ll-name:focus { border-color: var(--line-green); }
+    .ll-btn {
+      height: 40px; padding: 0 14px; border-radius: var(--radius-sm);
+      background: rgba(12,12,14,0.6); border: 1px solid var(--line); color: #ffffff;
+      font-family: var(--mono); font-size: 11px; letter-spacing: 1px; text-transform: uppercase;
+      cursor: pointer; white-space: nowrap;
+    }
+    .ll-btn:active { border-color: var(--line-green); color: var(--green); }
+    .ll-btn.ll-armed { border-color: rgba(255,90,90,0.6); color: #ff8a8a; }
+
+    .ll-power {
+      margin-top: 10px; padding: 9px 2px;
+      border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+      display: flex; justify-content: space-between; align-items: center; gap: 10px;
+      font-family: var(--mono); font-size: 12px; cursor: pointer; background: none; border-left: 0; border-right: 0; width: 100%; text-align: left; color: #ffffff;
+    }
+    .ll-power .ll-p-label { color: var(--text-muted); letter-spacing: 1px; text-transform: uppercase; font-size: 10px; }
+    .ll-power .ll-p-val { color: var(--green); font-weight: 700; }
+    .ll-power .ll-p-gear { color: var(--text-dim); }
+
+    .ll-canvas-wrap {
+      position: relative; flex: 1; min-height: 200px; margin-top: 10px;
+      border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
+      background: var(--ink); touch-action: none;
+    }
+    #llCanvas { position: absolute; inset: 0; }
+    .ll-canvas-tools { position: absolute; top: 10px; right: 10px; display: flex; flex-direction: column; gap: 6px; z-index: 6; }
+    .ll-tool {
+      width: 36px; height: 36px; border-radius: 9px; display: flex; align-items: center; justify-content: center;
+      background: rgba(12,12,14,0.85); border: 1px solid var(--line); color: #ffffff; cursor: pointer;
+    }
+    .ll-tool svg { width: 16px; height: 16px; }
+    .ll-hint {
+      position: absolute; left: 10px; bottom: 80px; z-index: 5; pointer-events: none;
+      font-family: var(--mono); font-size: 10px; color: var(--text-dim);
+      background: rgba(12,12,14,0.85); border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px;
+    }
+    .ll-scalebar {
+      position: absolute; left: 10px; top: 10px; z-index: 5;
+      display: flex; align-items: center; gap: 7px;
+      background: rgba(12,12,14,0.85); border: 1px solid var(--line); border-radius: 8px; padding: 5px 7px 5px 10px;
+    }
+    .ll-scale-label { font-family: var(--mono); font-size: 10px; color: var(--text-dim); white-space: nowrap; }
+    .ll-seg { display: flex; gap: 2px; }
+    .ll-seg button {
+      font-family: var(--mono); font-size: 10px; padding: 4px 7px; border-radius: 6px;
+      background: none; border: 1px solid transparent; color: var(--text-dim); cursor: pointer;
+    }
+    .ll-seg button.active { color: var(--green); border-color: var(--line-green); background: rgba(141,235,0,0.08); }
+    .ll-dist-stops { font-family: var(--mono); font-size: 13px; color: var(--green); margin-top: 2px; }
+    .ll-dist-note { font-size: 11px; color: var(--text-muted); line-height: 1.5; margin-top: 5px; }
+    .ll-empty {
+      position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 8px; text-align: center; padding: 20px; pointer-events: none;
+    }
+    .ll-empty .ll-empty-big { font-family: var(--mono); font-size: 15px; color: #ffffff; }
+    .ll-empty .ll-empty-sub { font-size: 12px; color: var(--text-dim); max-width: 280px; line-height: 1.5; }
+
+    /* ---------- canvas overlays: vignette, scale bar, compass, status bar ---------- */
+    .ll-vignette {
+      position: absolute; inset: 0; z-index: 3; pointer-events: none;
+      background: radial-gradient(ellipse at 50% 42%, transparent 55%, rgba(0,0,0,0.42) 100%);
+    }
+    .ll-scalebar-graphic {
+      position: absolute; left: 10px; bottom: 40px; z-index: 5; pointer-events: none;
+      font-family: var(--mono);
+    }
+    .ll-sb-bar {
+      height: 5px; border-top: 1.5px solid rgba(255,255,255,0.75);
+      border-left: 1.5px solid rgba(255,255,255,0.75);
+      border-right: 1.5px solid rgba(255,255,255,0.75);
+      position: relative;
+    }
+    .ll-sb-bar::after {
+      content: ''; position: absolute; left: 50%; top: 0; width: 1px; height: 3px;
+      background: rgba(255,255,255,0.55);
+    }
+    .ll-sb-text { font-size: 10px; color: rgba(255,255,255,0.75); margin-top: 3px; letter-spacing: 0.5px; }
+    .ll-compass {
+      position: absolute; right: 10px; bottom: 40px; z-index: 5; pointer-events: none;
+      width: 46px; height: 46px; opacity: 0.9;
+    }
+    .ll-statusbar {
+      position: absolute; left: 0; right: 0; bottom: 0; z-index: 5; pointer-events: none;
+      display: flex; justify-content: space-between; align-items: center; gap: 10px;
+      padding: 6px 10px;
+      background: rgba(8,8,10,0.82); border-top: 1px solid var(--line);
+      font-family: var(--mono); font-size: 10px; color: var(--text-dim);
+    }
+    .ll-statusbar .ll-st-sel {
+      color: var(--green); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      max-width: 55%; text-align: right;
+    }
+    .ll-tool.ll-disabled { opacity: 0.35; }
+
+    .ll-palette {
+      margin-top: 10px; display: flex; gap: 8px; overflow-x: auto; padding: 2px 2px 6px;
+      scrollbar-width: none; contain: inline-size;
+    }
+    .ll-palette::-webkit-scrollbar { display: none; }
+    .ll-pal-group {
+      flex: 0 0 auto; align-self: center; font-family: var(--mono); font-size: 9px; letter-spacing: 2px;
+      color: var(--green); text-transform: uppercase; padding: 0 2px 0 6px;
+    }
+    .ll-chip {
+      flex: 0 0 auto; display: flex; flex-direction: column; align-items: flex-start; gap: 1px;
+      padding: 8px 12px; border-radius: var(--radius-sm); cursor: pointer;
+      background: rgba(12,12,14,0.6); border: 1px solid var(--line); color: #ffffff;
+      font-size: 12px; font-weight: 600; text-align: left;
+    }
+    .ll-chip small { font-family: var(--mono); font-size: 10px; color: var(--text-muted); font-weight: 400; }
+    .ll-chip:active { border-color: var(--line-green); }
+
+    /* ---------- sheets (body-level overlays) ---------- */
+    .ll-veil {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.62); z-index: 290;
+      opacity: 0; pointer-events: none; transition: opacity .25s ease;
+    }
+    .ll-veil.open { opacity: 1; pointer-events: auto; }
+    .ll-sheet {
+      position: fixed; left: 0; right: 0; bottom: 0; z-index: 300;
+      background: #0c0c0e; border-top: 1px solid var(--line); border-radius: 18px 18px 0 0;
+      padding: 10px 18px calc(18px + env(safe-area-inset-bottom, 0px));
+      transform: translateY(105%); transition: transform .32s ease;
+      max-height: 74dvh; overflow-y: auto;
+    }
+    .ll-sheet.open { transform: translateY(0); }
+    .ll-grab { width: 40px; height: 4px; border-radius: 2px; background: rgba(255,255,255,0.18); margin: 0 auto 12px; }
+    .ll-sheet-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+    .ll-sheet-title { font-family: var(--mono); font-size: 13px; letter-spacing: 1.5px; text-transform: uppercase; color: var(--green); }
+    .ll-sheet-close {
+      width: 32px; height: 32px; border-radius: 8px; display: flex; align-items: center; justify-content: center;
+      background: rgba(255,255,255,0.05); border: 1px solid var(--line); color: #ffffff; cursor: pointer;
+    }
+    .ll-sheet-close svg { width: 14px; height: 14px; }
+    .ll-field { margin-bottom: 14px; }
+    .ll-field label { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 11px; letter-spacing: 1px; text-transform: uppercase; color: var(--text-dim); margin-bottom: 6px; }
+    .ll-field label output { color: var(--green); }
+    .ll-field input[type="text"] {
+      width: 100%; height: 42px; background: rgba(255,255,255,0.04); border: 1px solid var(--line); border-radius: var(--radius-sm);
+      color: #ffffff; font-size: 14px; font-weight: 600; padding: 0 12px; outline: none;
+    }
+    .ll-field input[type="range"] { width: 100%; accent-color: var(--green); height: 28px; }
+    .ll-field input[type="color"] { width: 100%; height: 38px; background: rgba(255,255,255,0.04); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 3px; cursor: pointer; }
+    .ll-sheet-actions { display: flex; gap: 8px; margin-top: 4px; }
+    .ll-sheet-actions .ll-btn { flex: 1; height: 44px; }
+    .ll-btn.ll-danger { color: #ff8a8a; border-color: rgba(255,90,90,0.35); }
+
+    .ll-row {
+      display: flex; justify-content: space-between; align-items: center; gap: 12px;
+      padding: 13px 2px; border-bottom: 1px solid var(--line); width: 100%;
+      background: none; border-top: 0; border-left: 0; border-right: 0; color: #ffffff; cursor: pointer; text-align: left;
+    }
+    .ll-row:last-child { border-bottom: 0; }
+    .ll-row .ll-row-title { font-size: 14px; font-weight: 700; }
+    .ll-row .ll-row-sub { font-size: 12px; color: var(--text-dim); margin-top: 2px; line-height: 1.45; }
+    .ll-row .ll-row-side { flex: 0 0 auto; display: flex; gap: 6px; align-items: center; }
+    .ll-learn { font-family: var(--mono); font-size: 10px; letter-spacing: 1px; text-transform: uppercase; color: var(--green); border: 1px solid var(--line-green); border-radius: 8px; padding: 7px 10px; white-space: nowrap; }
+    .ll-mini { font-family: var(--mono); font-size: 10px; letter-spacing: 1px; text-transform: uppercase; color: #ffffff; border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; background: rgba(255,255,255,0.04); cursor: pointer; }
+    .ll-mini.ll-danger { color: #ff8a8a; border-color: rgba(255,90,90,0.35); }
+    .ll-sheet-empty { font-size: 13px; color: var(--text-dim); line-height: 1.55; padding: 6px 0 10px; }
+    .ll-gear-row { display: flex; justify-content: space-between; padding: 10px 2px; border-bottom: 1px solid var(--line); font-size: 13px; }
+    .ll-gear-row:last-child { border-bottom: 0; }
+    .ll-gear-row .ll-gear-qty { font-family: var(--mono); color: var(--green); font-weight: 700; }
+    .ll-power-detail { display: flex; gap: 10px; margin-bottom: 12px; }
+    .ll-power-stat { flex: 1; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 12px; }
+    .ll-power-stat .ll-ps-val { font-family: var(--mono); font-size: 20px; font-weight: 700; color: var(--green); }
+    .ll-power-stat .ll-ps-lbl { font-family: var(--mono); font-size: 10px; letter-spacing: 1px; text-transform: uppercase; color: var(--text-muted); margin-top: 3px; }
+
+    /* ---------- toast (body-level, standing placement rule) ---------- */
+    .ll-toast {
+      position: fixed; top: calc(max(12px, env(safe-area-inset-top, 0px)) + 66px); left: 50%;
+      transform: translate(-50%, -8px); z-index: 400; pointer-events: none;
+      background: rgba(10,10,10,0.94); border: 1px solid var(--line-green); color: #ffffff;
+      font-family: var(--mono); font-size: 12px; padding: 10px 20px; border-radius: 8px;
+      box-shadow: 0 8px 40px rgba(0,0,0,0.4); opacity: 0; transition: opacity .25s ease, transform .25s ease;
+      max-width: 88vw; text-align: center;
+    }
+    .ll-toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+    @media (prefers-reduced-motion: reduce) {
+      .ll-sheet, .ll-veil, .ll-toast { transition: none; }
+    }
+  </style>
+</head>
+<body>
+
+  <main class="ll-main">
+    <div class="ll-kicker">Practice · Labs</div>
+    <img class="ll-title-img" src="/custom-site-titles/lighting-lab.png?v=20261204a" alt="Lighting Lab" onerror="this.style.display='none';document.getElementById('llTitleFb').hidden=false;">
+    <h1 id="llTitleFb" hidden>Lighting Lab</h1>
+    <div class="ll-sub">Plot your light before you shoot. Drag it, aim it, check the draw.</div>
+
+    <div class="ll-actions">
+      <input type="text" id="llName" class="ll-name" value="Untitled setup" maxlength="60" aria-label="Plot name">
+      <button type="button" class="sg sg-animated" id="llSaveBtn"><span>Save plot</span></button>
+      <button type="button" class="ll-btn" id="llPresetsBtn">Presets</button>
+      <button type="button" class="ll-btn" id="llPlotsBtn">My plots</button>
+      <button type="button" class="ll-btn" id="llShareBtn">Share</button>
+      <button type="button" class="ll-btn" id="llPngBtn">PNG</button>
+      <button type="button" class="ll-btn" id="llClearBtn">Clear</button>
+    </div>
+
+    <button type="button" class="ll-power" id="llPowerStrip" aria-label="Power and gear list">
+      <span><span class="ll-p-label">Planning estimate</span>&nbsp;&nbsp;<span class="ll-p-val" id="llPowerVal">0W · 0.0A</span></span>
+      <span class="ll-p-gear" id="llGearCount">Gear list</span>
+    </button>
+
+    <div class="ll-canvas-wrap" id="llCanvasWrap">
+      <div id="llCanvas"></div>
+      <div class="ll-canvas-tools">
+        <button type="button" class="ll-tool ll-disabled" id="llUndo" aria-label="Undo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
+        <button type="button" class="ll-tool ll-disabled" id="llRedo" aria-label="Redo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button>
+        <button type="button" class="ll-tool" id="llZoomIn" aria-label="Zoom in"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+        <button type="button" class="ll-tool" id="llZoomOut" aria-label="Zoom out"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14"/></svg></button>
+        <button type="button" class="ll-tool" id="llResetView" aria-label="Reset view"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 10a8 8 0 1 1 2 6"/><path d="M4 16v-6h6"/></svg></button>
+      </div>
+      <div class="ll-scalebar" id="llScaleBar">
+        <span class="ll-scale-label">1 square =</span>
+        <div class="ll-seg" id="llScaleSeg" role="group" aria-label="Grid scale, feet per square">
+          <button type="button" data-scale="0.5">0.5 ft</button>
+          <button type="button" data-scale="1" class="active">1 ft</button>
+          <button type="button" data-scale="2">2 ft</button>
+        </div>
+      </div>
+      <div class="ll-hint">Drag to pan · Pinch to zoom · Tap an item to edit</div>
+      <div class="ll-empty" id="llEmpty">
+        <div class="ll-empty-big">Empty floorplan</div>
+        <div class="ll-empty-sub">Tap a light below to place it, or load a preset to start from a proven setup.</div>
+      </div>
+      <div class="ll-vignette"></div>
+      <div class="ll-scalebar-graphic" id="llScaleBarGraphic" aria-hidden="true">
+        <div class="ll-sb-bar" id="llScaleBarBar"></div>
+        <div class="ll-sb-text" id="llScaleBarText">10 ft</div>
+      </div>
+      <svg class="ll-compass" viewBox="0 0 46 46" aria-hidden="true">
+        <circle cx="23" cy="23" r="21" fill="rgba(8,8,10,0.6)" stroke="rgba(255,255,255,0.25)" stroke-width="1"/>
+        <path d="M23 3v4M23 39v4M3 23h4M39 23h4" stroke="rgba(255,255,255,0.5)" stroke-width="1"/>
+        <path d="M23 15 25.5 24 23 22 20.5 24Z" fill="#8deb00"/>
+        <text x="23" y="13" text-anchor="middle" font-family="Space Mono, monospace" font-size="8" fill="#8deb00">N</text>
+      </svg>
+      <div class="ll-statusbar" id="llStatusBar">
+        <span><span id="llStatusZoom">100%</span> · <span id="llStatusItems">0 items</span></span>
+        <span class="ll-st-sel" id="llStatusSel">—</span>
+      </div>
+    </div>
+
+    <div class="ll-palette" id="llPalette" aria-label="Gear palette"></div>
+  </main>
+
+  <!-- Inspector sheet -->
+  <div class="ll-veil" id="llInspVeil"></div>
+  <section class="ll-sheet" id="llInspector" aria-label="Item inspector">
+    <div class="ll-grab"></div>
+    <div class="ll-sheet-head">
+      <div class="ll-sheet-title">Selected item</div>
+      <button type="button" class="ll-sheet-close" id="llInspClose" aria-label="Close inspector"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <div class="ll-field">
+      <label for="llInspLabel">Label</label>
+      <input type="text" id="llInspLabel" maxlength="40">
+    </div>
+    <div class="ll-field" id="llBeamField">
+      <label for="llBeam"><span id="llBeamLabelText">Beam angle</span> <output id="llBeamVal">60°</output></label>
+      <input type="range" id="llBeam" min="10" max="160" step="1" value="60">
+    </div>
+    <div class="ll-field" id="llOutField">
+      <label for="llOutput">Output <output id="llOutputVal">100%</output></label>
+      <input type="range" id="llOutput" min="0" max="100" step="1" value="100">
+    </div>
+    <div class="ll-field" id="llKelvinField">
+      <label for="llKelvin">Color temp <output id="llKelvinVal">5600K</output></label>
+      <input type="range" id="llKelvin" min="2700" max="6500" step="50" value="5600">
+    </div>
+    <div class="ll-field" id="llThrowField">
+      <label for="llThrow">Throw / length <output id="llThrowVal">220</output></label>
+      <input type="range" id="llThrow" min="60" max="440" step="5" value="220">
+    </div>
+    <div class="ll-field" id="llColorField">
+      <label for="llColor">Light tint / gel <output id="llGelState"></output></label>
+      <input type="color" id="llColor" value="#ffdfb0">
+    </div>
+    <div class="ll-field" id="llDistField" style="display:none">
+      <label>Distance <output id="llDistVal">—</output></label>
+      <div class="ll-dist-stops" id="llDistStops">—</div>
+      <div class="ll-dist-note">Distances are exact from the grid. Falloff is the inverse-square estimate — real fixtures vary with modifiers.</div>
+    </div>
+    <div class="ll-sheet-actions">
+      <button type="button" class="ll-btn ll-danger" id="llRemoveBtn">Remove item</button>
+      <button type="button" class="ll-btn" id="llInspDone">Done</button>
+    </div>
+  </section>
+
+  <!-- Presets sheet -->
+  <div class="ll-veil" id="llPresetVeil"></div>
+  <section class="ll-sheet" id="llPresets" aria-label="Preset setups">
+    <div class="ll-grab"></div>
+    <div class="ll-sheet-head">
+      <div class="ll-sheet-title">Preset setups</div>
+      <button type="button" class="ll-sheet-close" id="llPresetClose" aria-label="Close presets"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <div id="llPresetList"></div>
+  </section>
+
+  <!-- Saved plots sheet -->
+  <div class="ll-veil" id="llPlotsVeil"></div>
+  <section class="ll-sheet" id="llPlots" aria-label="Saved plots">
+    <div class="ll-grab"></div>
+    <div class="ll-sheet-head">
+      <div class="ll-sheet-title">My plots</div>
+      <button type="button" class="ll-sheet-close" id="llPlotsClose" aria-label="Close saved plots"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <div id="llPlotsList"></div>
+  </section>
+
+  <!-- Power & gear sheet -->
+  <div class="ll-veil" id="llGearVeil"></div>
+  <section class="ll-sheet" id="llGear" aria-label="Power and gear list">
+    <div class="ll-grab"></div>
+    <div class="ll-sheet-head">
+      <div class="ll-sheet-title">Power &amp; gear</div>
+      <button type="button" class="ll-sheet-close" id="llGearClose" aria-label="Close power and gear"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <div class="ll-power-detail">
+      <div class="ll-power-stat"><div class="ll-ps-val" id="llGearWatts">0W</div><div class="ll-ps-lbl">Active draw</div></div>
+      <div class="ll-power-stat"><div class="ll-ps-val" id="llGearAmps">0.0A</div><div class="ll-ps-lbl">Circuit load · 120V</div></div>
+      <div class="ll-power-stat"><div class="ll-ps-val" id="llGearBurst">0Ws</div><div class="ll-ps-lbl">Burst energy · per pop</div></div>
+    </div>
+    <div class="ll-sheet-empty" style="padding-top:0">Planning estimate — continuous watts at your output setting load the circuit; strobes add burst energy (Ws) per pop, not circuit draw. Real draw varies by fixture; leave headroom on the circuit.</div>
+    <div id="llGearList"></div>
+  </section>
+
+  <div class="ll-toast" id="llToast" role="status"></div>
+
+  <script src="/scripts/vendor/konva.min.js?v=20261204a"></script>
+  <script>
+  (function () {
+    'use strict';
+
+    /* ================= catalog =================
+       Numbers audited against published maker specs (Dec 4). Names are the
+       marketed output class; `watts` is the published MAX DRAW (what the
+       circuit sees); beamAngle is the bare fixture (modifiers change it —
+       attachment is not modeled). Reference fixtures:
+       cob_600 Aputure LS 600d Pro (720W draw, 105° bare / 55° Hyper Reflector)
+       cob_300 Amaran 300c (360W draw, 89.6° bare; lantern ≈ 270° omni)
+       fresnel_150 ARRI Junior 150 (150W, 3200K, 14° spot / 30° med / 44° flood)
+       tube_4ft Nanlite PavoTube II 30X (36W; beam unpublished — 120° is the
+         Aputure Infinibar PB12 half-peak class value for 4ft RGBWW linears)
+       panel_1x1 Litepanels Astra 6X (105W, 46°, 3200–5600K)
+       mono_400 Godox 400Ws class MS400/QT400IIIM (400Ws, 5600K, GN 65)
+       batt_600 Godox AD600Pro (600Ws, 5600K, GN 87)
+       speedlight Godox V1 (76Ws, 5600K, zoom 28–105mm; 40° ≈ 50mm setting)
+       Strobe beam 77° = Profoto B1X/B10X built-in reflector (Godox
+       publishes no beam angle; zoom reflectors run ~55–85° adjustable). */
+    var CATALOG = [
+      { id: 'cob_600',    group: 'Continuous',      category: 'light',   name: '600W COB + Softbox',  watts: 720, beamAngle: 105, kelvin: 5600, shape: 'light' },
+      { id: 'cob_300',    group: 'Continuous',      category: 'light',   name: '300W COB + Lantern',  watts: 360, beamAngle: 90,  kelvin: 5600, shape: 'light' },
+      { id: 'fresnel_150',group: 'Continuous',      category: 'light',   name: '150W Fresnel',        watts: 150, beamAngle: 30,  kelvin: 3200, shape: 'light' },
+      { id: 'tube_4ft',   group: 'Continuous',      category: 'light',   name: '4ft RGBWW Tube',      watts: 36,  beamAngle: 120, kelvin: 5600, shape: 'tube' },
+      { id: 'panel_1x1',  group: 'Continuous',      category: 'light',   name: '1x1 Bi-Color Panel',  watts: 105, beamAngle: 46,  kelvin: 5600, shape: 'panel' },
+      /* Strobes carry watt-seconds (burst energy per pop), never watts —
+         they sip power to recharge, so they do not load the circuit. */
+      { id: 'mono_400',   group: 'Strobes & Flash', category: 'strobe',  name: '400Ws Monolight',     watts: 0,   ws: 400, beamAngle: 77, kelvin: 5600, shape: 'monolight' },
+      { id: 'batt_600',   group: 'Strobes & Flash', category: 'strobe',  name: '600Ws Battery Strobe',watts: 0,   ws: 600, beamAngle: 77, kelvin: 5600, shape: 'battstrobe' },
+      { id: 'speedlight', group: 'Strobes & Flash', category: 'strobe',  name: 'Speedlight',          watts: 0,   ws: 76,  beamAngle: 40, kelvin: 5600, shape: 'speedlight' },
+      { id: 'cam_a',      group: 'Camera & Subject',category: 'subject', name: 'A-Cam',               watts: 0,   beamAngle: 46,  shape: 'camera' },
+      { id: 'subject_1',  group: 'Camera & Subject',category: 'subject', name: 'Talent / Subject',    watts: 0,   shape: 'subject' },
+      { id: 'subject_seated', group: 'Camera & Subject',category: 'subject', name: 'Talent (Seated)', watts: 0,   shape: 'subject_seated' },
+      { id: 'octabox',    group: 'Modifiers & Grip',category: 'grip',    name: 'Octabox',             watts: 0,   shape: 'octabox' },
+      { id: 'beauty_dish',group: 'Modifiers & Grip',category: 'grip',    name: 'Beauty Dish',         watts: 0,   shape: 'dish' },
+      { id: 'umbrella',   group: 'Modifiers & Grip',category: 'grip',    name: 'Umbrella',            watts: 0,   shape: 'umbrella' },
+      { id: 'strip_box',  group: 'Modifiers & Grip',category: 'grip',    name: 'Strip Box',           watts: 0,   shape: 'stripbox' },
+      { id: 'reflector',  group: 'Modifiers & Grip',category: 'grip',    name: '5-in-1 Reflector',    watts: 0,   shape: 'reflector' },
+      { id: 'snoot_grid', group: 'Modifiers & Grip',category: 'grip',    name: 'Snoot / Grid',        watts: 0,   shape: 'snoot' },
+      { id: 'floppy_4x4', group: 'Modifiers & Grip',category: 'grip',    name: '4x4 Negative Fill',   watts: 0,   shape: 'flag',   throwDist: 120 },
+      { id: 'bounce_4x4', group: 'Modifiers & Grip',category: 'grip',    name: '4x4 Ultrabounce',     watts: 0,   shape: 'bounce', throwDist: 120 },
+      { id: 'wall_seg',   group: 'Set',             category: 'set',     name: 'Studio Wall',         watts: 0,   shape: 'wall',   throwDist: 300 },
+      { id: 'window_day', group: 'Set',             category: 'set',     name: 'Daylight Window',     watts: 0,   beamAngle: 70,  kelvin: 5600, shape: 'window', throwDist: 280 },
+      { id: 'doorway',    group: 'Set',             category: 'set',     name: 'Doorway',             watts: 0,   shape: 'door',   throwDist: 110 },
+      { id: 'note_label', group: 'Set',             category: 'set',     name: 'Zone Note',           watts: 0,   shape: 'note' }
+    ];
+    function catalogById(id) {
+      for (var i = 0; i < CATALOG.length; i++) if (CATALOG[i].id === id) return CATALOG[i];
+      return null;
+    }
+
+    /* ================= presets (world space 800x560; rotation 0 = facing up) ================= */
+    var PRESETS = [
+      {
+        key: 'three_point', title: '3-Point Talking Head Interview',
+        sub: 'Key at 45, soft fill, hair light. The interview standard.',
+        items: [
+          { catalogId: 'wall_seg',    name: 'Backdrop Wall',      x: 400, y: 70,  rotation: 0,    throwDist: 480 },
+          { catalogId: 'subject_1',   name: 'Interview Subject',  x: 400, y: 210, rotation: 180 },
+          { catalogId: 'cam_a',       name: 'A-Cam (50mm)',       x: 400, y: 400, rotation: 0 },
+          { catalogId: 'cob_600',     name: 'Key Light',          x: 230, y: 300, rotation: 62,   beamAngle: 105, output: 75, throwDist: 240, kelvin: 5600 },
+          { catalogId: 'panel_1x1',   name: 'Soft Fill',          x: 570, y: 310, rotation: -60,  beamAngle: 46, output: 35, throwDist: 220, kelvin: 5600 },
+          { catalogId: 'fresnel_150', name: 'Hair / Rim Spot',    x: 540, y: 110, rotation: -126, beamAngle: 30, output: 60, throwDist: 200, kelvin: 3200 }
+        ]
+      },
+      {
+        key: 'moody_rim', title: 'Moody Key + Edge Rim + Neg Fill',
+        sub: 'One hard side key, negative fill for shape, warm edge from behind.',
+        items: [
+          { catalogId: 'subject_1',   name: 'Talent',             x: 400, y: 230, rotation: 180 },
+          { catalogId: 'cam_a',       name: 'A-Cam',              x: 400, y: 410, rotation: 0 },
+          { catalogId: 'cob_600',     name: 'Side Key (Softbox)', x: 210, y: 240, rotation: 87,   beamAngle: 105, output: 80, throwDist: 240, kelvin: 5600 },
+          { catalogId: 'floppy_4x4',  name: '4x4 Negative Fill',  x: 520, y: 240, rotation: 90,   throwDist: 120 },
+          { catalogId: 'tube_4ft',    name: 'Warm Edge Rim',      x: 530, y: 120, rotation: -130, beamAngle: 120, output: 70, throwDist: 200, kelvin: 3200 }
+        ]
+      },
+      {
+        key: 'window_natural', title: 'Daylight Window + Bounce Fill',
+        sub: 'Window as key, white bounce lifts the shadow side. No power draw.',
+        items: [
+          { catalogId: 'wall_seg',    name: 'Room Wall',          x: 150, y: 280, rotation: 90,   throwDist: 380 },
+          { catalogId: 'window_day',  name: 'Daylight Window',    x: 150, y: 270, rotation: 90,   beamAngle: 75, output: 90, throwDist: 300, kelvin: 5600 },
+          { catalogId: 'subject_1',   name: 'Subject',            x: 360, y: 270, rotation: 180 },
+          { catalogId: 'bounce_4x4',  name: '4x4 White Bounce',   x: 510, y: 280, rotation: 75,   throwDist: 110 },
+          { catalogId: 'cam_a',       name: 'A-Cam (35mm)',       x: 360, y: 430, rotation: 0 }
+        ]
+      },
+      {
+        key: 'overhead_product', title: 'Overhead Product Flat-Lay',
+        sub: 'Top-down rig, lantern overhead, tube accent, fill card opposite.',
+        items: [
+          { catalogId: 'note_label',  name: 'Shooting Table',     x: 400, y: 260, rotation: 0 },
+          { catalogId: 'cam_a',       name: 'Top-Down Rig',       x: 400, y: 260, rotation: 0 },
+          { catalogId: 'cob_300',     name: 'Overhead Lantern',   x: 400, y: 110, rotation: 180,  beamAngle: 90, output: 70, throwDist: 240, kelvin: 5600 },
+          { catalogId: 'tube_4ft',    name: 'Accent Rim Tube',    x: 220, y: 270, rotation: 87,   beamAngle: 120, output: 55, throwDist: 200, kelvin: 3200 },
+          { catalogId: 'bounce_4x4',  name: 'Fill Card',          x: 580, y: 270, rotation: 90,   throwDist: 100 }
+        ]
+      },
+      {
+        key: 'studio_portrait', title: 'Studio Portrait (Strobe)',
+        sub: 'Monolight through an octabox, reflector fill, speedlight rim. The stills standard.',
+        items: [
+          { catalogId: 'wall_seg',    name: 'Backdrop Wall',      x: 400, y: 70,  rotation: 0,    throwDist: 480 },
+          { catalogId: 'subject_1',   name: 'Portrait Subject',   x: 400, y: 230, rotation: 180 },
+          { catalogId: 'cam_a',       name: 'A-Cam (85mm)',       x: 400, y: 420, rotation: 0 },
+          { catalogId: 'mono_400',    name: 'Key Strobe',         x: 230, y: 310, rotation: 62,   beamAngle: 77, output: 50, throwDist: 240, kelvin: 5600 },
+          { catalogId: 'octabox',     name: 'Octabox (Key)',      x: 268, y: 292, rotation: 62 },
+          { catalogId: 'reflector',   name: 'Fill Reflector',     x: 545, y: 300, rotation: -60 },
+          { catalogId: 'speedlight',  name: 'Rim / Hair Flash',   x: 530, y: 115, rotation: -125, beamAngle: 40, output: 50, throwDist: 200, kelvin: 5600 }
+        ]
+      }
+    ];
+
+    /* ================= dom helpers ================= */
+    function el(id) { return document.getElementById(id); }
+    var toastTimer = null;
+    function showToast(msg) {
+      var t = el('llToast');
+      t.textContent = msg;
+      t.classList.add('show');
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(function () { t.classList.remove('show'); }, 2600);
+    }
+    function hexToRgba(hex, alpha) {
+      var h = String(hex || '#ffdfb0').replace('#', '');
+      if (h.length === 3) h = h.split('').map(function (c) { return c + c; }).join('');
+      var r = parseInt(h.slice(0, 2), 16) || 0;
+      var g = parseInt(h.slice(2, 4), 16) || 0;
+      var b = parseInt(h.slice(4, 6), 16) || 0;
+      return 'rgba(' + r + ',' + g + ',' + b + ',' + alpha + ')';
+    }
+    /* Kelvin -> RGB: Tanner Helland blackbody approximation with a +1500K
+       photographic offset, so 5600K reads as neutral daylight white on the
+       dark canvas (the raw curve renders 5600K warm; photographic convention
+       treats 5600K as the daylight reference). 3200K reads warm tungsten
+       orange, 4300K neutral warm, 6500K+ cooler blue-white. */
+    function kelvinToHex(k) {
+      var temp = ((Number(k) || 5600) + 1500) / 100;
+      var r, g, b;
+      if (temp <= 66) {
+        r = 255;
+        g = 99.4708025861 * Math.log(temp) - 161.1195681661;
+        b = temp <= 19 ? 0 : 138.5177312231 * Math.log(temp - 10) - 305.0447927307;
+      } else {
+        r = 329.698727446 * Math.pow(temp - 60, -0.1332047592);
+        g = 288.1221695283 * Math.pow(temp - 60, -0.0755148492);
+        b = 255;
+      }
+      function cl(v) { v = Math.round(v); return v < 0 ? 0 : (v > 255 ? 255 : v); }
+      function hx(v) { var s = cl(v).toString(16); return s.length === 1 ? '0' + s : s; }
+      return '#' + hx(r) + hx(g) + hx(b);
+    }
+    /* The color a fixture actually throws: the gel when the user picked one,
+       otherwise the color of its kelvin setting. Selection never recolors —
+       it shows through the corner brackets only. */
+    function effColor(it) {
+      return it.gel ? (it.color || '#ffdfb0') : kelvinToHex(it.kelvin != null ? it.kelvin : 5600);
+    }
+
+    /* ================= sheets ================= */
+    function bindSheet(sheetId, veilId, closeIds) {
+      var sheet = el(sheetId), veil = el(veilId);
+      function open() { sheet.classList.add('open'); veil.classList.add('open'); }
+      function close() { sheet.classList.remove('open'); veil.classList.remove('open'); }
+      veil.addEventListener('click', close);
+      closeIds.forEach(function (id) { var b = el(id); if (b) b.addEventListener('click', close); });
+      return { open: open, close: close, isOpen: function () { return sheet.classList.contains('open'); } };
+    }
+    var inspSheet = bindSheet('llInspector', 'llInspVeil', ['llInspClose', 'llInspDone']);
+    var presetSheet = bindSheet('llPresets', 'llPresetVeil', ['llPresetClose']);
+    var plotsSheet = bindSheet('llPlots', 'llPlotsVeil', ['llPlotsClose']);
+    var gearSheet = bindSheet('llGear', 'llGearVeil', ['llGearClose']);
+
+    /* ================= konva stage ================= */
+    var wrap = el('llCanvasWrap');
+    var stage = new Konva.Stage({
+      container: 'llCanvas',
+      width: Math.max(50, wrap.clientWidth),
+      height: Math.max(50, wrap.clientHeight),
+      draggable: true
+    });
+    var gridLayer = new Konva.Layer({ listening: false });
+    stage.add(gridLayer);
+    (function buildGrid() {
+      var tile = document.createElement('canvas');
+      tile.width = 200; tile.height = 200;
+      var tctx = tile.getContext('2d');
+      tctx.fillStyle = '#08080a';
+      tctx.fillRect(0, 0, 200, 200);
+      /* fine grid — one 40px cell */
+      tctx.strokeStyle = 'rgba(255,255,255,0.045)';
+      tctx.lineWidth = 1;
+      for (var i = 40; i < 200; i += 40) {
+        tctx.beginPath(); tctx.moveTo(i + 0.5, 0); tctx.lineTo(i + 0.5, 200); tctx.stroke();
+        tctx.beginPath(); tctx.moveTo(0, i + 0.5); tctx.lineTo(200, i + 0.5); tctx.stroke();
+      }
+      /* major grid — every 5 cells, slightly brighter with a green cast */
+      tctx.strokeStyle = 'rgba(190,230,160,0.13)';
+      tctx.strokeRect(0.5, 0.5, 199, 199);
+      /* registration tick at the major intersection */
+      tctx.beginPath(); tctx.moveTo(-6, 0.5); tctx.lineTo(6, 0.5); tctx.stroke();
+      tctx.beginPath(); tctx.moveTo(0.5, -6); tctx.lineTo(0.5, 6); tctx.stroke();
+      gridLayer.add(new Konva.Rect({
+        x: -1000, y: -1000, width: 2800, height: 2400,
+        fillPatternImage: tile, fillPatternRepeat: 'repeat', listening: false
+      }));
+      gridLayer.draw();
+    })();
+    var layer = new Konva.Layer();
+    stage.add(layer);
+    var transformer = new Konva.Transformer({
+      resizeEnabled: false,
+      rotateEnabled: true,
+      borderEnabled: false, /* selection highlight is the custom corner brackets below */
+      anchorStroke: '#8deb00',
+      anchorFill: '#08080a',
+      anchorSize: 12,
+      rotateAnchorOffset: 28
+    });
+    layer.add(transformer);
+
+    /* Measurement overlay (distance line + label). Direct layer children,
+       not a Group, so item counting and PNG export stay clean. */
+    var measureLine = new Konva.Line({
+      name: 'measureLine', points: [0, 0, 0, 0], stroke: '#8deb00', strokeWidth: 1.5,
+      dash: [6, 5], opacity: 0.75, listening: false, visible: false
+    });
+    layer.add(measureLine);
+    var measureLabel = new Konva.Label({ name: 'measureLabel', listening: false, visible: false });
+    measureLabel.add(new Konva.Tag({ fill: 'rgba(8,8,10,0.88)', stroke: 'rgba(141,235,0,0.5)', strokeWidth: 1, cornerRadius: 4 }));
+    measureLabel.add(new Konva.Text({ text: '', fontFamily: 'Space Mono, monospace', fontSize: 13, fill: '#8deb00', padding: 4 }));
+    layer.add(measureLabel);
+
+    /* Selection corner brackets — technical highlight drawn in its own layer
+       above the items (keeps the items layer's group count clean). */
+    var fxLayer = new Konva.Layer({ listening: false });
+    stage.add(fxLayer);
+    var brackets = new Konva.Path({
+      name: 'selBrackets', stroke: '#8deb00', strokeWidth: 2, lineCap: 'square',
+      listening: false, visible: false
+    });
+    fxLayer.add(brackets);
+
+    var itemsState = [];
+    var selectedId = null;
+    var uidCounter = 0;
+
+    /* ================= undo / redo history =================
+       Snapshots of itemsState (deep copies), capped at 50. Mutations push;
+       load/restore suspend pushing so one user action = one step. */
+    var historyStack = [];
+    var historyIdx = -1;
+    var historySuspended = false;
+    function pushHistory() {
+      if (historySuspended) return;
+      historyStack = historyStack.slice(0, historyIdx + 1);
+      historyStack.push(JSON.parse(JSON.stringify(itemsState)));
+      if (historyStack.length > 50) historyStack.shift();
+      historyIdx = historyStack.length - 1;
+      updateHistoryButtons();
+    }
+    function updateHistoryButtons() {
+      var u = el('llUndo'), r = el('llRedo');
+      if (u) { u.classList.toggle('ll-disabled', historyIdx <= 0); u.disabled = historyIdx <= 0; }
+      if (r) { r.classList.toggle('ll-disabled', historyIdx >= historyStack.length - 1); r.disabled = historyIdx >= historyStack.length - 1; }
+    }
+    function restoreHistory(idx) {
+      historySuspended = true;
+      itemsState.forEach(function (it) { var n = layer.findOne('#' + it.uid); if (n) n.destroy(); });
+      itemsState = JSON.parse(JSON.stringify(historyStack[idx]));
+      itemsState.forEach(renderNode);
+      selectedId = null;
+      transformer.nodes([]);
+      historySuspended = false;
+      refreshCones();
+      updateMeasurement();
+      refreshBrackets();
+      inspSheet.close();
+      layer.draw();
+      updateMetrics();
+      updateHistoryButtons();
+    }
+    function undoHistory() { if (historyIdx > 0) { historyIdx--; restoreHistory(historyIdx); } }
+    function redoHistory() { if (historyIdx < historyStack.length - 1) { historyIdx++; restoreHistory(historyIdx); } }
+
+    /* ================= grid scale (feet per 40px grid cell) ================= */
+    var scaleFtPerCell = 1;
+    function setScale(v) {
+      v = parseFloat(v);
+      if (v !== 0.5 && v !== 1 && v !== 2) v = 1;
+      scaleFtPerCell = v;
+      var btns = document.querySelectorAll('#llScaleSeg button');
+      for (var i = 0; i < btns.length; i++) {
+        btns[i].classList.toggle('active', parseFloat(btns[i].getAttribute('data-scale')) === v);
+      }
+      updateMeasurement();
+      refreshCones();
+      refreshWallLabels();
+      onViewChange();
+    }
+    (function wireScaleSeg() {
+      var btns = document.querySelectorAll('#llScaleSeg button');
+      for (var i = 0; i < btns.length; i++) {
+        (function (b) {
+          b.addEventListener('click', function () { setScale(b.getAttribute('data-scale')); });
+        })(btns[i]);
+      }
+    })();
+
+    /* ================= scale bar + status bar (DOM overlays) ================= */
+    function updateScaleBar() {
+      var ppf = pxPerFoot() * stage.scaleX();
+      var options = [1, 2, 5, 10, 15, 20, 25, 50, 100];
+      var feet = options[0];
+      for (var i = 0; i < options.length; i++) { if (options[i] * ppf <= 130) feet = options[i]; }
+      el('llScaleBarBar').style.width = Math.round(feet * ppf) + 'px';
+      el('llScaleBarText').textContent = feet + ' ft';
+    }
+    function updateStatusBar() {
+      el('llStatusZoom').textContent = Math.round(stage.scaleX() * 100) + '%';
+      var n = itemsState.length;
+      el('llStatusItems').textContent = n + (n === 1 ? ' item' : ' items');
+      var it = selectedItem();
+      el('llStatusSel').textContent = it ? it.name : '—';
+    }
+    function onViewChange() { updateScaleBar(); updateStatusBar(); }
+
+    function fitView() {
+      var cw = Math.max(50, wrap.clientWidth), ch = Math.max(50, wrap.clientHeight);
+      var minX = 0, minY = 0, maxX = 800, maxY = 560;
+      if (itemsState.length) {
+        minX = Infinity; minY = Infinity; maxX = -Infinity; maxY = -Infinity;
+        itemsState.forEach(function (it) {
+          if (it.x < minX) minX = it.x;
+          if (it.y < minY) minY = it.y;
+          if (it.x > maxX) maxX = it.x;
+          if (it.y > maxY) maxY = it.y;
+        });
+        var pad = 170;
+        minX -= pad; minY -= pad; maxX += pad; maxY += pad;
+        var spanX = Math.max(maxX - minX, 520), spanY = Math.max(maxY - minY, 420);
+        var cx0 = (minX + maxX) / 2, cy0 = (minY + maxY) / 2;
+        minX = cx0 - spanX / 2; maxX = cx0 + spanX / 2;
+        minY = cy0 - spanY / 2; maxY = cy0 + spanY / 2;
+      }
+      var scale = Math.min(cw / (maxX - minX), ch / (maxY - minY));
+      scale = Math.max(0.3, Math.min(1.6, scale));
+      var cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+      stage.scale({ x: scale, y: scale });
+      stage.position({ x: cw / 2 - cx * scale, y: ch / 2 - cy * scale });
+      stage.batchDraw();
+      onViewChange();
+    }
+    function zoomBy(factor) {
+      var oldScale = stage.scaleX();
+      var newScale = Math.max(0.3, Math.min(2.8, oldScale * factor));
+      var center = { x: stage.width() / 2, y: stage.height() / 2 };
+      var pointTo = { x: (center.x - stage.x()) / oldScale, y: (center.y - stage.y()) / oldScale };
+      stage.scale({ x: newScale, y: newScale });
+      stage.position({ x: center.x - pointTo.x * newScale, y: center.y - pointTo.y * newScale });
+      stage.batchDraw();
+      onViewChange();
+    }
+    stage.on('wheel', function (e) {
+      e.evt.preventDefault();
+      var oldScale = stage.scaleX();
+      var pointer = stage.getPointerPosition();
+      if (!pointer) return;
+      var pointTo = { x: (pointer.x - stage.x()) / oldScale, y: (pointer.y - stage.y()) / oldScale };
+      var direction = e.evt.deltaY > 0 ? -1 : 1;
+      var newScale = Math.max(0.3, Math.min(2.8, direction > 0 ? oldScale * 1.08 : oldScale / 1.08));
+      stage.scale({ x: newScale, y: newScale });
+      stage.position({ x: pointer.x - pointTo.x * newScale, y: pointer.y - pointTo.y * newScale });
+      stage.batchDraw();
+      onViewChange();
+    });
+    var lastCenter = null, lastDist = 0;
+    stage.on('touchmove', function (e) {
+      var touches = e.evt.touches;
+      if (!touches || touches.length !== 2) return;
+      e.evt.preventDefault();
+      if (stage.isDragging()) stage.stopDrag();
+      var rect = wrap.getBoundingClientRect();
+      var p1 = { x: touches[0].clientX - rect.left, y: touches[0].clientY - rect.top };
+      var p2 = { x: touches[1].clientX - rect.left, y: touches[1].clientY - rect.top };
+      var dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      var newCenter = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
+      if (!lastCenter || !lastDist) { lastCenter = newCenter; lastDist = dist; return; }
+      var pointTo = { x: (newCenter.x - stage.x()) / stage.scaleX(), y: (newCenter.y - stage.y()) / stage.scaleX() };
+      var scale = Math.max(0.3, Math.min(2.8, stage.scaleX() * (dist / lastDist)));
+      stage.scale({ x: scale, y: scale });
+      stage.position({
+        x: newCenter.x - pointTo.x * scale + (newCenter.x - lastCenter.x),
+        y: newCenter.y - pointTo.y * scale + (newCenter.y - lastCenter.y)
+      });
+      lastDist = dist; lastCenter = newCenter;
+      stage.batchDraw();
+      onViewChange();
+    });
+    stage.on('touchend', function () { lastDist = 0; lastCenter = null; });
+
+    function resizeStage() {
+      var w = Math.max(50, wrap.clientWidth), h = Math.max(50, wrap.clientHeight);
+      if (stage.width() !== w || stage.height() !== h) { stage.width(w); stage.height(h); stage.batchDraw(); onViewChange(); }
+    }
+    window.addEventListener('resize', resizeStage);
+    if (window.ResizeObserver) new ResizeObserver(resizeStage).observe(wrap);
+
+    /* ================= nodes ================= */
+    function hasBeam(it) { return it.category === 'light' || it.category === 'strobe' || it.shape === 'window'; }
+    function hasLength(it) { return hasBeam(it) || it.shape === 'wall' || it.shape === 'flag' || it.shape === 'bounce' || it.shape === 'door'; }
+
+    /* ================= distance + falloff =================
+       World coordinates are zoom-invariant (stage scale only changes the
+       view), so feet = world distance / world px-per-foot, where one grid
+       cell is 40 world px. Falloff: inverse-square in stops vs 3 ft. */
+    function pxPerFoot() { return 40 / scaleFtPerCell; }
+    function itemDistanceFt(a, b) {
+      var dx = a.x - b.x, dy = a.y - b.y;
+      return Math.sqrt(dx * dx + dy * dy) / pxPerFoot();
+    }
+    function nearestTarget(it) {
+      var best = null, bestD = Infinity, i, d;
+      for (i = 0; i < itemsState.length; i++) {
+        if (itemsState[i] === it || (itemsState[i].shape !== 'subject' && itemsState[i].shape !== 'subject_seated')) continue;
+        d = itemDistanceFt(it, itemsState[i]);
+        if (d < bestD) { bestD = d; best = itemsState[i]; }
+      }
+      if (!best) {
+        for (i = 0; i < itemsState.length; i++) {
+          if (itemsState[i] === it || itemsState[i].shape !== 'camera') continue;
+          d = itemDistanceFt(it, itemsState[i]);
+          if (d < bestD) { bestD = d; best = itemsState[i]; }
+        }
+      }
+      return best ? { item: best, feet: bestD } : null;
+    }
+    function falloffStops(feet) { return 2 * Math.log2(3 / feet); }
+    function falloffFactor(it) {
+      var t = nearestTarget(it);
+      if (!t || !(t.feet > 0)) return 1;
+      return Math.max(0.35, Math.min(1.4, Math.pow(3 / t.feet, 2)));
+    }
+    function coneStops(it) {
+      /* Layered stops for a soft volumetric falloff. The cone always shows
+         the light's real color (kelvin, or gel when picked) — beam color is
+         photographic information, so selection never recolors it. */
+      var col = effColor(it);
+      var peak = (it.output / 100) * 0.5 * falloffFactor(it);
+      return [
+        0, hexToRgba(col, peak),
+        0.4, hexToRgba(col, peak * 0.55),
+        0.75, hexToRgba(col, peak * 0.22),
+        1, hexToRgba(col, 0)
+      ];
+    }
+    function refreshCones() {
+      itemsState.forEach(function (it) {
+        if (!hasBeam(it)) return;
+        var node = layer.findOne('#' + it.uid);
+        if (!node) return;
+        var cone = node.findOne('.beamCone');
+        if (cone) cone.fillRadialGradientColorStops(coneStops(it));
+      });
+      layer.draw();
+    }
+    /* Standard strobe power fractions: 100% = Full, then halves (1/2, 1/4 …).
+       Returns the label when the output lands on (or rounds to) a standard
+       step, null otherwise. */
+    function outputFraction(pct) {
+      if (!(pct > 0)) return null;
+      var steps = [1, 2, 4, 8, 16, 32, 64, 128];
+      var best = null, bestErr = Infinity;
+      steps.forEach(function (d) {
+        var err = Math.abs(Math.log2(pct / (100 / d)));
+        if (err < bestErr) { bestErr = err; best = d; }
+      });
+      if (bestErr > 0.15) return null;
+      return best === 1 ? 'Full' : '1/' + best;
+    }
+    function outputLabel(it) {
+      var frac = it.category === 'strobe' ? outputFraction(it.output) : null;
+      return it.output + '%' + (frac ? ' · ' + frac : '');
+    }
+    /* Fixture microtext under the label: kelvin + output for lights,
+       kelvin + fraction + Ws for strobes, FOV angle for cameras.
+       Null = no microtext for this shape. */
+    function microText(it) {
+      if (it.category === 'strobe') {
+        var frac = outputFraction(it.output);
+        return (it.kelvin != null ? it.kelvin : 5600) + 'K · ' + (frac || (it.output + '%')) + ' · ' + (it.ws || 0) + 'Ws';
+      }
+      if (it.category === 'light') {
+        var k = (it.kelvin != null ? it.kelvin : 5600) + 'K';
+        return (it.shape === 'tube' ? 'RGBWW · ' : '') + k + ' · ' + it.output + '%';
+      }
+      if (it.shape === 'window') return (it.kelvin != null ? it.kelvin : 5600) + 'K · ' + it.output + '%';
+      if (it.shape === 'camera') return 'FOV ' + it.beamAngle + '°';
+      return null;
+    }
+    function refreshMicroText(it) {
+      var node = layer.findOne('#' + it.uid);
+      if (!node) return;
+      var m = node.findOne('.nodeMicro');
+      var txt = microText(it);
+      if (m && txt != null) m.text(txt);
+    }
+    /* Wall dimension labels: length in feet at the wall midpoint. */
+    function wallFeetText(it) { return (it.throwDist / pxPerFoot()).toFixed(1) + ' ft'; }
+    function refreshWallLabels() {
+      itemsState.forEach(function (it) {
+        if (it.shape !== 'wall') return;
+        var node = layer.findOne('#' + it.uid);
+        if (!node) return;
+        var dl = node.findOne('.dimLabel');
+        if (dl) dl.text(wallFeetText(it));
+      });
+      layer.draw();
+    }
+    /* Selection corner brackets around the selected item's body (not its
+       cone). Axis-aligned box from the rotated body extents. */
+    function itemHalfExtents(it) {
+      switch (it.shape) {
+        case 'light': return { hw: 24, hh: 20 };
+        case 'tube': return { hw: 42, hh: 12 };
+        case 'panel': return { hw: 32, hh: 15 };
+        case 'monolight': return { hw: 20, hh: 20 };
+        case 'battstrobe': return { hw: 20, hh: 22 };
+        case 'speedlight': return { hw: 15, hh: 18 };
+        case 'octabox': return { hw: 26, hh: 26 };
+        case 'dish': return { hw: 22, hh: 22 };
+        case 'umbrella': return { hw: 28, hh: 26 };
+        case 'stripbox': return { hw: 13, hh: 31 };
+        case 'reflector': return { hw: 29, hh: 15 };
+        case 'snoot': return { hw: 13, hh: 20 };
+        case 'camera': return { hw: 21, hh: 26 };
+        case 'subject': return { hw: 33, hh: 21 };
+        case 'subject_seated': return { hw: 33, hh: 24 };
+        case 'window': return { hw: 52, hh: 11 };
+        case 'note': return { hw: 77, hh: 20 };
+        default: return { hw: it.throwDist / 2 + 6, hh: 11 }; /* flag, bounce, wall, door */
+      }
+    }
+    function refreshBrackets() {
+      var it = selectedItem();
+      var node = it ? layer.findOne('#' + it.uid) : null;
+      if (!node) { brackets.visible(false); fxLayer.draw(); return; }
+      var he = itemHalfExtents(it);
+      var rot = node.rotation() * Math.PI / 180;
+      var ex = Math.abs(he.hw * Math.cos(rot)) + Math.abs(he.hh * Math.sin(rot));
+      var ey = Math.abs(he.hw * Math.sin(rot)) + Math.abs(he.hh * Math.cos(rot));
+      var pad = 9, arm = 14;
+      var x0 = node.x() - ex - pad, y0 = node.y() - ey - pad;
+      var x1 = node.x() + ex + pad, y1 = node.y() + ey + pad;
+      brackets.data(
+        'M' + x0 + ' ' + (y0 + arm) + ' L' + x0 + ' ' + y0 + ' L' + (x0 + arm) + ' ' + y0 +
+        ' M' + (x1 - arm) + ' ' + y0 + ' L' + x1 + ' ' + y0 + ' L' + x1 + ' ' + (y0 + arm) +
+        ' M' + x1 + ' ' + (y1 - arm) + ' L' + x1 + ' ' + y1 + ' L' + (x1 - arm) + ' ' + y1 +
+        ' M' + (x0 + arm) + ' ' + y1 + ' L' + x0 + ' ' + y1 + ' L' + x0 + ' ' + (y1 - arm)
+      );
+      brackets.visible(true);
+      fxLayer.draw();
+    }
+    function updateMeasurement() {
+      var field = el('llDistField');
+      var it = selectedItem();
+      var t = (it && hasBeam(it)) ? nearestTarget(it) : null;
+      if (!t) {
+        measureLine.visible(false);
+        measureLabel.visible(false);
+        if (field) field.style.display = 'none';
+        layer.draw();
+        return;
+      }
+      var feet = t.feet;
+      var stops = falloffStops(feet);
+      measureLine.points([it.x, it.y, t.item.x, t.item.y]);
+      measureLine.visible(true);
+      measureLabel.getText().text(feet.toFixed(1) + ' ft');
+      measureLabel.position({ x: (it.x + t.item.x) / 2, y: (it.y + t.item.y) / 2 });
+      measureLabel.offsetX(measureLabel.width() / 2);
+      measureLabel.offsetY(measureLabel.height() / 2);
+      measureLabel.visible(true);
+      if (field) {
+        field.style.display = '';
+        el('llDistVal').textContent = feet.toFixed(1) + ' ft to ' + t.item.name;
+        var sign = stops > 0.049 ? '+' : (stops < -0.049 ? '−' : '');
+        el('llDistStops').textContent = sign + Math.abs(stops).toFixed(1) + ' stops vs 3 ft';
+      }
+      layer.draw();
+    }
+
+    function renderNode(it) {
+      var group = new Konva.Group({ x: it.x, y: it.y, rotation: it.rotation, draggable: true, id: it.uid });
+      if (hasBeam(it)) {
+        group.add(new Konva.Wedge({
+          name: 'beamCone',
+          radius: it.throwDist,
+          angle: it.beamAngle,
+          rotation: -it.beamAngle / 2 - 90,
+          fillRadialGradientStartPoint: { x: 0, y: 0 },
+          fillRadialGradientStartRadius: 0,
+          fillRadialGradientEndPoint: { x: 0, y: 0 },
+          fillRadialGradientEndRadius: it.throwDist,
+          fillRadialGradientColorStops: coneStops(it),
+          listening: false
+        }));
+      }
+      if (it.shape === 'camera') {
+        /* Subtle field-of-view wedge; beamAngle doubles as the FOV angle. */
+        group.add(new Konva.Wedge({
+          name: 'fovWedge',
+          radius: 280,
+          angle: it.beamAngle,
+          rotation: -it.beamAngle / 2 - 90,
+          fillRadialGradientStartPoint: { x: 0, y: 0 },
+          fillRadialGradientStartRadius: 0,
+          fillRadialGradientEndPoint: { x: 0, y: 0 },
+          fillRadialGradientEndRadius: 280,
+          fillRadialGradientColorStops: [0, 'rgba(141,235,0,0.10)', 1, 'rgba(141,235,0,0)'],
+          stroke: 'rgba(141,235,0,0.28)',
+          strokeWidth: 1,
+          dash: [5, 5],
+          listening: false
+        }));
+      }
+      var body = '#141416', edge = 'rgba(255,255,255,0.85)';
+      /* Technical glyphs — consistent 1.5 stroke, front edge toward -y. */
+      if (it.shape === 'light') {
+        group.add(new Konva.Rect({ x: -15, y: -12, width: 30, height: 24, fill: body, stroke: edge, strokeWidth: 1.5, cornerRadius: 4 }));
+        group.add(new Konva.Line({ points: [-17, -12, 17, -12], stroke: '#8deb00', strokeWidth: 3 }));
+        group.add(new Konva.Line({ points: [-15, -4, -20, -4, -20, 8, -15, 8], stroke: edge, strokeWidth: 1.5 }));
+        group.add(new Konva.Line({ points: [15, -4, 20, -4, 20, 8, 15, 8], stroke: edge, strokeWidth: 1.5 }));
+        group.add(new Konva.Circle({ x: 0, y: 16, radius: 2.5, fill: edge }));
+      } else if (it.shape === 'tube') {
+        group.add(new Konva.Rect({ name: 'tubeBody', x: -36, y: -5, width: 72, height: 10, fill: effColor(it), stroke: edge, strokeWidth: 1.5, cornerRadius: 4 }));
+        group.add(new Konva.Rect({ x: -40, y: -6, width: 4, height: 12, fill: body, stroke: edge, strokeWidth: 1.5 }));
+        group.add(new Konva.Rect({ x: 36, y: -6, width: 4, height: 12, fill: body, stroke: edge, strokeWidth: 1.5 }));
+      } else if (it.shape === 'panel') {
+        group.add(new Konva.Rect({ x: -25, y: -8, width: 50, height: 16, fill: body, stroke: edge, strokeWidth: 1.5, cornerRadius: 2 }));
+        group.add(new Konva.Line({ points: [-25, -8, 25, -8], stroke: '#8deb00', strokeWidth: 3 }));
+        group.add(new Konva.Line({ points: [-12, -8, -12, 8], stroke: 'rgba(255,255,255,0.3)', strokeWidth: 1 }));
+        group.add(new Konva.Line({ points: [0, -8, 0, 8], stroke: 'rgba(255,255,255,0.3)', strokeWidth: 1 }));
+        group.add(new Konva.Line({ points: [12, -8, 12, 8], stroke: 'rgba(255,255,255,0.3)', strokeWidth: 1 }));
+      } else if (it.shape === 'monolight') {
+        /* Top-down monolight: rounded body, round reflector dish at front,
+           flash tube dot carries the light's color. */
+        group.add(new Konva.Rect({ x: -11, y: -2, width: 22, height: 16, fill: body, stroke: edge, strokeWidth: 1.5, cornerRadius: 5 }));
+        group.add(new Konva.Circle({ x: 0, y: -8, radius: 11, fill: body, stroke: edge, strokeWidth: 1.5 }));
+        group.add(new Konva.Circle({ x: 0, y: -8, radius: 6.5, stroke: 'rgba(255,255,255,0.35)', strokeWidth: 1 }));
+        group.add(new Konva.Circle({ name: 'strobeDot', x: 0, y: -8, radius: 3, fill: effColor(it) }));
+        group.add(new Konva.Circle({ x: 0, y: 18, radius: 2.5, fill: edge }));
+      } else if (it.shape === 'battstrobe') {
+        /* Top-down battery strobe: reflector + body + battery pack block
+           at the rear (AD600Pro-style). */
+        group.add(new Konva.Rect({ x: -10, y: -1, width: 20, height: 11, fill: body, stroke: edge, strokeWidth: 1.5, cornerRadius: 4 }));
+        group.add(new Konva.Circle({ x: 0, y: -9, radius: 11, fill: body, stroke: edge, strokeWidth: 1.5 }));
+        group.add(new Konva.Circle({ x: 0, y: -9, radius: 6.5, stroke: 'rgba(255,255,255,0.35)', strokeWidth: 1 }));
+        group.add(new Konva.Circle({ name: 'strobeDot', x: 0, y: -9, radius: 3, fill: effColor(it) }));
+        group.add(new Konva.Rect({ x: -9, y: 10, width: 18, height: 8, fill: '#232326', stroke: edge, strokeWidth: 1.5 }));
+        group.add(new Konva.Line({ points: [-9, 14, 9, 14], stroke: 'rgba(255,255,255,0.3)', strokeWidth: 1 }));
+        group.add(new Konva.Circle({ x: 0, y: 21, radius: 2.5, fill: edge }));
+      } else if (it.shape === 'speedlight') {
+        /* Top-down speedlight: narrow body, rectangular head, flash window
+           on the front edge. Smallest fixture on the plan. */
+        group.add(new Konva.Rect({ x: -6, y: -1, width: 12, height: 13, fill: body, stroke: edge, strokeWidth: 1.5, cornerRadius: 2 }));
+        group.add(new Konva.Rect({ x: -8, y: -12, width: 16, height: 11, fill: body, stroke: edge, strokeWidth: 1.5, cornerRadius: 2 }));
+        group.add(new Konva.Line({ points: [-8, -12, 8, -12], stroke: '#8deb00', strokeWidth: 2.5 }));
+        group.add(new Konva.Circle({ name: 'strobeDot', x: 0, y: -6, radius: 2.5, fill: effColor(it) }));
+        group.add(new Konva.Circle({ x: 0, y: 15, radius: 2, fill: edge }));
+      } else if (it.shape === 'octabox') {
+        /* Octabox face from above: octagon, inner baffle ring, speed-ring
+           center. Largest modifier on the plan. */
+        group.add(new Konva.RegularPolygon({ x: 0, y: 0, sides: 8, radius: 26, rotation: 22.5, fill: body, stroke: edge, strokeWidth: 1.5 }));
+        group.add(new Konva.RegularPolygon({ x: 0, y: 0, sides: 8, radius: 17, rotation: 22.5, stroke: 'rgba(255,255,255,0.3)', strokeWidth: 1 }));
+        group.add(new Konva.Circle({ x: 0, y: 0, radius: 2.5, fill: edge }));
+      } else if (it.shape === 'dish') {
+        /* Beauty dish from above: dish circle, curve ring, center deflector. */
+        group.add(new Konva.Circle({ x: 0, y: 0, radius: 22, fill: body, stroke: edge, strokeWidth: 1.5 }));
+        group.add(new Konva.Circle({ x: 0, y: 0, radius: 16, stroke: 'rgba(255,255,255,0.3)', strokeWidth: 1 }));
+        group.add(new Konva.Circle({ x: 0, y: 0, radius: 6, fill: '#232326', stroke: edge, strokeWidth: 1.5 }));
+      } else if (it.shape === 'umbrella') {
+        /* Umbrella canopy from above: fan opening toward the subject,
+           rib lines from the shaft. */
+        group.add(new Konva.Wedge({ x: 0, y: 0, radius: 28, angle: 150, rotation: -165, fill: 'rgba(255,255,255,0.06)', stroke: edge, strokeWidth: 1.5 }));
+        group.add(new Konva.Line({ points: [0, 0, -24, -14], stroke: 'rgba(255,255,255,0.35)', strokeWidth: 1 }));
+        group.add(new Konva.Line({ points: [0, 0, 0, -28], stroke: 'rgba(255,255,255,0.35)', strokeWidth: 1 }));
+        group.add(new Konva.Line({ points: [0, 0, 24, -14], stroke: 'rgba(255,255,255,0.35)', strokeWidth: 1 }));
+        group.add(new Konva.Circle({ x: 0, y: 0, radius: 2.5, fill: edge }));
+      } else if (it.shape === 'stripbox') {
+        /* Strip box face from above: long narrow rectangle, front edge lit. */
+        group.add(new Konva.Rect({ x: -9, y: -28, width: 18, height: 56, fill: body, stroke: edge, strokeWidth: 1.5, cornerRadius: 3 }));
+        group.add(new Konva.Line({ points: [-9, -28, 9, -28], stroke: '#8deb00', strokeWidth: 2.5 }));
+        group.add(new Konva.Line({ points: [-9, -9, 9, -9], stroke: 'rgba(255,255,255,0.3)', strokeWidth: 1 }));
+        group.add(new Konva.Line({ points: [-9, 9, 9, 9], stroke: 'rgba(255,255,255,0.3)', strokeWidth: 1 }));
+      } else if (it.shape === 'reflector') {
+        /* 5-in-1 reflector from above: flat panel, center fold, grip points. */
+        group.add(new Konva.Rect({ x: -26, y: -6, width: 52, height: 12, fill: 'rgba(232,232,232,0.9)', stroke: edge, strokeWidth: 1.5 }));
+        group.add(new Konva.Line({ points: [-26, 0, 26, 0], stroke: 'rgba(8,8,10,0.35)', strokeWidth: 1 }));
+        group.add(new Konva.Circle({ x: -22, y: 0, radius: 2, fill: '#232326' }));
+        group.add(new Konva.Circle({ x: 22, y: 0, radius: 2, fill: '#232326' }));
+      } else if (it.shape === 'snoot') {
+        /* Snoot/grid from above: cone narrowing to the front opening. */
+        group.add(new Konva.Line({ points: [-10, 10, 10, 10, 4, -12, -4, -12], closed: true, fill: body, stroke: edge, strokeWidth: 1.5 }));
+        group.add(new Konva.Line({ points: [-4, -12, 4, -12], stroke: '#8deb00', strokeWidth: 2.5 }));
+      } else if (it.shape === 'camera') {
+        group.add(new Konva.Rect({ x: -14, y: -10, width: 28, height: 24, fill: body, stroke: '#8deb00', strokeWidth: 1.5, cornerRadius: 3 }));
+        group.add(new Konva.Line({ points: [-9, -10, 9, -10, 13, -22, -13, -22], closed: true, fill: '#8deb00' }));
+        group.add(new Konva.Rect({ x: -5, y: 14, width: 10, height: 4, fill: body, stroke: '#8deb00', strokeWidth: 1.5 }));
+        group.add(new Konva.Circle({ x: 0, y: 2, radius: 4, stroke: '#8deb00', strokeWidth: 1.5 }));
+      } else if (it.shape === 'subject') {
+        /* Top-down human: shoulders ~1.5 ft wide at scale (60px at 1 ft/cell),
+           head circle toward the facing side, nose tick = facing direction. */
+        group.add(new Konva.Ellipse({ x: 0, y: 3, radiusX: 30, radiusY: 13, fill: '#101a05', stroke: edge, strokeWidth: 1.5 }));
+        group.add(new Konva.Circle({ x: 0, y: -3, radius: 10, fill: '#8deb00' }));
+        group.add(new Konva.Line({ points: [0, -13, 0, -19], stroke: '#8deb00', strokeWidth: 2 }));
+      } else if (it.shape === 'subject_seated') {
+        /* Seated top-down human: chair back behind, head + shoulders,
+           knees forward on the facing side. */
+        group.add(new Konva.Line({ points: [-22, 16, 22, 16], stroke: edge, strokeWidth: 2 }));
+        group.add(new Konva.Ellipse({ x: 0, y: 3, radiusX: 30, radiusY: 13, fill: '#101a05', stroke: edge, strokeWidth: 1.5 }));
+        group.add(new Konva.Circle({ x: -10, y: -17, radius: 5, fill: '#101a05', stroke: edge, strokeWidth: 1.5 }));
+        group.add(new Konva.Circle({ x: 10, y: -17, radius: 5, fill: '#101a05', stroke: edge, strokeWidth: 1.5 }));
+        group.add(new Konva.Circle({ x: 0, y: -3, radius: 10, fill: '#8deb00' }));
+        group.add(new Konva.Line({ points: [0, -13, 0, -16], stroke: '#8deb00', strokeWidth: 2 }));
+      } else if (it.shape === 'flag') {
+        group.add(new Konva.Rect({ name: 'stretchBar', x: -it.throwDist / 2, y: -3, width: it.throwDist, height: 6, fill: '#000000', stroke: '#777777', strokeWidth: 1.5 }));
+      } else if (it.shape === 'bounce') {
+        group.add(new Konva.Rect({ name: 'stretchBar', x: -it.throwDist / 2, y: -3, width: it.throwDist, height: 6, fill: '#e8e8e8', stroke: '#8deb00', strokeWidth: 1.5 }));
+      } else if (it.shape === 'wall') {
+        group.add(new Konva.Rect({ name: 'stretchBar', x: -it.throwDist / 2, y: -4, width: it.throwDist, height: 8, fill: '#232326', stroke: 'rgba(255,255,255,0.4)', strokeWidth: 1.5 }));
+        group.add(new Konva.Line({ points: [-it.throwDist / 2, -4, -it.throwDist / 2, 4], stroke: 'rgba(255,255,255,0.4)', strokeWidth: 1.5 }));
+        group.add(new Konva.Line({ points: [it.throwDist / 2, -4, it.throwDist / 2, 4], stroke: 'rgba(255,255,255,0.4)', strokeWidth: 1.5 }));
+      } else if (it.shape === 'window') {
+        group.add(new Konva.Rect({ name: 'windowBody', x: -45, y: -4, width: 90, height: 8, fill: effColor(it), stroke: '#ffffff', strokeWidth: 1.5 }));
+        group.add(new Konva.Line({ points: [-15, -4, -15, 4], stroke: 'rgba(8,8,10,0.5)', strokeWidth: 1.5 }));
+        group.add(new Konva.Line({ points: [15, -4, 15, 4], stroke: 'rgba(8,8,10,0.5)', strokeWidth: 1.5 }));
+      } else if (it.shape === 'door') {
+        group.add(new Konva.Rect({ name: 'stretchBar', x: -it.throwDist / 2, y: -3, width: it.throwDist, height: 6, fill: '#0c0c0e', stroke: '#8deb00', strokeWidth: 1.5, dash: [5, 4] }));
+      } else if (it.shape === 'note') {
+        group.add(new Konva.Rect({ x: -70, y: -13, width: 140, height: 26, fill: 'rgba(12,12,14,0.92)', stroke: 'rgba(255,255,255,0.25)', strokeWidth: 1.5, cornerRadius: 4 }));
+      }
+      var labelY = it.shape === 'note' ? -7 : Math.max(20, itemHalfExtents(it).hh + 3);
+      group.add(new Konva.Text({
+        name: 'nodeLabel',
+        text: it.name,
+        fontSize: 14,
+        fontFamily: 'Space Mono, monospace',
+        fill: it.shape === 'note' ? '#8deb00' : '#ffffff',
+        y: labelY,
+        align: 'center',
+        width: 170,
+        offsetX: 85,
+        rotation: -it.rotation,
+        listening: false
+      }));
+      var micro = microText(it);
+      if (micro != null) {
+        group.add(new Konva.Text({
+          name: 'nodeMicro',
+          text: micro,
+          fontSize: 10,
+          fontFamily: 'Space Mono, monospace',
+          fill: 'rgba(190,230,160,0.75)',
+          y: labelY + 18,
+          align: 'center',
+          width: 170,
+          offsetX: 85,
+          rotation: -it.rotation,
+          listening: false
+        }));
+      }
+      if (it.shape === 'wall') {
+        group.add(new Konva.Text({
+          name: 'dimLabel',
+          text: wallFeetText(it),
+          fontSize: 11,
+          fontFamily: 'Space Mono, monospace',
+          fill: '#8deb00',
+          y: -24,
+          align: 'center',
+          width: 170,
+          offsetX: 85,
+          rotation: -it.rotation,
+          listening: false
+        }));
+      }
+      group.on('click tap', function (e) { e.cancelBubble = true; selectNode(it.uid); });
+      group.on('dragstart', function (e) { e.cancelBubble = true; });
+      group.on('dragmove', function () {
+        it.x = Math.round(group.x()); it.y = Math.round(group.y());
+        updateMeasurement();
+        refreshBrackets();
+      });
+      group.on('transform', function () { refreshBrackets(); });
+      group.on('dragend transformend', function (e) {
+        e.cancelBubble = true;
+        it.x = Math.round(group.x()); it.y = Math.round(group.y()); it.rotation = Math.round(group.rotation());
+        var lbl = group.findOne('.nodeLabel');
+        if (lbl) lbl.rotation(-group.rotation());
+        var mic = group.findOne('.nodeMicro');
+        if (mic) mic.rotation(-group.rotation());
+        var dim = group.findOne('.dimLabel');
+        if (dim) dim.rotation(-group.rotation());
+        refreshCones();
+        updateMeasurement();
+        refreshBrackets();
+        pushHistory();
+      });
+      layer.add(group);
+      transformer.moveToTop();
+      layer.draw();
+      return group;
+    }
+
+    function addItem(catalogItem, saved) {
+      saved = saved || {};
+      uidCounter++;
+      var centerX = (-stage.x() + stage.width() / 2) / stage.scaleX();
+      var centerY = (-stage.y() + stage.height() / 2) / stage.scaleY();
+      var kelvin = (typeof saved.kelvin === 'number') ? saved.kelvin : (catalogItem.kelvin != null ? catalogItem.kelvin : null);
+      var kelvinHex = kelvinToHex(kelvin != null ? kelvin : 5600);
+      /* Gel state: an explicit flag wins. Older payloads carry no flag — a
+         saved color that differs from the kelvin color was a picked tint,
+         so it migrates to a gel and the plot keeps its exact look. */
+      var gel = saved.gel != null ? !!saved.gel
+        : (saved.color != null && String(saved.color).toLowerCase() !== kelvinHex.toLowerCase());
+      var it = {
+        uid: 'item_' + Date.now() + '_' + uidCounter,
+        catalogId: catalogItem.id,
+        name: saved.name != null ? saved.name : catalogItem.name,
+        category: catalogItem.category,
+        shape: catalogItem.shape,
+        watts: catalogItem.watts,
+        ws: saved.ws != null ? saved.ws : (catalogItem.ws || 0),
+        x: saved.x != null ? saved.x : Math.round(centerX + (Math.random() * 60 - 30)),
+        y: saved.y != null ? saved.y : Math.round(centerY + (Math.random() * 60 - 30)),
+        rotation: saved.rotation != null ? saved.rotation : 0,
+        beamAngle: saved.beamAngle != null ? saved.beamAngle : (catalogItem.beamAngle != null ? catalogItem.beamAngle : 60),
+        kelvin: kelvin,
+        gel: gel,
+        output: saved.output != null ? saved.output : 100,
+        throwDist: saved.throwDist != null ? saved.throwDist : (catalogItem.throwDist != null ? catalogItem.throwDist : 220),
+        color: saved.color != null ? saved.color : kelvinHex
+      };
+      itemsState.push(it);
+      renderNode(it);
+      refreshCones();
+      updateMeasurement();
+      updateMetrics();
+      pushHistory();
+      return it;
+    }
+
+    function clearCanvas() {
+      itemsState.forEach(function (it) { var n = layer.findOne('#' + it.uid); if (n) n.destroy(); });
+      itemsState = [];
+      selectedId = null;
+      transformer.nodes([]);
+      updateMeasurement();
+      refreshBrackets();
+      inspSheet.close();
+      layer.draw();
+      updateMetrics();
+      pushHistory();
+    }
+
+    function loadPayload(payload) {
+      historySuspended = true;
+      clearCanvas();
+      setScale(payload && payload.scale != null ? payload.scale : 1);
+      if (payload && payload.name) el('llName').value = payload.name;
+      if (payload && payload.title) el('llName').value = payload.title;
+      ((payload && payload.items) || []).forEach(function (saved) {
+        var cat = catalogById(saved.catalogId);
+        if (cat) addItem(cat, saved);
+      });
+      historySuspended = false;
+      fitView();
+      updateMeasurement();
+      pushHistory();
+    }
+
+    /* ================= selection + inspector ================= */
+    function selectNode(uid) {
+      selectedId = uid;
+      var node = layer.findOne('#' + uid);
+      var it = null;
+      for (var i = 0; i < itemsState.length; i++) if (itemsState[i].uid === uid) it = itemsState[i];
+      if (!node || !it) return;
+      transformer.nodes([node]);
+      layer.draw();
+      el('llInspLabel').value = it.name;
+      el('llBeamField').style.display = (hasBeam(it) || it.shape === 'camera') ? '' : 'none';
+      el('llBeamLabelText').textContent = it.shape === 'camera' ? 'Field of view' : 'Beam angle';
+      el('llOutField').style.display = hasBeam(it) ? '' : 'none';
+      el('llKelvinField').style.display = hasBeam(it) ? '' : 'none';
+      el('llColorField').style.display = hasBeam(it) ? '' : 'none';
+      el('llThrowField').style.display = hasLength(it) ? '' : 'none';
+      el('llBeam').value = it.beamAngle; el('llBeamVal').textContent = it.beamAngle + '°';
+      el('llOutput').value = it.output; el('llOutputVal').textContent = outputLabel(it);
+      var kSlider = el('llKelvin');
+      if (it.shape === 'window') { kSlider.min = 5000; kSlider.max = 8000; }
+      else { kSlider.min = 2700; kSlider.max = 6500; }
+      kSlider.value = it.kelvin != null ? it.kelvin : 5600;
+      el('llKelvinVal').textContent = (it.kelvin != null ? it.kelvin : 5600) + 'K';
+      el('llThrow').value = it.throwDist; el('llThrowVal').textContent = it.throwDist;
+      el('llColor').value = effColor(it);
+      el('llGelState').textContent = it.gel ? 'Gel on' : '';
+      refreshCones();
+      updateMeasurement();
+      refreshBrackets();
+      updateStatusBar();
+      inspSheet.open();
+    }
+    function deselect() {
+      selectedId = null;
+      transformer.nodes([]);
+      refreshCones();
+      updateMeasurement();
+      refreshBrackets();
+      updateStatusBar();
+      inspSheet.close();
+      layer.draw();
+    }
+    stage.on('click tap', function (e) { if (e.target === stage) deselect(); });
+
+    function selectedItem() {
+      for (var i = 0; i < itemsState.length; i++) if (itemsState[i].uid === selectedId) return itemsState[i];
+      return null;
+    }
+    el('llInspLabel').addEventListener('input', function (e) {
+      var it = selectedItem(); if (!it) return;
+      it.name = e.target.value;
+      var node = layer.findOne('#' + it.uid);
+      if (node) { var lbl = node.findOne('.nodeLabel'); if (lbl) lbl.text(it.name); }
+      layer.draw();
+      updateMetrics();
+    });
+    el('llInspLabel').addEventListener('change', pushHistory);
+    function onInspectorInput() {
+      var it = selectedItem(); if (!it) return;
+      var node = layer.findOne('#' + it.uid); if (!node) return;
+      it.beamAngle = parseInt(el('llBeam').value, 10);
+      it.output = parseInt(el('llOutput').value, 10);
+      it.throwDist = parseInt(el('llThrow').value, 10);
+      el('llBeamVal').textContent = it.beamAngle + '°';
+      el('llOutputVal').textContent = outputLabel(it);
+      el('llThrowVal').textContent = it.throwDist;
+      var cone = node.findOne('.beamCone');
+      if (cone) {
+        cone.angle(it.beamAngle);
+        cone.rotation(-it.beamAngle / 2 - 90);
+        cone.radius(it.throwDist);
+        cone.fillRadialGradientEndRadius(it.throwDist);
+        cone.fillRadialGradientColorStops(coneStops(it));
+      }
+      var fov = node.findOne('.fovWedge');
+      if (fov) {
+        fov.angle(it.beamAngle);
+        fov.rotation(-it.beamAngle / 2 - 90);
+      }
+      var bar = node.findOne('.stretchBar');
+      if (bar) { bar.width(it.throwDist); bar.x(-it.throwDist / 2); }
+      var dim = node.findOne('.dimLabel');
+      if (dim) dim.text(wallFeetText(it));
+      var tube = node.findOne('.tubeBody');
+      if (tube) tube.fill(effColor(it));
+      var dot = node.findOne('.strobeDot');
+      if (dot) dot.fill(effColor(it));
+      refreshMicroText(it);
+      refreshBrackets();
+      layer.draw();
+      updateMetrics();
+    }
+    /* Recolor every surface that shows the fixture's own color. */
+    function applyItemColor(it) {
+      var node = layer.findOne('#' + it.uid);
+      if (node) {
+        var cone = node.findOne('.beamCone');
+        if (cone) cone.fillRadialGradientColorStops(coneStops(it));
+        var tube = node.findOne('.tubeBody');
+        if (tube) tube.fill(effColor(it));
+        var win = node.findOne('.windowBody');
+        if (win) win.fill(effColor(it));
+        var dot = node.findOne('.strobeDot');
+        if (dot) dot.fill(effColor(it));
+      }
+      refreshMicroText(it);
+      layer.draw();
+    }
+    function onKelvinInput() {
+      var it = selectedItem(); if (!it) return;
+      it.kelvin = parseInt(el('llKelvin').value, 10);
+      it.gel = false; /* choosing a color temp takes over from any gel */
+      it.color = kelvinToHex(it.kelvin);
+      el('llKelvinVal').textContent = it.kelvin + 'K';
+      el('llColor').value = it.color;
+      el('llGelState').textContent = '';
+      applyItemColor(it);
+    }
+    function onGelInput() {
+      var it = selectedItem(); if (!it) return;
+      var picked = el('llColor').value;
+      /* Picking the kelvin color itself means "no gel" — kelvin drives again. */
+      it.gel = picked.toLowerCase() !== kelvinToHex(it.kelvin != null ? it.kelvin : 5600).toLowerCase();
+      it.color = picked;
+      el('llGelState').textContent = it.gel ? 'Gel on' : '';
+      applyItemColor(it);
+    }
+    ['llBeam', 'llOutput', 'llThrow'].forEach(function (id) {
+      el(id).addEventListener('input', onInspectorInput);
+      el(id).addEventListener('change', pushHistory);
+    });
+    el('llKelvin').addEventListener('input', onKelvinInput);
+    el('llKelvin').addEventListener('change', pushHistory);
+    el('llColor').addEventListener('input', onGelInput);
+    el('llColor').addEventListener('change', pushHistory);
+    el('llRemoveBtn').addEventListener('click', function () {
+      var it = selectedItem(); if (!it) return;
+      var node = layer.findOne('#' + it.uid);
+      if (node) node.destroy();
+      itemsState = itemsState.filter(function (x) { return x.uid !== it.uid; });
+      deselect();
+      refreshCones();
+      updateMetrics();
+      pushHistory();
+      showToast('Removed ' + it.name);
+    });
+    window.addEventListener('keydown', function (e) {
+      var tag = document.activeElement && document.activeElement.tagName;
+      if ((e.metaKey || e.ctrlKey) && (e.key === 'z' || e.key === 'Z')) {
+        e.preventDefault();
+        if (e.shiftKey) redoHistory(); else undoHistory();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && (e.key === 'y' || e.key === 'Y')) {
+        e.preventDefault();
+        redoHistory();
+        return;
+      }
+      if ((e.key === 'Delete' || e.key === 'Backspace') && tag !== 'INPUT') {
+        var it = selectedItem(); if (!it) return;
+        el('llRemoveBtn').click();
+      }
+    });
+
+    /* ================= metrics ================= */
+    function updateMetrics() {
+      var totalWatts = 0, totalBurst = 0, counts = {}, order = [];
+      itemsState.forEach(function (it) {
+        if (it.category === 'light') totalWatts += Math.round(it.watts * (it.output / 100));
+        /* Strobes never touch the circuit math — burst energy is its own
+           total, in watt-seconds per pop at the set power fraction. */
+        if (it.category === 'strobe') totalBurst += Math.round((it.ws || 0) * (it.output / 100));
+        if (it.category !== 'set') {
+          if (!(it.name in counts)) { counts[it.name] = 0; order.push(it.name); }
+          counts[it.name]++;
+        }
+      });
+      var amps = (totalWatts / 120).toFixed(1);
+      el('llPowerVal').textContent = totalWatts + 'W · ' + amps + 'A' + (totalBurst > 0 ? ' · ' + totalBurst + 'Ws' : '');
+      el('llGearWatts').textContent = totalWatts + 'W';
+      el('llGearAmps').textContent = amps + 'A';
+      el('llGearBurst').textContent = totalBurst + 'Ws';
+      var gearCount = order.reduce(function (s, n) { return s + counts[n]; }, 0);
+      el('llGearCount').textContent = gearCount ? 'Gear list · ' + gearCount : 'Gear list';
+      var list = el('llGearList');
+      list.innerHTML = '';
+      if (!order.length) {
+        list.innerHTML = '<div class="ll-sheet-empty">No gear placed yet. Tap a light below the canvas to start the list.</div>';
+      } else {
+        order.forEach(function (name) {
+          var row = document.createElement('div');
+          row.className = 'll-gear-row';
+          var a = document.createElement('span'); a.textContent = name;
+          var b = document.createElement('span'); b.className = 'll-gear-qty'; b.textContent = '×' + counts[name];
+          row.appendChild(a); row.appendChild(b);
+          list.appendChild(row);
+        });
+      }
+      el('llEmpty').style.display = itemsState.length ? 'none' : 'flex';
+      updateStatusBar();
+    }
+
+    /* ================= palette ================= */
+    (function buildPalette() {
+      var pal = el('llPalette');
+      var lastGroup = null;
+      CATALOG.forEach(function (item) {
+        if (item.group !== lastGroup) {
+          lastGroup = item.group;
+          var g = document.createElement('span');
+          g.className = 'll-pal-group';
+          g.textContent = item.group;
+          pal.appendChild(g);
+        }
+        var chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'll-chip';
+        chip.setAttribute('data-catalog', item.id);
+        var nm = document.createElement('span'); nm.textContent = item.name;
+        var sm = document.createElement('small'); sm.textContent = item.ws ? item.ws + 'Ws' : (item.watts > 0 ? item.watts + 'W' : 'Add');
+        chip.appendChild(nm); chip.appendChild(sm);
+        chip.addEventListener('click', function () {
+          var it = addItem(item);
+          selectNode(it.uid);
+        });
+        pal.appendChild(chip);
+      });
+    })();
+
+    /* ================= presets sheet ================= */
+    (function buildPresets() {
+      var list = el('llPresetList');
+      PRESETS.forEach(function (p) {
+        var row = document.createElement('div');
+        row.className = 'll-row';
+        var main = document.createElement('div');
+        var t = document.createElement('div'); t.className = 'll-row-title'; t.textContent = p.title;
+        var s = document.createElement('div'); s.className = 'll-row-sub'; s.textContent = p.sub;
+        main.appendChild(t); main.appendChild(s);
+        var side = document.createElement('div'); side.className = 'll-row-side';
+        var load = document.createElement('button'); load.type = 'button'; load.className = 'll-mini'; load.textContent = 'Load';
+        load.setAttribute('data-preset', p.key);
+        load.addEventListener('click', function () {
+          loadPayload({ name: p.title, items: p.items });
+          presetSheet.close();
+          showToast('Loaded: ' + p.title);
+        });
+        var learn = document.createElement('a'); learn.className = 'll-learn'; learn.href = '/field-manual.html'; learn.textContent = 'Learn this setup';
+        side.appendChild(load); side.appendChild(learn);
+        row.appendChild(main); row.appendChild(side);
+        list.appendChild(row);
+      });
+    })();
+
+    /* ================= saves (localStorage) ================= */
+    var LS_KEY = 'cdLightingPlots.v1';
+    function readPlots() {
+      try { var raw = localStorage.getItem(LS_KEY); var arr = raw ? JSON.parse(raw) : []; return Array.isArray(arr) ? arr : []; }
+      catch (e) { return []; }
+    }
+    function writePlots(arr) {
+      try { localStorage.setItem(LS_KEY, JSON.stringify(arr)); return true; } catch (e) { return false; }
+    }
+    el('llSaveBtn').addEventListener('click', function () {
+      var name = (el('llName').value || '').trim() || 'Untitled setup';
+      el('llName').value = name;
+      var plots = readPlots();
+      var now = new Date().toISOString();
+      var existing = null;
+      for (var i = 0; i < plots.length; i++) if (plots[i].name === name) existing = plots[i];
+      if (existing) {
+        existing.items = itemsState; existing.scale = scaleFtPerCell; existing.updatedAt = now;
+      } else {
+        plots.unshift({ id: 'plot_' + Date.now(), name: name, updatedAt: now, scale: scaleFtPerCell, items: itemsState });
+      }
+      if (writePlots(plots)) showToast(existing ? 'Updated: ' + name : 'Saved: ' + name);
+      else showToast('Save failed — storage unavailable');
+    });
+    function renderPlotsList() {
+      var list = el('llPlotsList');
+      list.innerHTML = '';
+      var plots = readPlots();
+      if (!plots.length) {
+        list.innerHTML = '<div class="ll-sheet-empty">No saved plots yet. Build a setup, name it, and tap Save plot — it stays on this device.</div>';
+        return;
+      }
+      plots.forEach(function (p) {
+        var row = document.createElement('div');
+        row.className = 'll-row';
+        var main = document.createElement('div');
+        var t = document.createElement('div'); t.className = 'll-row-title'; t.textContent = p.name;
+        var s = document.createElement('div'); s.className = 'll-row-sub';
+        s.textContent = (p.items ? p.items.length : 0) + ' items · ' + new Date(p.updatedAt).toLocaleDateString();
+        main.appendChild(t); main.appendChild(s);
+        var side = document.createElement('div'); side.className = 'll-row-side';
+        var load = document.createElement('button'); load.type = 'button'; load.className = 'll-mini'; load.textContent = 'Load';
+        load.addEventListener('click', function () {
+          loadPayload({ name: p.name, items: p.items || [], scale: p.scale });
+          plotsSheet.close();
+          showToast('Loaded: ' + p.name);
+        });
+        var del = document.createElement('button'); del.type = 'button'; del.className = 'll-mini ll-danger'; del.textContent = 'Delete';
+        del.addEventListener('click', function () {
+          writePlots(readPlots().filter(function (x) { return x.id !== p.id; }));
+          renderPlotsList();
+          showToast('Deleted: ' + p.name);
+        });
+        side.appendChild(load); side.appendChild(del);
+        row.appendChild(main); row.appendChild(side);
+        list.appendChild(row);
+      });
+    }
+
+    /* ================= actions ================= */
+    el('llPresetsBtn').addEventListener('click', function () { presetSheet.open(); });
+    el('llPlotsBtn').addEventListener('click', function () { renderPlotsList(); plotsSheet.open(); });
+    el('llPowerStrip').addEventListener('click', function () { gearSheet.open(); });
+    el('llZoomIn').addEventListener('click', function () { zoomBy(1.2); });
+    el('llZoomOut').addEventListener('click', function () { zoomBy(1 / 1.2); });
+    el('llResetView').addEventListener('click', fitView);
+    el('llUndo').addEventListener('click', undoHistory);
+    el('llRedo').addEventListener('click', redoHistory);
+
+    var clearArmed = false, clearTimer = null;
+    el('llClearBtn').addEventListener('click', function () {
+      var btn = el('llClearBtn');
+      if (!clearArmed) {
+        clearArmed = true;
+        btn.textContent = 'Tap again to clear';
+        btn.classList.add('ll-armed');
+        clearTimer = setTimeout(function () { clearArmed = false; btn.textContent = 'Clear'; btn.classList.remove('ll-armed'); }, 3000);
+        return;
+      }
+      if (clearTimer) clearTimeout(clearTimer);
+      clearArmed = false; btn.textContent = 'Clear'; btn.classList.remove('ll-armed');
+      clearCanvas();
+      showToast('Canvas cleared');
+    });
+
+    el('llShareBtn').addEventListener('click', function () {
+      var payload = { v: 1, name: el('llName').value || 'Untitled setup', scale: scaleFtPerCell, items: itemsState };
+      var encoded = btoa(encodeURIComponent(JSON.stringify(payload)));
+      var url = window.location.origin + window.location.pathname + '#plot=' + encoded;
+      try { history.replaceState(null, '', '#plot=' + encoded); } catch (e) { /* hash still settable below */ }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(url).then(function () { showToast('Share link copied'); }, function () { showToast('Link is in the address bar — copy it to share'); });
+      } else {
+        showToast('Link is in the address bar — copy it to share');
+      }
+    });
+
+    el('llPngBtn').addEventListener('click', function () {
+      var prevSelected = selectedId;
+      transformer.nodes([]);
+      measureLine.visible(false);
+      measureLabel.visible(false);
+      fxLayer.visible(false);
+      layer.draw();
+      var dataURL = stage.toDataURL({ pixelRatio: 2 });
+      var a = document.createElement('a');
+      var slug = (el('llName').value || 'lighting-plot').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'lighting-plot';
+      a.download = slug + '.png';
+      a.href = dataURL;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      if (prevSelected) {
+        var node = layer.findOne('#' + prevSelected);
+        if (node) transformer.nodes([node]);
+        layer.draw();
+      }
+      fxLayer.visible(true);
+      refreshBrackets();
+      updateMeasurement();
+      showToast('PNG exported');
+    });
+
+    /* ================= boot ================= */
+    fitView();
+    updateMetrics();
+    pushHistory();
+    onViewChange();
+    if (window.location.hash.indexOf('#plot=') === 0) {
+      try {
+        var decoded = JSON.parse(decodeURIComponent(atob(window.location.hash.slice(6))));
+        loadPayload(decoded);
+        showToast('Shared setup loaded');
+      } catch (err) {
+        showToast('That share link could not be read');
+      }
+    }
+    /* Canvas sizes settle after the boot veil + loader chrome land; refit once layout is stable. */
+    setTimeout(function () { resizeStage(); fitView(); }, 350);
+  })();
+  </script>
+  <!-- Cloudflare Web Analytics --><script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "d2f80af5be2b45e08c6b2e63231edd5d"}'></script><!-- End Cloudflare Web Analytics -->
+</body>
+</html>
