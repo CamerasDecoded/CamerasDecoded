@@ -1150,9 +1150,14 @@ async function loadFeed() {
        nothing ever crosses a day boundary. Days run newest first. */
     const items = [];
     const rawItems = [];
-    /* Following tab: hard author filter over the fetched items (no
-       Firestore `in` query — the follow set is checked client-side).
-       Force a live read so the tab reflects follows made anywhere. */
+    /* Following tab: hard author filter. The recent-50 window above
+       is dominated by high-volume automated posts (blog, Cynetis
+       transmissions), so a followed operator's items age out of it
+       within days — filtering the window alone showed an empty tab
+       for operators whose last item was two weeks old. The tab
+       therefore ALSO queries the followed operators' items directly
+       (below). Force a live follows read so the tab reflects follows
+       made anywhere. */
     const following = await loadFollowing(db, activeFilter === 'following');
     snap.forEach(doc => {
       const d = doc.data(); d._id = doc.id;
@@ -1163,6 +1168,37 @@ async function loadFeed() {
       items.push(d);
     });
     lastFeedItems = rawItems;
+    /* Following tab direct query: feedItems where actorUid is one of
+       the followed uids, chunked at Firestore's 30-value `in` limit.
+       No orderBy — where+orderBy would need a composite index the
+       project doesn't have (the query fails without it); results are
+       merged, deduped against the window items, and sorted
+       newest-first with the rest of the tab below. No per-chunk
+       limit either: without orderBy a limit returns an arbitrary
+       subset, which could drop the newest items. */
+    if (activeFilter === 'following' && following.size) {
+      const seenIds = new Set(items.map(d => d._id));
+      const extra = [];
+      const followedUids = Array.from(following);
+      for (let i = 0; i < followedUids.length; i += 30) {
+        try {
+          const qs = await db.collection('feedItems')
+            .where('actorUid', 'in', followedUids.slice(i, i + 30)).get();
+          qs.forEach(doc => {
+            if (seenIds.has(doc.id)) return;
+            seenIds.add(doc.id);
+            const d = doc.data(); d._id = doc.id;
+            extra.push(d);
+          });
+        } catch (e) { /* one chunk failing must not blank the tab */ }
+      }
+      if (extra.length) {
+        items.push(...extra);
+        /* Search and the unread dots read lastFeedItems — on this tab
+           the loaded feed IS the followed items, so they ride along. */
+        lastFeedItems = rawItems.concat(extra);
+      }
+    }
     rawItems.forEach(d => { const ms = d.createdAt && d.createdAt.toMillis ? d.createdAt.toMillis() : 0; if (ms > sigLive.newestMs) sigLive.newestMs = ms; });
     const dropItem = await todaysDropItem(db);
     /* The synthesized Arena drop has no author — it never belongs in
@@ -1181,9 +1217,11 @@ async function loadFeed() {
     });
     let ordered = [];
     /* Following is a plain newest-first stream of the followed
-       operators' items — no slot ranking, no editorial weave. */
+       operators' items — no slot ranking, no editorial weave. The
+       direct query can return a followed operator's whole history;
+       render the newest 50. */
     if (activeFilter === 'following') {
-      ordered = items.slice().sort((a, b) => sigMs(b.createdAt) - sigMs(a.createdAt));
+      ordered = items.slice().sort((a, b) => sigMs(b.createdAt) - sigMs(a.createdAt)).slice(0, 50);
     } else Array.from(byDay.keys()).sort().reverse().forEach(k => {
       const dayItems = byDay.get(k);
       const drops = dayItems.filter(d => d.type === 'arena_drop');
