@@ -19,7 +19,7 @@
   if (window.CDNext) return;
 
   var SEEN_PREFIX = 'cd_next_seen_';
-  var HIDE_MS = 320;
+  var HIDE_MS = 210;
 
   var scrim = null, sheet = null, imgWrap = null, imgEl = null,
       titleEl = null, bodyEl = null, ctaEl = null, ctaLabelEl = null;
@@ -29,15 +29,15 @@
   var CSS = [
     '.nx-scrim{position:fixed;inset:0;z-index:20000;display:flex;align-items:flex-end;justify-content:center;',
     'background:rgba(2,6,2,.72);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);',
-    'opacity:0;transition:opacity .28s ease;padding:0 12px calc(12px + env(safe-area-inset-bottom,0px));}',
-    '.nx-scrim.nx-open{opacity:1;}',
+    'opacity:0;transition:opacity .2s ease;padding:0 12px calc(12px + env(safe-area-inset-bottom,0px));}',
+    '.nx-scrim.nx-open{opacity:1;transition:opacity .25s ease;}',
 
     '.nx-sheet{position:relative;width:100%;max-width:480px;overflow:hidden;flex:0 0 auto;',
     'border-radius:24px;border:1px solid rgba(141,235,0,.22);',
     'background:linear-gradient(175deg,#0b120a 0%,#070d07 55%,#0a140a 100%);',
     'box-shadow:0 -18px 80px rgba(0,0,0,.7),0 0 60px rgba(141,235,0,.07);',
-    'transform:translateY(110%);transition:transform .45s cubic-bezier(.32,.72,.35,1);touch-action:none;}',
-    '.nx-scrim.nx-open .nx-sheet{transform:translateY(0);}',
+    'transform:translateY(110%);transition:transform .2s ease-in;touch-action:none;}',
+    '.nx-scrim.nx-open .nx-sheet{transform:translateY(0);transition:transform .25s cubic-bezier(.22,1,.36,1);}',
     '.nx-sheet.nx-dragging{transition:none;}',
     '.nx-sheet:focus{outline:none;}',
 
@@ -174,13 +174,18 @@
     function onMove(e) {
       if (!drag) return;
       var dy = e.clientY - drag.y0;
-      if (dy > 8) drag.moved = true;
+      if (dy > 8 || dy < -8) drag.moved = true;
       if (!drag.moved) return;
       drag.dy = dy;
+      sheet.classList.add('nx-dragging');
       if (dy > 0) {
-        sheet.classList.add('nx-dragging');
         sheet.style.transform = 'translateY(' + Math.min(dy, 260) + 'px)';
         scrim.style.opacity = String(Math.max(0.25, 1 - dy / 420));
+      } else {
+        /* Rubber-band: dragging up past the rest position meets
+           resistance (quarter travel, capped) instead of a dead stop. */
+        sheet.style.transform = 'translateY(' + Math.max(dy * 0.25, -24) + 'px)';
+        scrim.style.opacity = '';
       }
     }
     function onUp(e) {

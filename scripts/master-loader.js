@@ -226,9 +226,9 @@
   function loadSharedCSS() {
     // ✅ All paths are now absolute (start with /)
     const files = [
-      '/styles/design-system.css?v=20261125a',
+      '/styles/design-system.css?v=20261204a',
       '/styles/components.css',
-      '/header.css?v=20261109a'
+      '/header.css?v=20261204a'
     ];
     files.forEach(href => {
       if (document.querySelector(`link[href="${href}"]`)) return;
@@ -418,7 +418,7 @@
     if (document.querySelector('script[src*="bottom-nav.js"]')) return;
     const script = document.createElement('script');
     // ✅ absolute path — dashboard nav, site-wide
-    script.src = '/scripts/bottom-nav.js?v=20261204a';
+    script.src = '/scripts/bottom-nav.js?v=20261204b';
     document.body.appendChild(script);
   }
 

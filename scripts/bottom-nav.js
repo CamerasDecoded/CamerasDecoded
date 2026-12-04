@@ -205,14 +205,19 @@
     + '.cd-bn-pill.cd-no-anim{transition:none}'
     + '.cd-bn-scrim{position:fixed;inset:0;z-index:120;background:rgba(5,5,6,.72);'
     +   'backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);'
-    +   'display:none;align-items:flex-end;justify-content:center}'
+    +   'display:none;align-items:flex-end;justify-content:center;transition:opacity .19s ease}'
     + '.cd-bn-scrim.cd-open{display:flex}'
+    /* Exit state: sheet slides out (~20% shorter than the .24s entrance)
+       while the scrim fades; JS removes .cd-closing after the run. */
+    + '.cd-bn-scrim.cd-closing{display:flex;opacity:0}'
+    + '.cd-bn-scrim.cd-closing .cd-bn-sheet{animation:cdBnDown .19s ease-in both}'
     + '.cd-bn-sheet{position:relative;width:min(560px,100%);max-height:88vh;'
     +   'overflow-y:auto;background:#0e0f11;border:1px solid var(--cd-bn-border);'
     +   'border-bottom:none;border-radius:22px 22px 0 0;padding:24px 20px calc(28px + env(safe-area-inset-bottom));'
     +   'font-family:"Montserrat",system-ui,sans-serif;color:var(--cd-bn-text);'
-    +   'animation:cdBnUp .24s ease}'
+    +   'animation:cdBnUp .24s cubic-bezier(.22,1,.36,1)}'
     + '@keyframes cdBnUp{from{transform:translateY(40px);opacity:0}to{transform:none;opacity:1}}'
+    + '@keyframes cdBnDown{from{transform:none;opacity:1}to{transform:translateY(40px);opacity:0}}'
     + '.cd-bn-handle{width:40px;height:4px;border-radius:4px;background:rgba(255,255,255,.22);'
     +   'margin:0 auto 16px}'
     + '.cd-bn-close{position:absolute;top:16px;right:16px;width:44px;height:44px;'
@@ -254,6 +259,7 @@
     + '.cd-bn-rc .cd-bn-bar > span{display:block;height:100%;background:#8deb00;border-radius:2px;margin-top:0}'
     + '@media (prefers-reduced-motion:reduce){'
     +   '.cd-bn-sheet{animation:none}.cd-bn-link:active,.cd-bn-row:active{transform:none}'
+    +   '.cd-bn-scrim{transition:none}.cd-bn-scrim.cd-closing .cd-bn-sheet{animation:none}'
     +   '.cd-bn-pill{transition:none}}';
 
   // ---------- render ----------
@@ -557,11 +563,18 @@
 
   // ---------- sheet controller ----------
   var lastFocus = null;
+  var closeTimers = new WeakMap();
+  var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   function openSheet(key) {
     var scrim = document.querySelector('[data-cd-sheet-scrim="' + key + '"]');
     if (!scrim) return;
     lastFocus = document.activeElement;
+    /* Reopening mid-exit: cancel the pending hide so the sheet
+       never vanishes under the new open. */
+    var t = closeTimers.get(scrim);
+    if (t) { clearTimeout(t); closeTimers.delete(scrim); }
+    scrim.classList.remove('cd-closing');
     scrim.classList.add('cd-open');
     scrim.setAttribute('aria-hidden', 'false');
     if (key === 'more') loadProfileRowData();
@@ -577,6 +590,16 @@
     if (!scrim) return;
     scrim.classList.remove('cd-open');
     scrim.setAttribute('aria-hidden', 'true');
+    /* Exit motion (skipped under reduced motion): keep the scrim
+       displayed while the sheet slides out, then drop the class. */
+    if (!reduceMotion && !scrim.classList.contains('cd-closing')) {
+      scrim.classList.add('cd-closing');
+      var t = setTimeout(function () {
+        scrim.classList.remove('cd-closing');
+        closeTimers.delete(scrim);
+      }, 200);
+      closeTimers.set(scrim, t);
+    }
     if (!document.querySelector('.cd-bn-scrim.cd-open')) {
       document.body.style.overflow = '';
     }
@@ -587,8 +610,7 @@
 
   function closeAllSheets() {
     document.querySelectorAll('.cd-bn-scrim.cd-open').forEach(function (s) {
-      s.classList.remove('cd-open');
-      s.setAttribute('aria-hidden', 'true');
+      closeSheet(s);
     });
     document.body.style.overflow = '';
   }
