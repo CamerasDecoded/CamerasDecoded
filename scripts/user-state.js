@@ -54,7 +54,7 @@ async function loadUserData(uid) {
       window.USER = {
         isLoggedIn: true,
         uid,
-        name: data.name || null,
+        name: data.name || data.displayName || null,
         email: data.email || null,
         username: data.username || null,
         avatar: data.photoURL || null,
@@ -71,6 +71,23 @@ async function loadUserData(uid) {
       console.log('✅ User data loaded:', window.USER.name, window.USER.role);
       return window.USER;
     }
+    // No users doc yet (brand-new account): still bind the identity to THIS
+    // uid so a previous account's cached state never leaks into the session.
+    window.USER = {
+      isLoggedIn: true,
+      uid,
+      name: null,
+      email: null,
+      username: null,
+      avatar: null,
+      role: 'Operator',
+      tier: 'free',
+      partnerId: null,
+      partnerRole: null,
+      createdAt: null
+    };
+    sessionStorage.setItem('user_state', JSON.stringify(window.USER));
+    return window.USER;
   } catch (err) {
     console.error('Error loading user data:', err);
   }

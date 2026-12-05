@@ -336,7 +336,7 @@
   function loadUserState() {
     if (document.querySelector('script[src*="user-state.js"]')) return;
     const script = document.createElement('script');
-    script.src = '/scripts/user-state.js?v=20261127a';
+    script.src = '/scripts/user-state.js?v=20261204a';
     document.body.appendChild(script);
   }
 
@@ -418,7 +418,7 @@
     if (document.querySelector('script[src*="bottom-nav.js"]')) return;
     const script = document.createElement('script');
     // ✅ absolute path — dashboard nav, site-wide
-    script.src = '/scripts/bottom-nav.js?v=20261204c';
+    script.src = '/scripts/bottom-nav.js?v=20261204d';
     document.body.appendChild(script);
   }
 
