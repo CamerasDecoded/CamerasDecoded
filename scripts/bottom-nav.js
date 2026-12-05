@@ -291,6 +291,9 @@
   var profileRowData = { stats: null, unread: false, nudge: null, pct: 0 };
   var profileRowLoading = false;
   var profileRowLoadedAt = 0;
+  var profileRowUid = null;
+  var profileRowReadyUid = null;
+  var userStateSettled = false;
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
@@ -359,10 +362,11 @@
         + '</span>'
       : '<span class="cd-bn-ic">' + iconSVG('user')
         + (profileRowData.unread ? '<span class="cd-bn-dot" aria-hidden="true"></span>' : '') + '</span>';
+    var showNudge = profileRowData.nudge && profileRowReadyUid === user.uid;
     return avatar
       + '<span class="cd-bn-rc"><b>' + esc(user.name ? 'Profile \u00b7 ' + user.name : 'Profile') + '</b>'
       + '<span>' + esc(profileRowData.stats || 'Account and settings') + '</span>'
-      + (profileRowData.nudge ? '<span class="cd-bn-nudge">' + esc(profileRowData.nudge) + '</span>'
+      + (showNudge ? '<span class="cd-bn-nudge">' + esc(profileRowData.nudge) + '</span>'
         + '<span class="cd-bn-bar" aria-hidden="true"><span style="width:' + (profileRowData.pct || 0) + '%"></span></span>' : '')
       + '</span>';
   }
@@ -375,14 +379,15 @@
     row.innerHTML = profileRowInner();
   }
 
-  function applyProfileCache(cached) {
+  function applyProfileCache(cached, uid) {
     if (!cached) return false;
     try {
       var c = JSON.parse(cached);
-      if (c && c.at && (Date.now() - c.at) < PROFILE_CACHE_MS) {
+      if (c && c.uid === uid && c.at && (Date.now() - c.at) < PROFILE_CACHE_MS) {
         profileRowData = { stats: c.stats || null, unread: !!c.unread, nudge: c.nudge || null,
           pct: toNum(c.pct, 0) };
         profileRowLoadedAt = c.at;
+        profileRowReadyUid = uid;
         renderProfileRow();
         return true;
       }
@@ -393,10 +398,20 @@
   function loadProfileRowData() {
     var user = (typeof window !== 'undefined' && window.USER) || {};
     if (!user.isLoggedIn || !user.uid) return;
+    // Never compute from a provisional identity: window.USER may still hold
+    // a restored previous-account snapshot until userStateReady settles.
+    if (!userStateSettled) return;
+    if (user.uid !== profileRowUid) {
+      // Account switched: never show the previous account's numbers.
+      profileRowUid = user.uid;
+      profileRowData = { stats: null, unread: false, nudge: null, pct: 0 };
+      profileRowLoadedAt = 0;
+      profileRowReadyUid = null;
+    }
     if (profileRowLoading) return;
     if (profileRowLoadedAt && (Date.now() - profileRowLoadedAt) < PROFILE_CACHE_MS) return;
     try {
-      if (applyProfileCache(sessionStorage.getItem(PROFILE_CACHE_KEY))) return;
+      if (applyProfileCache(sessionStorage.getItem(PROFILE_CACHE_KEY), user.uid)) return;
     } catch (e) {}
     if (typeof firebase === 'undefined' || !firebase.firestore) return;
     profileRowLoading = true;
@@ -405,9 +420,10 @@
       if (!doc || !doc.exists) return;
       profileRowData = computeProfileRow(doc.data() || {}, user);
       profileRowLoadedAt = Date.now();
+      profileRowReadyUid = user.uid;
       try {
         sessionStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify({
-          at: profileRowLoadedAt, stats: profileRowData.stats,
+          uid: user.uid, at: profileRowLoadedAt, stats: profileRowData.stats,
           unread: profileRowData.unread, nudge: profileRowData.nudge,
           pct: profileRowData.pct }));
       } catch (e) {}
@@ -620,6 +636,7 @@
 
   function doLogout() {
     closeAllSheets();
+    try { sessionStorage.removeItem(PROFILE_CACHE_KEY); } catch (e) {}
     function go() { location.href = '/login.html'; }
     if (window.auth && typeof window.auth.signOut === 'function') {
       window.auth.signOut().then(go, go);
@@ -737,7 +754,19 @@
     window.addEventListener('userStateReady', function (e) {
       var r = e && e.detail && e.detail.role;
       if (r) setRole(r);
+      userStateSettled = true;
+      var uid = (e && e.detail && e.detail.uid) || null;
+      if (uid !== profileRowUid) {
+        profileRowUid = uid;
+        profileRowData = { stats: null, unread: false, nudge: null, pct: 0 };
+        profileRowLoadedAt = 0;
+        profileRowReadyUid = null;
+      }
       renderProfileRow();
+      // If the More sheet is already open, land the correct numbers now —
+      // no close/reopen needed after a login or account switch.
+      var moreOpen = document.querySelector('.cd-bn-scrim[data-cd-sheet-scrim="more"].cd-open');
+      if (moreOpen && uid) loadProfileRowData();
     });
 
     var nav = buildNav();
