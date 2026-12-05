@@ -1,0 +1,58 @@
+name: Deletion requests report
+
+# Twice-daily snapshot of the pending account-deletion queue for the
+# owner-side watcher: reads deletionRequests where status == 'pending'
+# and publishes a tiny machine-readable status file to the dedicated
+# `watch-state` branch (deletion-requests.json). The agent-side check
+# diffs that file and only wakes the owner when a NEW pending
+# request appears — no tokens burned on empty checks. Mirrors
+# pro-requests-report.yml. The snapshot carries NO PII (id/source/kind/
+# createdAt only) — the owner pulls details from the Firebase console
+# by request id.
+#
+# Two sources land in deletionRequests: the public web page
+# (delete-account.html, source 'web') and the in-app flow's
+# server-cleanup queue (source 'in-app'). Both surface here.
+#
+# Service-account pattern mirrors pro-requests-report.yml exactly: the
+# whole Firebase service-account JSON lives in the
+# FIREBASE_SERVICE_ACCOUNT repo secret. No secrets in chat, no secrets
+# committed.
+#
+# Failure behavior (in report.js): a Firestore read failure exits
+# non-zero WITHOUT touching the status file — a stale file is honest, a
+# wrong empty one would fake "no requests".
+#
+# Cadence: twice daily at 07:17 and 19:17 UTC (owner direction, Dec 4;
+# off the round hour, clear of the pro-requests reader's :07 so the two
+# never write the watch-state branch in the same minute). Runonce/manual
+# dispatch exists for testing after merge.
+
+on:
+  schedule:
+    - cron: '17 7,19 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: deletion-requests-report
+  cancel-in-progress: false
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install firebase-admin
+        run: npm install --prefix /tmp/drr firebase-admin@^12.7.0 --no-audit --no-fund
+      - name: Write pending-deletion-requests status file
+        working-directory: tools/deletion-requests
+        run: NODE_PATH=/tmp/drr/node_modules node report.js
+        env:
+          SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
