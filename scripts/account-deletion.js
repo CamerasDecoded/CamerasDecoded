@@ -89,11 +89,17 @@
   function deleteCollectionGroupByDocId(group, uid) {
     var d = db();
     if (!d.collectionGroup) return Promise.resolve();
-    return d.collectionGroup(group).get().then(function (snap) {
-      var refs = [];
-      snap.forEach(function (doc) { if (doc.id === uid) refs.push(doc.ref); });
-      return batchDelete(refs);
-    });
+    /* Filter server-side by document id. Firestore rules are not
+       filters: the canonical rules authorize only queries whose
+       filter proves the docs are the caller's (doc id == uid), so
+       an unfiltered collection-group read would be denied. */
+    return d.collectionGroup(group)
+      .where(firebase.firestore.FieldPath.documentId(), '==', uid)
+      .get().then(function (snap) {
+        var refs = [];
+        snap.forEach(function (doc) { refs.push(doc.ref); });
+        return batchDelete(refs);
+      });
   }
 
   function anonymizeQuery(q, fields) {
