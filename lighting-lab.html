@@ -13,6 +13,10 @@
 
   <link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Montserrat:wght@400;600;700;800&display=swap" rel="stylesheet">
   <script src="/scripts/master-loader.js?v=20261204c"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
+  <script src="/scripts/firebase-init.js?v=20261007b"></script>
 
   <style>
     :root {
@@ -108,6 +112,8 @@
       cursor: pointer; white-space: nowrap;
     }
     .ll-btn:active { border-color: var(--line-green); color: var(--green); }
+    .ll-btn.ll-go { border-color: var(--line-green); color: var(--green); }
+    .ll-sheet-actions a.ll-btn { display: flex; align-items: center; justify-content: center; }
     .ll-btn.ll-armed { border-color: rgba(255,90,90,0.6); color: #ff8a8a; }
 
     .ll-power {
@@ -432,6 +438,21 @@
     <div id="llGearList"></div>
   </section>
 
+  <!-- Tier gate sheet (signed-out dual path: sign up free / Go Pro) -->
+  <div class="ll-veil" id="llGateVeil"></div>
+  <section class="ll-sheet" id="llGate" aria-label="Pro feature">
+    <div class="ll-grab"></div>
+    <div class="ll-sheet-head">
+      <div class="ll-sheet-title" id="llGateTitle">Pro feature</div>
+      <button type="button" class="ll-sheet-close" id="llGateClose" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <div class="ll-sheet-empty" id="llGateBody"></div>
+    <div class="ll-sheet-actions">
+      <a class="ll-btn" id="llGateSignup" href="/signup.html?next=/lighting-lab.html">Sign up free</a>
+      <button type="button" class="ll-btn ll-go" id="llGatePro">Go Pro</button>
+    </div>
+  </section>
+
   <div class="ll-toast" id="llToast" role="status"></div>
 
   <script src="/scripts/vendor/konva.min.js?v=20261204a"></script>
@@ -609,6 +630,54 @@
     var plotsSheet = bindSheet('llPlots', 'llPlotsVeil', ['llPlotsClose']);
     var gearSheet = bindSheet('llGear', 'llGearVeil', ['llGearClose']);
 
+    /* ================= tier gates =================
+       Tier comes from window.USER (user-state.js reads users/{uid}.tier;
+       master-loader injects it now that this page loads Firebase).
+       Signed-out and free are the same gate tier. Pro unlocks share
+       links, clean PNG exports, and unlimited items per plot. Gates are
+       checked at tap time, so a userStateReady refresh applies instantly;
+       if Firebase is blocked the page stays in guest mode and gates
+       still prompt (window.USER is set by user-state.js regardless). */
+    var FREE_ITEM_CAP = 10; /* largest built-in preset is 7 items — free plots get it plus a few additions */
+    function isPro() { return !!(window.USER && String(window.USER.tier || '').toLowerCase() === 'pro'); }
+    function isSignedIn() { return !!(window.USER && (window.USER.isLoggedIn === true || window.USER.uid)); }
+    var gateSheet = bindSheet('llGate', 'llGateVeil', ['llGateClose']);
+    var gateKind = 'share';
+    var GATE_COPY = {
+      share: {
+        title: 'Share links are Pro',
+        headline: 'Unlock share links',
+        sub: 'Pro members create share links, export clean PNGs, and plot without limits.',
+        body: 'Share links are a Pro feature. Sign up free to start your operator account, or go Pro to unlock sharing, clean PNG exports, and unlimited items per plot.'
+      },
+      items: {
+        title: 'Free plots hold ' + FREE_ITEM_CAP + ' items',
+        headline: 'Plot without limits',
+        sub: 'Pro members add unlimited items, create share links, and export clean PNGs.',
+        body: 'Free plots hold up to ' + FREE_ITEM_CAP + ' items. Sign up free to start your operator account, or go Pro for unlimited items, share links, and clean PNG exports.'
+      }
+    };
+    function showGate(kind) {
+      var copy = GATE_COPY[kind];
+      if (!copy) return;
+      gateKind = kind;
+      if (isSignedIn()) {
+        if (window.CDPaywall && window.CDPaywall.show) window.CDPaywall.show({ headline: copy.headline, sub: copy.sub });
+        else window.location.href = '/pro-checkout.html?plan=monthly';
+      } else {
+        el('llGateTitle').textContent = copy.title;
+        el('llGateBody').textContent = copy.body;
+        gateSheet.open();
+      }
+    }
+    el('llGatePro').addEventListener('click', function () {
+      gateSheet.close();
+      var copy = GATE_COPY[gateKind] || GATE_COPY.share;
+      if (window.CDPaywall && window.CDPaywall.show) window.CDPaywall.show({ headline: copy.headline, sub: copy.sub });
+      else window.location.href = '/pro-checkout.html?plan=monthly';
+    });
+    window.addEventListener('userStateReady', function () { updateStatusBar(); });
+
     /* ================= konva stage ================= */
     var wrap = el('llCanvasWrap');
     var stage = new Konva.Stage({
@@ -757,7 +826,9 @@
     function updateStatusBar() {
       el('llStatusZoom').textContent = Math.round(stage.scaleX() * 100) + '%';
       var n = itemsState.length;
-      el('llStatusItems').textContent = n + (n === 1 ? ' item' : ' items');
+      el('llStatusItems').textContent = isPro()
+        ? (n + (n === 1 ? ' item' : ' items'))
+        : (n + ' / ' + FREE_ITEM_CAP + ' items');
       var it = selectedItem();
       el('llStatusSel').textContent = it ? it.name : '—';
     }
@@ -1541,6 +1612,7 @@
         var sm = document.createElement('small'); sm.textContent = item.ws ? item.ws + 'Ws' : (item.watts > 0 ? item.watts + 'W' : 'Add');
         chip.appendChild(nm); chip.appendChild(sm);
         chip.addEventListener('click', function () {
+          if (!isPro() && itemsState.length >= FREE_ITEM_CAP) { showGate('items'); return; }
           var it = addItem(item);
           selectNode(it.uid);
         });
@@ -1659,6 +1731,7 @@
     });
 
     el('llShareBtn').addEventListener('click', function () {
+      if (!isPro()) { showGate('share'); return; }
       var payload = { v: 1, name: el('llName').value || 'Untitled setup', scale: scaleFtPerCell, items: itemsState };
       var encoded = btoa(encodeURIComponent(JSON.stringify(payload)));
       var url = window.location.origin + window.location.pathname + '#plot=' + encoded;
@@ -1670,6 +1743,46 @@
       }
     });
 
+    function downloadPng(dataURL) {
+      var a = document.createElement('a');
+      var slug = (el('llName').value || 'lighting-plot').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'lighting-plot';
+      a.download = slug + '.png';
+      a.href = dataURL;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+    /* Free exports carry a branded footer band under the plot (wordmark +
+       URL) — clearly visible, never over the work. Pro exports clean. */
+    function watermarkPng(dataURL, done) {
+      var img = new Image();
+      img.onload = function () {
+        try {
+          var band = Math.max(56, Math.round(img.height * 0.07));
+          var c = document.createElement('canvas');
+          c.width = img.width;
+          c.height = img.height + band;
+          var ctx = c.getContext('2d');
+          ctx.drawImage(img, 0, 0);
+          ctx.fillStyle = '#08080a';
+          ctx.fillRect(0, img.height, img.width, band);
+          ctx.fillStyle = '#8deb00';
+          ctx.fillRect(0, img.height, img.width, 2);
+          var fs = Math.round(band * 0.4);
+          ctx.font = '700 ' + fs + 'px "Space Mono", monospace';
+          ctx.textBaseline = 'middle';
+          ctx.textAlign = 'left';
+          ctx.fillStyle = '#8deb00';
+          ctx.fillText('CAMERAS DECODED', Math.round(band * 0.5), img.height + band / 2 + 1);
+          ctx.fillStyle = 'rgba(255,255,255,0.55)';
+          ctx.textAlign = 'right';
+          ctx.fillText('camerasdecoded.com', img.width - Math.round(band * 0.5), img.height + band / 2 + 1);
+          done(c.toDataURL('image/png'));
+        } catch (e) { done(dataURL); }
+      };
+      img.onerror = function () { done(dataURL); };
+      img.src = dataURL;
+    }
     el('llPngBtn').addEventListener('click', function () {
       var prevSelected = selectedId;
       transformer.nodes([]);
@@ -1678,13 +1791,6 @@
       fxLayer.visible(false);
       layer.draw();
       var dataURL = stage.toDataURL({ pixelRatio: 2 });
-      var a = document.createElement('a');
-      var slug = (el('llName').value || 'lighting-plot').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'lighting-plot';
-      a.download = slug + '.png';
-      a.href = dataURL;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
       if (prevSelected) {
         var node = layer.findOne('#' + prevSelected);
         if (node) transformer.nodes([node]);
@@ -1693,7 +1799,15 @@
       fxLayer.visible(true);
       refreshBrackets();
       updateMeasurement();
-      showToast('PNG exported');
+      if (isPro()) {
+        downloadPng(dataURL);
+        showToast('PNG exported');
+      } else {
+        watermarkPng(dataURL, function (wmURL) {
+          downloadPng(wmURL);
+          showToast('PNG exported · Pro exports clean');
+        });
+      }
     });
 
     /* ================= boot ================= */
