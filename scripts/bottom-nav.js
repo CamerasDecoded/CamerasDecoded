@@ -294,7 +294,6 @@
   var profileRowUid = null;
   var profileRowReadyUid = null;
   var userStateSettled = false;
-  var profileRowProvisional = false;
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
@@ -401,21 +400,7 @@
     if (!user.isLoggedIn || !user.uid) return;
     // Never compute from a provisional identity: window.USER may still hold
     // a restored previous-account snapshot until userStateReady settles.
-    if (!userStateSettled) {
-      // userStateReady may have fired before this script registered its
-      // listener (user-state.js is ~4KB, this file ~40KB — on a real
-      // network the event can win the race, and then this gate would
-      // never open for the whole page view). Recover by verifying the
-      // identity against Firebase Auth: if the auth user matches
-      // window.USER, loadUserData has run (that is what dispatched the
-      // missed event). A restored previous-account snapshot won't match
-      // currentUser, so the stale-identity guard still holds.
-      try {
-        var cu = (typeof firebase !== 'undefined' && firebase.auth) ? firebase.auth().currentUser : null;
-        if (cu && cu.uid === user.uid) { userStateSettled = true; profileRowProvisional = true; }
-      } catch (e) {}
-      if (!userStateSettled) return;
-    }
+    if (!userStateSettled) return;
     if (user.uid !== profileRowUid) {
       // Account switched: never show the previous account's numbers.
       profileRowUid = user.uid;
@@ -776,14 +761,6 @@
         profileRowData = { stats: null, unread: false, nudge: null, pct: 0 };
         profileRowLoadedAt = 0;
         profileRowReadyUid = null;
-      }
-      if (profileRowProvisional) {
-        // The row was computed via the currentUser recovery before this
-        // event arrived, so it may have used the restored (pre-loadUserData)
-        // name/avatar. Invalidate so the next open recomputes settled.
-        profileRowProvisional = false;
-        profileRowLoadedAt = 0;
-        try { sessionStorage.removeItem(PROFILE_CACHE_KEY); } catch (e) {}
       }
       renderProfileRow();
       // If the More sheet is already open, land the correct numbers now —
