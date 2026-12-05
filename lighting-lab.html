@@ -713,6 +713,7 @@
       refreshCones();
       updateMeasurement();
       refreshBrackets();
+      refreshLabelVisibility();
       inspSheet.close();
       layer.draw();
       updateMetrics();
@@ -761,7 +762,7 @@
       var it = selectedItem();
       el('llStatusSel').textContent = it ? it.name : '—';
     }
-    function onViewChange() { updateScaleBar(); updateStatusBar(); }
+    function onViewChange() { updateScaleBar(); updateStatusBar(); refreshLabelVisibility(); }
 
     function fitView() {
       var cw = Math.max(50, wrap.clientWidth), ch = Math.max(50, wrap.clientHeight);
@@ -942,6 +943,41 @@
       var m = node.findOne('.nodeMicro');
       var txt = microText(it);
       if (m && txt != null) m.text(txt);
+    }
+    /* ================= label declutter (view state only) =================
+       Microtext (kelvin · output · Ws) renders only on the selected
+       item; name labels fade out as you zoom away so the plot reads
+       as glyphs + cones from far out. The selected item stays fully
+       labeled at any zoom. Note cards keep their text (it is the
+       note's content, not a fixture label). Visibility is never
+       written into saved plots or share payloads. */
+    var LABEL_FADE_LO = 0.35, LABEL_FADE_HI = 0.52;
+    function labelOpacity() {
+      var t = (stage.scaleX() - LABEL_FADE_LO) / (LABEL_FADE_HI - LABEL_FADE_LO);
+      return Math.max(0, Math.min(1, t));
+    }
+    function refreshLabelVisibility() {
+      var op = labelOpacity();
+      itemsState.forEach(function (it) {
+        var node = layer.findOne('#' + it.uid);
+        if (!node) return;
+        var sel = it.uid === selectedId;
+        var lbl = node.findOne('.nodeLabel');
+        if (lbl) {
+          var lo = (sel || it.shape === 'note') ? 1 : op;
+          lbl.opacity(lo);
+          lbl.visible(lo > 0);
+        }
+        var mic = node.findOne('.nodeMicro');
+        if (mic) mic.visible(sel);
+        var dim = node.findOne('.dimLabel');
+        if (dim) {
+          var dop = sel ? 1 : op;
+          dim.opacity(dop);
+          dim.visible(dop > 0);
+        }
+      });
+      layer.batchDraw();
     }
     /* Wall dimension labels: length in feet at the wall midpoint. */
     function wallFeetText(it) { return (it.throwDist / pxPerFoot()).toFixed(1) + ' ft'; }
@@ -1205,7 +1241,8 @@
           width: 170,
           offsetX: 85,
           rotation: -it.rotation,
-          listening: false
+          listening: false,
+          visible: false /* declutter: microtext shows only on the selected item */
         }));
       }
       if (it.shape === 'wall') {
@@ -1348,6 +1385,7 @@
       refreshCones();
       updateMeasurement();
       refreshBrackets();
+      refreshLabelVisibility();
       updateStatusBar();
       inspSheet.open();
     }
@@ -1357,6 +1395,7 @@
       refreshCones();
       updateMeasurement();
       refreshBrackets();
+      refreshLabelVisibility();
       updateStatusBar();
       inspSheet.close();
       layer.draw();
@@ -1676,6 +1715,17 @@
       measureLine.visible(false);
       measureLabel.visible(false);
       fxLayer.visible(false);
+      /* Export is the readable deliverable: name + dimension labels
+         always render at full opacity (undoes the zoom fade).
+         Microtext stays as on screen — selected item only. */
+      itemsState.forEach(function (it) {
+        var node = layer.findOne('#' + it.uid);
+        if (!node) return;
+        var lbl = node.findOne('.nodeLabel');
+        if (lbl) { lbl.opacity(1); lbl.visible(true); }
+        var dim = node.findOne('.dimLabel');
+        if (dim) { dim.opacity(1); dim.visible(true); }
+      });
       layer.draw();
       var dataURL = stage.toDataURL({ pixelRatio: 2 });
       var a = document.createElement('a');
@@ -1691,6 +1741,7 @@
         layer.draw();
       }
       fxLayer.visible(true);
+      refreshLabelVisibility();
       refreshBrackets();
       updateMeasurement();
       showToast('PNG exported');
@@ -1701,6 +1752,16 @@
     updateMetrics();
     pushHistory();
     onViewChange();
+    /* Open with a clean, presentable setup: the 3-Point Interview
+       preset loads by default so first paint is a tidy working plot.
+       A share link in the URL still wins — the preset is only the
+       fallback when there's nothing to restore. */
+    function loadDefaultPreset() {
+      var p = null;
+      for (var i = 0; i < PRESETS.length; i++) if (PRESETS[i].key === 'three_point') p = PRESETS[i];
+      if (!p) p = PRESETS[0];
+      if (p) loadPayload({ name: p.title, items: p.items });
+    }
     if (window.location.hash.indexOf('#plot=') === 0) {
       try {
         var decoded = JSON.parse(decodeURIComponent(atob(window.location.hash.slice(6))));
@@ -1708,7 +1769,10 @@
         showToast('Shared setup loaded');
       } catch (err) {
         showToast('That share link could not be read');
+        loadDefaultPreset();
       }
+    } else {
+      loadDefaultPreset();
     }
     /* Canvas sizes settle after the boot veil + loader chrome land; refit once layout is stable. */
     setTimeout(function () { resizeStage(); fitView(); }, 350);
