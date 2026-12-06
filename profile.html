@@ -374,14 +374,20 @@
     /* Busy state while a follow/flash write is in flight (double-tap guard). */
     .pp-btn:disabled { opacity: .55; cursor: wait; }
     .pp-btn.liked { border-color: var(--green); color: var(--green); background: rgba(141,235,0,.1); }
-    .pp-btn .sig-dot {
-      width: 8px; height: 8px; border-radius: 50%; background: var(--green);
-      box-shadow: 0 0 10px var(--green);
-      animation: sigPulse 1.6s ease-in-out infinite;
+    /* Flash bolt: static while idle — no animation, no glow. The burst
+       (pp-bolt-burst) is a one-shot flash+glow fired from the tap handler
+       only, identical for flash and un-flash. */
+    .pp-btn .pp-bolt {
+      width: 16px; height: 16px; display: block; flex: 0 0 auto;
+      object-fit: contain;
     }
-    .pp-btn.liked .sig-dot { animation: none; box-shadow: 0 0 14px var(--green); }
-    @keyframes sigPulse { 0%,100% { opacity: .5; transform: scale(.85); } 50% { opacity: 1; transform: scale(1.15); } }
-    @media (prefers-reduced-motion: reduce) { .pp-btn .sig-dot { animation: none; } }
+    .pp-btn .pp-bolt.pp-bolt-burst { animation: ppBoltBurst .45s ease-out 1; }
+    @keyframes ppBoltBurst {
+      0% { transform: scale(1); filter: brightness(1) drop-shadow(0 0 0 rgba(141,235,0,0)); }
+      35% { transform: scale(1.35); filter: brightness(1.8) drop-shadow(0 0 12px rgba(141,235,0,.9)); }
+      100% { transform: scale(1); filter: brightness(1) drop-shadow(0 0 0 rgba(141,235,0,0)); }
+    }
+    @media (prefers-reduced-motion: reduce) { .pp-btn .pp-bolt.pp-bolt-burst { animation: none; } }
 
     /* Challenge sheet (bottom sheet, same chrome as the Arena sheets). */
     .pp-veil {
@@ -1656,7 +1662,7 @@
       <div class="pp-cta" id="ppTopCta" style="display:none;"></div>
       <div class="pp-actions" style="margin-bottom:16px;">
         <button type="button" class="pp-btn" id="ppFollowBtn">Follow</button>
-        <button type="button" class="pp-btn" id="ppLikeBtn"><span class="sig-dot"></span><span id="ppLikeLabel">Flash</span></button>
+        <button type="button" class="pp-btn" id="ppLikeBtn"><img src="/media/icons/streak-bolt.png?v=20261004b" class="pp-bolt" alt="" aria-hidden="true"><span id="ppLikeLabel">Flash</span></button>
         <button type="button" class="pp-btn" id="ppShareBtn"><i class="fas fa-share-alt"></i> Share</button>
         <button type="button" class="pp-btn" id="ppChallengeBtn">Challenge</button>
       </div>
@@ -5901,11 +5907,28 @@ var _pfProCache = null;
 
       /* Same guard on Flash: toggleLike is also read-then-write. */
       var likeBusy = false;
+      /* Flash bolt burst: one-shot flash+glow on every real press, identical
+         for flash and un-flash. Idle bolt is static — no animation, no glow.
+         The class is removed on animationend so the next press re-fires. */
+      var likeBolt = likeBtn.querySelector('.pp-bolt');
+      if (likeBolt && !likeBolt._burstBound) {
+        likeBolt._burstBound = true;
+        likeBolt.addEventListener('animationend', function () {
+          likeBolt.classList.remove('pp-bolt-burst');
+        });
+      }
+      function ppBoltBurst() {
+        if (!likeBolt) return;
+        likeBolt.classList.remove('pp-bolt-burst');
+        void likeBolt.offsetWidth; /* force reflow so the burst re-fires */
+        likeBolt.classList.add('pp-bolt-burst');
+      }
       likeBtn.onclick = function () {
         if (likeBusy) return;
         if (needAuth('Sign in to flash operators') || !window.CDSocial) return;
         likeBusy = true;
         likeBtn.disabled = true;
+        ppBoltBurst();
         function done() { likeBusy = false; likeBtn.disabled = false; }
         window.CDSocial.toggleLike(info.uid).then(function (liked) {
           likeLabel.textContent = liked ? 'Flashed' : 'Flash';
