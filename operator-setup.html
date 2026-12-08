@@ -4,9 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Operator Setup — Cameras Decoded</title>
-  <meta name="description" content="Six questions with Cynetis-7 and your operator setup is built — your camera, your path, your first night.">
+  <meta name="description" content="Six questions with Cynetis-7, then follow the operators who set the pace — your operator setup is built.">
   <meta property="og:title" content="Operator Setup — Cameras Decoded">
-  <meta property="og:description" content="Six questions with Cynetis-7 and your operator setup is built.">
+  <meta property="og:description" content="Six questions with Cynetis-7, then follow the operators who set the pace.">
   <meta property="og:image" content="https://camerasdecoded.com/og-image.jpg">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://camerasdecoded.com/operator-setup.html">
@@ -334,8 +334,19 @@
        visible. Short viewports keep the 264px cap — the thread there
        is already tight. */
     @media (min-height: 800px) {
-      .su-rankwrap, .su-camlist { max-height: min(400px, calc(100dvh - 474px)); }
+      .su-rankwrap, .su-camlist, .su-followwrap { max-height: min(400px, calc(100dvh - 474px)); }
     }
+    /* Follow step: the shared list (follow-list.js) renders its flat
+       rows into this zone, which scrolls like the camera list so the
+       thread stays visible. Rows are flat by design — no cards. */
+    .su-followwrap {
+      max-height: 264px;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      padding: 2px 0;
+    }
+    .su-followwrap::-webkit-scrollbar { width: 6px; }
+    .su-followwrap::-webkit-scrollbar-thumb { background: rgba(141, 235, 0, 0.25); border-radius: 3px; }
     .su-brand-label {
       font-family: 'Space Mono', monospace;
       font-size: 10px;
@@ -496,6 +507,8 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
   <script src="/scripts/firebase-init.js?v=20261007b"></script>
+  <script src="/scripts/social.js?v=20261203a"></script>
+  <script src="/scripts/follow-list.js?v=20261208a"></script>
 
   <script>
   (function () {
@@ -508,7 +521,12 @@
        conversation itself — the mimic already knows what to do next.
        Writes reuse the EXISTING profile fields (users/{uid}.profile.*
        dot-paths + displayName + bio). Progress rides on two new
-       top-level fields: setupStep (1-7) and setupComplete (bool).
+       top-level fields: setupStep (1-8) and setupComplete (bool).
+       Step 7 is the follow step (follow-list.js suggestions; the
+       Signal Keeper's seat is pinned first but the account does not
+       exist yet, so the slot renders as a placeholder). Step 8 is the
+       summary. Skip anywhere bails to profile.html?welcome=onboarding
+       and resumes on the saved step.
        The camera MODEL has no existing profile field, so it lands in
        a new top-level cameraModel field (flagged in the PR). Other
        brands likewise land top-level as otherBrands (array of brand
@@ -624,7 +642,7 @@
     function updateScrollCues() {
       var zones = document.querySelectorAll('.su-scrollzone');
       Array.prototype.forEach.call(zones, function (zone) {
-        var sc = zone.querySelector('.su-rankwrap, .su-camlist');
+        var sc = zone.querySelector('.su-rankwrap, .su-camlist, .su-followwrap');
         if (!sc) return;
         var more = sc.scrollHeight - sc.clientHeight - sc.scrollTop > 6;
         zone.classList.toggle('at-end', !more);
@@ -633,7 +651,7 @@
     function wireScrollCues() {
       var zones = document.querySelectorAll('.su-scrollzone');
       Array.prototype.forEach.call(zones, function (zone) {
-        var sc = zone.querySelector('.su-rankwrap, .su-camlist');
+        var sc = zone.querySelector('.su-rankwrap, .su-camlist, .su-followwrap');
         if (!sc || sc._suCueWired) return;
         sc._suCueWired = true;
         sc.addEventListener('scroll', updateScrollCues, { passive: true });
@@ -1010,11 +1028,49 @@
             }
             hideAnswers();
             return say('Good to meet you, ' + name + '.', true);
-          }).then(function () { setBusy(false); showSummary(true); }).catch(saveFailed);
+          }).then(function () { setBusy(false); askFollow(true); }).catch(saveFailed);
         }
         if (send) send.addEventListener('click', submit);
         if (input) input.addEventListener('keydown', function (e) { if (e.key === 'Enter') submit(); });
       });
+    }
+
+    /* ================= Follow step (step 7) =================
+       Last step before the summary. Skippable, never a gate: Done and
+       Skip both advance to the summary, whether or not anything was
+       followed. Rows come from the shared follow-list.js renderer
+       (Keeper seat pinned first; proven operators ranked by real
+       records). Rows do NOT navigate here — the flow owns the tap;
+       only the Follow buttons act. */
+    function askFollow(animate) {
+      return say('One more thing — your feed starts empty. Follow a few operators and tonight\u2019s challenge shows up with their work.', animate).then(function () {
+        showAnswers(
+          '<div class="su-scrollzone"><div class="su-followwrap" id="suFollowList"></div>' + SCROLL_FADE + '</div>' +
+          '<div class="su-donebar"><span class="su-hint" id="suFollowHint">Tap Follow on anyone worth watching.</span>' +
+          '<button type="button" class="su-send" id="suFollowDone">Done</button></div>' +
+          '<div class="su-notlisted"><button type="button" class="su-opt su-opt-quiet" id="suFollowSkip">Skip for now</button></div>'
+        );
+        var list = el('suFollowList');
+        if (list && window.CDFollowList) {
+          window.CDFollowList.renderInto(list, { linkRows: false }).catch(function () {});
+        } else if (list) {
+          list.innerHTML = '<p class="su-sum-note">Follow suggestions couldn\u2019t load — you can skip this step.</p>';
+        }
+        var done = el('suFollowDone');
+        if (done) done.addEventListener('click', function () { answerFollow(); });
+        var skip = el('suFollowSkip');
+        if (skip) skip.addEventListener('click', function () { answerFollow(); });
+        wireScrollCues();
+      });
+    }
+    function answerFollow() {
+      if (state.busy) return;
+      setBusy(true);
+      save({}, 8).then(function () {
+        hideAnswers();
+        setBusy(false);
+        showSummary(true);
+      }).catch(saveFailed);
     }
 
     /* ================= Summary (flat rows + dividers) ================= */
@@ -1129,7 +1185,7 @@
 
     /* ================= History (resume) ================= */
     function renderHistory(uptoStep) {
-      addC7('Signal received. I\'m Cynetis-7. Six quick questions and your setup is built — no forms, just answers.', false);
+      addC7('Signal received. I\'m Cynetis-7. Six quick questions and a follow list, and your setup is built — no forms, just answers.', false);
       if (uptoStep >= 2) {
         addC7('First — what are you shooting with? Pick your exact body. Your lessons get built around it.', false);
         var cam = cameraInfo();
@@ -1170,7 +1226,7 @@
 
     function askStep(step, animate) {
       if (step === 1) {
-        return say('Signal received. I\'m Cynetis-7. Six quick questions and your setup is built — no forms, just answers.', animate)
+        return say('Signal received. I\'m Cynetis-7. Six quick questions and a follow list, and your setup is built — no forms, just answers.', animate)
           .then(function () { return askCamera(animate); });
       }
       if (step === 2) return askBrands(animate);
@@ -1178,6 +1234,7 @@
       if (step === 4) return askExperience(animate);
       if (step === 5) return askGoal(animate);
       if (step === 6) return askName(animate);
+      if (step === 7) return askFollow(animate);
       showSummary(animate);
       return Promise.resolve();
     }
@@ -1234,7 +1291,7 @@
           var d = doc.data() || {};
           if (d.setupComplete === true) { goProfile(); return; }
           var step = parseInt(d.setupStep, 10);
-          if (step >= 1 && step <= 7) {
+          if (step >= 1 && step <= 8) {
             whenVeilGone(function () { begin(d, step); });
             return;
           }
