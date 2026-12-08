@@ -278,7 +278,9 @@
 
   // ---------- profile row (the More sheet's first row, made personal) ----------
   // The row shows the operator: their photo, name, live stats, a dot when
-  // something is new, and a nudge while the profile is incomplete. Identity
+  // something is new, and the completion bar once the row data loads —
+  // the nudge text while the profile is incomplete, "Your profile is
+  // 100% done" with a full bar once it is complete. Identity
   // (name/avatar) comes from window.USER, already loaded. Stats, dot, and
   // nudge need the users doc, so they load lazily the first time the More
   // sheet opens, then cache in sessionStorage for 5 minutes. Signed-out
@@ -333,12 +335,18 @@
     var unread = toNum(pick(data, ['unreadNotifications', 'unreadNotices'], 0), 0) > 0;
     // Completeness: photo, name, gear section, about section - the same four
     // the profile page itself treats as the profile (see profile.html).
+    // Gear/about may also live at the top level of the doc: Settings used
+    // to write only there, so read profile.* first and fall back to the
+    // top-level fields for docs saved before the dual-write landed.
     var p = data.profile || {};
     var hasPhoto = !!(user && user.avatar);
     var hasName = !!(user && user.name);
-    var hasGear = !!(p.cameraBrand && p.lenses && p.lenses.length && p.interests && p.interests.length);
-    var aboutDone = PROFILE_ABOUT_KEYS.every(function (k) { return !!p[k]; })
-      && !!(p.painPoints && p.painPoints.length);
+    var gearBrand = p.cameraBrand || data.cameraBrand;
+    var gearLenses = (p.lenses && p.lenses.length ? p.lenses : data.lenses) || [];
+    var gearInterests = (p.interests && p.interests.length ? p.interests : data.interests) || [];
+    var hasGear = !!(gearBrand && gearLenses.length && gearInterests.length);
+    var aboutDone = PROFILE_ABOUT_KEYS.every(function (k) { return !!(p[k] || data[k]); })
+      && !!((p.painPoints && p.painPoints.length) || (data.painPoints && data.painPoints.length));
     var done = (hasPhoto ? 1 : 0) + (hasName ? 1 : 0) + (hasGear ? 1 : 0) + (aboutDone ? 1 : 0);
     var nudge = null;
     if (done < 4) {
@@ -363,11 +371,19 @@
         + '</span>'
       : '<span class="cd-bn-ic">' + iconSVG('user')
         + (profileRowData.unread ? '<span class="cd-bn-dot" aria-hidden="true"></span>' : '') + '</span>';
-    var showNudge = profileRowData.nudge && profileRowReadyUid === user.uid;
+    // The completion bar shows whenever row data is loaded for this
+    // account — including at 100%, where the line reads "Your profile is
+    // 100% done" instead of the whole line disappearing. Row data only
+    // lands after the settled-identity gate in loadProfileRowData, so
+    // nothing renders before auth settles.
+    var rowReady = profileRowReadyUid === user.uid;
+    var barLabel = rowReady
+      ? (profileRowData.nudge || ((profileRowData.pct || 0) >= 100 ? 'Your profile is 100% done' : null))
+      : null;
     return avatar
       + '<span class="cd-bn-rc"><b>' + esc(user.name ? 'Profile \u00b7 ' + user.name : 'Profile') + '</b>'
       + '<span>' + esc(profileRowData.stats || 'Account and settings') + '</span>'
-      + (showNudge ? '<span class="cd-bn-nudge">' + esc(profileRowData.nudge) + '</span>'
+      + (barLabel ? '<span class="cd-bn-nudge">' + esc(barLabel) + '</span>'
         + '<span class="cd-bn-bar" aria-hidden="true"><span style="width:' + (profileRowData.pct || 0) + '%"></span></span>' : '')
       + '</span>';
   }
