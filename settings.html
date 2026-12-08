@@ -6,7 +6,7 @@
   <title>Settings — Cameras Decoded</title>
 
   <!-- ===== MASTER LOADER (injects header, bottom nav container, shared CSS) ===== -->
-  <script src="/scripts/master-loader.js?v=20261204e"></script>
+  <script src="/scripts/master-loader.js?v=20261208a"></script>
 
   <!-- ===== FIREBASE SDKs ===== -->
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
@@ -741,7 +741,11 @@ async function saveGear() {
   var lenses = Array.from(document.querySelectorAll('#lensRow .chip.selected')).map(function(c){ return c.dataset.lens; });
   var interests = Array.from(document.querySelectorAll('#interestRow .chip.selected')).map(function(c){ return c.dataset.interest; });
   try {
-    await userDocRef.update({ cameraBrand: brand, lenses: lenses, interests: interests });
+    // Dual-write: this page reads/writes the top-level fields, but the
+    // profile-completion check reads profile.* — write both shapes so
+    // gear saved here counts toward the %.
+    await userDocRef.update({ cameraBrand: brand, lenses: lenses, interests: interests,
+      'profile.cameraBrand': brand, 'profile.lenses': lenses, 'profile.interests': interests });
     cdToast('Gear saved');
   } catch(e) { cdToast('Your gear could not be saved. Check your connection and tap Save again \u2014 your picks are still selected.', 'error'); }
 }
@@ -754,6 +758,10 @@ async function saveAbout() {
   });
   data.confidence = parseInt(document.getElementById('confidenceSlider').value, 10);
   data.painPoints = Array.from(document.querySelectorAll('#painRow .chip.selected')).map(function(c){ return c.dataset.pain; });
+  // Dual-write (see saveGear): the completion check reads profile.*.
+  ABOUT_SELECTS.forEach(function(pair) { data['profile.' + pair[1]] = data[pair[1]]; });
+  data['profile.confidence'] = data.confidence;
+  data['profile.painPoints'] = data.painPoints;
   try {
     await userDocRef.update(data);
     cdToast('Saved');
