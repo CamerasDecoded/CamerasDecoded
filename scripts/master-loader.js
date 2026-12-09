@@ -226,7 +226,7 @@
   function loadSharedCSS() {
     // ✅ All paths are now absolute (start with /)
     const files = [
-      '/styles/design-system.css?v=20261204a',
+      '/styles/design-system.css?v=20261208b',
       '/styles/components.css',
       '/header.css?v=20261204a'
     ];
