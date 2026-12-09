@@ -1218,9 +1218,11 @@
 
   function renderProtocols() {
     const grid = $('protocolGrid');
-    if (!grid) return;
+    const rowCount = $('protocolRowCount');
     const saved = savedProtocolEntries();
+    if (rowCount) rowCount.textContent = saved.length ? saved.length + ' saved' : '';
     ensureProtocolChip(saved.length);
+    if (!grid) return;
     if (!saved.length) { grid.innerHTML = '<p class="empty-state">No saved protocols yet.</p>'; return; }
     grid.innerHTML = saved.slice(0, 4).map(e =>
       `<a class="protocol-card" href="${e.url}"><h3>${plEsc(e.title)}</h3>` +
@@ -1487,7 +1489,7 @@
       if (label) label.textContent = open ? 'Show less' : 'Show more';
       if (open) {
         const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        ['.protocol-section', '.referral-card', '.quiz-card', '.ambassador-card', '.business-hub'].forEach((sel, i) => {
+        ['.protocol-section', '.quiz-card', '.business-hub'].forEach((sel, i) => {
           const el = document.querySelector(sel);
           if (!el) return;
           if (reduce) { el.classList.add('in'); return; }
