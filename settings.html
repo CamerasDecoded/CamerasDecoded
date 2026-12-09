@@ -6,7 +6,7 @@
   <title>Settings — Cameras Decoded</title>
 
   <!-- ===== MASTER LOADER (injects header, bottom nav container, shared CSS) ===== -->
-  <script src="/scripts/master-loader.js?v=20261208b"></script>
+  <script src="/scripts/master-loader.js?v=20261209a"></script>
 
   <!-- ===== FIREBASE SDKs ===== -->
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
@@ -473,6 +473,20 @@
     </div>
   </div>
 
+  <!-- Join a group or class -->
+  <div class="card" id="joinCard">
+    <div class="card-header"><span class="title-fallback">Join a group or class</span></div>
+    <p class="hint-text" style="margin-bottom:12px;">Have an invite code from your instructor, school, or workplace? Enter it here — your account joins their group or class.</p>
+    <div id="joinMembership"></div>
+    <div class="acct-form">
+      <input id="inviteCodeInput" type="text" placeholder="Invite code — INS-XXXXXX or JOIN-XXXXXX" autocomplete="off" autocapitalize="characters" spellcheck="false" />
+      <span class="status-text" id="inviteStatus"></span>
+      <div class="acct-form-btns">
+        <button class="btn-save" id="joinGroupBtn" type="button">Join</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Sign out -->
   <div class="card">
     <button class="btn-save" id="signOutBtn" style="background:transparent;border:1px solid var(--border-dim);color:#ff6b6b;width:100%;">
@@ -604,6 +618,7 @@ document.addEventListener('DOMContentLoaded', function() {
     setupAvatarUpload();
     setupProfileSelectors();
     setupCopyReferral();
+    setupJoinCard(user);
     setupSignOut();
     setupDeleteAccount(user);
   });
@@ -772,6 +787,162 @@ function setupCopyReferral() {
   document.getElementById('copyRefBtn').addEventListener('click', function() {
     var link = document.getElementById('referralLinkDisplay').textContent;
     if (navigator.clipboard) navigator.clipboard.writeText(link).then(function(){ cdToast('Copied!'); });
+  });
+}
+
+/* ---------- Join a group or class (invite code) ---------- */
+// A signed-in user who signed up directly can attach here: a JOIN-
+// code claims a partner seat (partner-seats.js), an INS- code enrolls
+// them with an instructor (instructor-links.js). Both libraries load
+// site-wide via master-loader; wait for them like join.html does.
+var joinUser = null;
+function waitForCDPartner(cb) {
+  var tries = 0;
+  var iv = setInterval(function () {
+    tries++;
+    if (window.CDPartner) { clearInterval(iv); cb(window.CDPartner); }
+    else if (tries > 60) { clearInterval(iv); cb(null); }
+  }, 100);
+}
+function waitForCDInstructor(cb) {
+  var tries = 0;
+  var iv = setInterval(function () {
+    tries++;
+    if (window.CDInstructor) { clearInterval(iv); cb(window.CDInstructor); }
+    else if (tries > 60) { clearInterval(iv); cb(null); }
+  }, 100);
+}
+function joinStatus(text) {
+  var el = document.getElementById('inviteStatus');
+  if (el) el.textContent = text || '';
+}
+function joinResultMessage(r, what) {
+  if (!r) return 'Something hiccuped. Try again.';
+  switch (r.reason) {
+    case 'claimed': return 'You are in. Your seat is claimed.';
+    case 'enrolled': return 'You are in. Welcome to the class.';
+    case 'already-member': return 'You already hold a seat with this group.';
+    case 'already-enrolled': return 'You are already enrolled in this class.';
+    case 'full': return 'That group is full right now. You have been added to the waitlist — your account is yours either way.';
+    case 'closed': return 'This ' + what + ' isn\u2019t accepting new members right now.';
+    case 'other-partner': return 'You already hold a seat with another group. Leave that group first if you want to switch.';
+    case 'other-instructor': return 'You are already learning with another instructor. Leave that class first if you want to switch.';
+    case 'bad-code': return 'That code isn\u2019t valid. Check it and try again.';
+    case 'no-partner': case 'no-instructor': return 'That code isn\u2019t valid. Check it and try again.';
+    default: return 'Something hiccuped. Try again — your account is safe either way.';
+  }
+}
+function renderJoinMembership(d) {
+  var wrap = document.getElementById('joinMembership');
+  if (!wrap) return;
+  wrap.innerHTML = '';
+  var rows = [];
+  if (d.partnerId) rows.push({ kind: 'partner', id: d.partnerId, label: 'Group' });
+  if (d.instructorId) rows.push({ kind: 'instructor', id: d.instructorId, label: 'Class' });
+  if (!rows.length) {
+    var none = document.createElement('p');
+    none.className = 'hint-text';
+    none.style.marginBottom = '12px';
+    none.textContent = 'You are not in a group or class yet.';
+    wrap.appendChild(none);
+    return;
+  }
+  rows.forEach(function (row) {
+    var div = document.createElement('div');
+    div.className = 'acct-row';
+    var main = document.createElement('div');
+    main.className = 'acct-main';
+    var lab = document.createElement('span');
+    lab.className = 'label';
+    lab.textContent = row.label;
+    var val = document.createElement('span');
+    val.className = 'value';
+    val.textContent = 'Loading…';
+    main.appendChild(lab);
+    main.appendChild(val);
+    var leave = document.createElement('button');
+    leave.className = 'btn-ghost';
+    leave.type = 'button';
+    leave.textContent = 'Leave';
+    leave.addEventListener('click', function () { leaveJoin(row, leave); });
+    div.appendChild(main);
+    div.appendChild(leave);
+    wrap.appendChild(div);
+    if (row.kind === 'partner') {
+      window.db.collection('partners').doc(row.id).get().then(function (s) {
+        var b = (s.exists && (s.data() || {}).branding) || {};
+        val.textContent = b.name || row.id;
+      }).catch(function () { val.textContent = row.id; });
+    } else {
+      window.db.collection('publicProfiles').doc(row.id).get().then(function (s) {
+        var p = s.exists ? (s.data() || {}) : {};
+        val.textContent = p.displayName || p.username || row.id;
+      }).catch(function () { val.textContent = row.id; });
+    }
+  });
+}
+function refreshJoinMembership() {
+  if (!userDocRef) return;
+  userDocRef.get().then(function (snap) {
+    var d = snap.exists ? snap.data() : {};
+    acctDocData = d;
+    renderJoinMembership(d);
+  }).catch(function () {});
+}
+function leaveJoin(row, btn) {
+  var what = row.kind === 'partner' ? 'group' : 'class';
+  if (!confirm('Leave this ' + what + '? Your seat is released and you keep your Cameras Decoded account.')) return;
+  btn.disabled = true;
+  var done = function (ok) {
+    btn.disabled = false;
+    if (ok) { joinStatus('Left. Your account is yours either way.'); refreshJoinMembership(); }
+    else joinStatus('Could not leave just now. Try again.');
+  };
+  if (row.kind === 'partner') {
+    waitForCDPartner(function (seats) {
+      if (!seats) { done(false); return; }
+      seats.releaseSeat(row.id, joinUser.uid, joinUser.uid)
+        .then(function (r) { done(r && r.ok); }).catch(function () { done(false); });
+    });
+  } else {
+    waitForCDInstructor(function (links) {
+      if (!links) { done(false); return; }
+      links.releaseEnrollment(row.id, joinUser.uid, joinUser.uid)
+        .then(function (r) { done(r && r.ok); }).catch(function () { done(false); });
+    });
+  }
+}
+function setupJoinCard(user) {
+  var input = document.getElementById('inviteCodeInput');
+  var btn = document.getElementById('joinGroupBtn');
+  if (!input || !btn) return;
+  joinUser = user;
+  refreshJoinMembership();
+  btn.addEventListener('click', function () {
+    var code = (input.value || '').trim().toUpperCase();
+    if (!code) { joinStatus('Enter your invite code first.'); return; }
+    joinStatus('Checking your code…');
+    btn.disabled = true;
+    var finish = function (msg) { joinStatus(msg); btn.disabled = false; };
+    if (/^JOIN-[A-Z0-9]{6}$/.test(code)) {
+      waitForCDPartner(function (seats) {
+        if (!seats) { finish('Cameras Decoded could not load just now. Try again.'); return; }
+        seats.claimSeat(code, user).then(function (r) {
+          finish(joinResultMessage(r, 'group'));
+          if (r && r.ok) { input.value = ''; refreshJoinMembership(); }
+        }).catch(function () { finish('Something hiccuped. Try again — your account is safe either way.'); });
+      });
+    } else if (/^INS-[A-Z0-9]{6}$/.test(code)) {
+      waitForCDInstructor(function (links) {
+        if (!links) { finish('Cameras Decoded could not load just now. Try again.'); return; }
+        links.enrollStudent(code, user).then(function (r) {
+          finish(joinResultMessage(r, 'class'));
+          if (r && r.ok) { input.value = ''; refreshJoinMembership(); }
+        }).catch(function () { finish('Something hiccuped. Try again — your account is safe either way.'); });
+      });
+    } else {
+      finish('That code doesn\u2019t look right. Instructor codes start with INS-, group codes start with JOIN-.');
+    }
   });
 }
 

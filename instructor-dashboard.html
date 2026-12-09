@@ -6,7 +6,7 @@
   <title>Instructor Dashboard — Cameras Decoded</title>
 
   <!-- ===== MASTER LOADER ===== -->
-  <script src="/scripts/master-loader.js?v=20261208b"></script>
+  <script src="/scripts/master-loader.js?v=20261209a"></script>
 
   <!-- ===== FIREBASE SDKs ===== -->
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
@@ -371,6 +371,11 @@
     }
     .load-more-btn:hover { background:rgba(141,235,0,0.08); }
 
+    .invite-link { font-family:'Space Mono',monospace; color:var(--green); word-break:break-all; margin:6px 0 4px; font-size:14px; }
+    .invite-note { font-size:13px; color:var(--text-muted); margin:0 0 12px; }
+    .invite-actions { display:flex; flex-wrap:wrap; gap:8px; }
+    .invite-actions .load-more-btn { margin:0; }
+
     #toast-container {
       position:fixed; top:20px; left:50%; transform:translateX(-50%); z-index:9999;
       display:flex; flex-direction:column; gap:10px; align-items:center; pointer-events:none;
@@ -459,6 +464,20 @@
       </div>
     </div>
 
+    <!-- INVITE LINK -->
+    <div class="users-table-wrap" id="inviteSection" style="margin-bottom:24px;">
+      <h3>
+        <i class="fas fa-link"></i> Your invite link
+      </h3>
+      <div class="invite-link" id="inviteLink">—</div>
+      <p class="invite-note">Your students open this link and enroll themselves when they sign up. No invites to send, no accounts to make for them.</p>
+      <div class="invite-actions">
+        <button class="load-more-btn" id="copyInviteBtn" type="button">Copy link</button>
+        <button class="load-more-btn" id="rotateInviteBtn" type="button">Rotate code</button>
+        <button class="load-more-btn" id="toggleInviteBtn" type="button">Pause invites</button>
+      </div>
+    </div>
+
     <!-- STUDENTS TABLE -->
     <div class="users-table-wrap">
       <h3>
@@ -486,7 +505,12 @@
     // ================================================================
 
     function cdToast(msg, type) {
-      if (typeof window.cdToast === 'function') {
+      // PREREQUISITE FIX (2026-12-09): the guard below assigns
+      // window.cdToast = cdToast when no global toast exists, so the
+      // call above used to invoke itself forever (Maximum call stack
+      // size exceeded on the first toast — e.g. Rotate / Pause).
+      // Only delegate when the global is a *different* function.
+      if (typeof window.cdToast === 'function' && window.cdToast !== cdToast) {
         window.cdToast(msg, type);
       } else {
         alert(msg);
@@ -783,6 +807,77 @@
       }
     };
 
+    // ===== INVITE LINK (scripts/instructor-links.js) =====
+    // One invite link per instructor (?ref=INS-XXXXXX). Minted on
+    // first load when the instructor has none; Copy / Rotate / Pause
+    // mirror the partner dashboard's join-link controls.
+    let inviteState = { code: null, enabled: true, wired: false };
+    function waitForInstructorLinks(cb) {
+      var tries = 0;
+      var iv = setInterval(function () {
+        tries++;
+        if (window.CDInstructor) { clearInterval(iv); cb(window.CDInstructor); }
+        else if (tries > 60) { clearInterval(iv); cb(null); }
+      }, 100);
+    }
+    function renderInviteLink() {
+      var el = document.getElementById('inviteLink');
+      if (el) el.textContent = inviteState.code ? window.CDInstructor.inviteUrl(inviteState.code) : '—';
+      var tgl = document.getElementById('toggleInviteBtn');
+      if (tgl) tgl.textContent = inviteState.enabled ? 'Pause invites' : 'Resume invites';
+    }
+    function initInviteLink(instructorUid) {
+      waitForInstructorLinks(function (links) {
+        if (!links) return;
+        var d = instructorData || {};
+        var existing = d.inviteCode || null;
+        var done = function (code) {
+          if (!code) return;
+          inviteState.code = code;
+          inviteState.enabled = d.inviteEnabled !== false;
+          renderInviteLink();
+          wireInviteButtons(instructorUid);
+        };
+        if (existing && links.isInviteCode(existing)) { done(existing); return; }
+        links.mintInviteCode(instructorUid).then(done).catch(function () {});
+      });
+    }
+    function wireInviteButtons(instructorUid) {
+      if (inviteState.wired) return;
+      inviteState.wired = true;
+      var copyBtn = document.getElementById('copyInviteBtn');
+      if (copyBtn) copyBtn.addEventListener('click', function () {
+        var url = inviteState.code ? window.CDInstructor.inviteUrl(inviteState.code) : '';
+        if (!url) return;
+        navigator.clipboard.writeText(url).then(function () { cdToast('Invite link copied!'); })
+          .catch(function () { cdToast('Copy failed — long-press the link to copy it.', 'error'); });
+      });
+      var rotBtn = document.getElementById('rotateInviteBtn');
+      if (rotBtn) rotBtn.addEventListener('click', async function () {
+        if (!inviteState.code) return;
+        if (!confirm('Rotate the invite code? The current link stops working immediately.')) return;
+        try {
+          var next = await window.CDInstructor.rotateInviteCode(instructorUid, inviteState.code);
+          if (!next) throw new Error('Rotate failed');
+          inviteState.code = next;
+          renderInviteLink();
+          cdToast('Invite code rotated. Share the new link.');
+        } catch (err) { cdToast('Rotate failed. Try again.', 'error'); }
+      });
+      var tglBtn = document.getElementById('toggleInviteBtn');
+      if (tglBtn) tglBtn.addEventListener('click', async function () {
+        if (!inviteState.code) return;
+        var next = !inviteState.enabled;
+        try {
+          var ok = await window.CDInstructor.setInviteEnabled(instructorUid, inviteState.code, next);
+          if (!ok) throw new Error('Update failed');
+          inviteState.enabled = next;
+          renderInviteLink();
+          cdToast(next ? 'Invites resumed.' : 'Invites paused. Your link shows a closed message.');
+        } catch (err) { cdToast('Update failed. Try again.', 'error'); }
+      });
+    }
+
     // ================================================================
     // AUTH + RENDER — HARDENED WITH DEBUG LOGGING
     // ================================================================
@@ -807,8 +902,13 @@
         }
 
         const data = doc.data();
-        if (data.role !== 'instructor') {
-          console.warn('⛔ Role is not "instructor" — redirecting.');
+        // PREREQUISITE FIX (2026-12-09): the gate checked lowercase
+        // 'instructor', but every writer (admin approval, onboarding,
+        // instructor-profile) stores capital 'Instructor' — so real
+        // instructors were bounced to the operator dashboard and this
+        // page was unreachable. Accept both casings.
+        if (data.role !== 'Instructor' && data.role !== 'instructor') {
+          console.warn('⛔ Role is not "Instructor" — redirecting.');
           cdToast('Access denied. Instructor only.', 'error');
           setTimeout(() => { window.location.href = 'operator-dashboard.html'; }, 1500);
           return;
@@ -855,6 +955,9 @@
 
         // Load stats
         loadStats(false, user.uid);
+
+        // Invite link controls (mint on first load when none exists)
+        initInviteLink(user.uid);
 
       } catch (err) {
         console.error('🔥 Auth check error:', err);

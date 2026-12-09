@@ -10,7 +10,7 @@
   <meta property="og:image" content="https://camerasdecoded.com/images/arena-hero.jpg" />
 
   <!-- ===== MASTER LOADER (injects header HTML + bottom nav container, loads shared CSS & bottom-nav.js) ===== -->
-  <script src="/scripts/master-loader.js?v=20261208b"></script>
+  <script src="/scripts/master-loader.js?v=20261209a"></script>
 
   <!-- ===== FIREBASE SDKs ===== -->
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
@@ -22,6 +22,9 @@
 
   <!-- ===== PARTNER SEATS (claim flow + branding; also loaded by master-loader, deduped there) ===== -->
   <script src="/scripts/partner-seats.js?v=20261128a"></script>
+
+  <!-- ===== INSTRUCTOR LINKS (invite enrollment; also loaded by master-loader, deduped there) ===== -->
+  <script src="/scripts/instructor-links.js?v=20261209a"></script>
 
   <style>
     /* Body-layout guard: design-system.css (loaded later via master-loader)
@@ -160,11 +163,23 @@
         return '<span class="join-alt">' + text + ' <a href="' + href + '">' + linkText + '</a></span>';
       }
 
-      var code = '';
-      try { code = new URLSearchParams(window.location.search).get('p') || ''; } catch (e) {}
+      function getParam(name) {
+        try { return new URLSearchParams(window.location.search).get(name) || ''; } catch (e) { return ''; }
+      }
+      var code = getParam('p');
+      var refCode = getParam('ref');
+      // Instructor invite links ride ?ref=INS-XXXXXX (the referral
+      // ?ref= namespace is separate: signup.html routes INS- codes to
+      // the instructor stash, never to referral attribution).
+      var isInstructor = !!refCode && /^INS-/i.test(refCode);
+      if (isInstructor) code = refCode;
       // Stash immediately: even if the visitor wanders off and signs
-      // up later, the seat claim picks up on their landing page.
-      try { if (code) localStorage.setItem('signup_partner', code); } catch (e) {}
+      // up later, the seat claim / enrollment picks up on their
+      // landing page.
+      try {
+        if (isInstructor && code) localStorage.setItem('signup_instructor', code.toUpperCase());
+        else if (code) localStorage.setItem('signup_partner', code);
+      } catch (e) {}
 
       function showInvalid() {
         setText('joinName', 'Cameras Decoded');
@@ -256,6 +271,87 @@
         }, 100);
       }
 
+      // ---- Instructor invite path (?ref=INS-XXXXXX) ----
+      function waitForInstructor(cb) {
+        var tries = 0;
+        var iv = setInterval(function () {
+          tries++;
+          if (window.CDInstructor) { clearInterval(iv); cb(window.CDInstructor); }
+          else if (tries > 60) { clearInterval(iv); cb(null); }
+        }, 100);
+      }
+      function instructorName(pub) {
+        return (pub && (pub.displayName || (pub.instructor && pub.instructor.displayName))) || 'your instructor';
+      }
+      function showInstructorWelcome(pub) {
+        var name = instructorName(pub);
+        setText('joinName', name);
+        setText('joinTagline', 'Your instructor\u2019s class on Cameras Decoded.');
+        setMsg('Join ' + name + '\u2019s class on Cameras Decoded. Create your free account and your enrollment is claimed automatically.');
+        setCta(
+          primaryBtn('/signup.html', 'Create your free account') +
+          altLink('/login.html', 'Already have an account?', 'Log in')
+        );
+      }
+      function showInstructorClosed(pub) {
+        setMsg(instructorName(pub) + ' isn\u2019t accepting new students right now. You can still join Cameras Decoded free.');
+        setCta(primaryBtn('/signup.html', 'Join free'));
+      }
+      function showInstructorResult(result, pub) {
+        var name = instructorName(pub);
+        if (!result) { showInstructorWelcome(pub); return; }
+        if (result.reason === 'enrolled' || result.reason === 'already-enrolled') {
+          setMsg(result.reason === 'enrolled'
+            ? 'You are in. Welcome to ' + name + '\u2019s class.'
+            : 'You are in \u2014 you are already enrolled with ' + name + '.');
+          setCta(primaryBtn('/missions.html', 'Enter Cameras Decoded'));
+        } else if (result.reason === 'closed') {
+          showInstructorClosed(pub);
+        } else if (result.reason === 'other-instructor') {
+          setMsg('You are already learning with another instructor. Leave that class first in Settings if you want to switch.');
+          setCta(primaryBtn('/missions.html', 'Enter Cameras Decoded'));
+        } else if (result.reason === 'bad-code' || result.reason === 'no-instructor') {
+          showInvalid();
+        } else {
+          setMsg('Something hiccuped on our end. Your enrollment will retry the next time you open Cameras Decoded \u2014 your account is safe either way.');
+          setCta(primaryBtn('/missions.html', 'Enter Cameras Decoded'));
+        }
+      }
+      function runInstructorFlow() {
+        waitForInstructor(function (links) {
+          if (!links) {
+            setMsg('Cameras Decoded could not load just now. Check your connection and try again.');
+            setCta(primaryBtn('/signup.html', 'Join free'));
+            return;
+          }
+          links.resolveInviteCode(code).then(function (pub) {
+            if (!pub || !pub.instructorUid) { showInvalid(); return; }
+            setText('joinName', instructorName(pub));
+            setText('joinTagline', 'Your instructor\u2019s class on Cameras Decoded.');
+            if (pub.inviteEnabled === false) { showInstructorClosed(pub); return; }
+            var auth = window.auth || (typeof firebase !== 'undefined' ? firebase.auth() : null);
+            if (!auth) { showInstructorWelcome(pub); return; }
+            var handled = false;
+            auth.onAuthStateChanged(function (user) {
+              if (handled) return;
+              handled = true;
+              if (!user) { showInstructorWelcome(pub); return; }
+              setMsg('Enrolling you\u2026');
+              setCta('');
+              links.enrollStudent(code, user).then(function (result) {
+                showInstructorResult(result, pub);
+              }).catch(function () {
+                showInstructorResult({ ok: false, reason: 'error' }, pub);
+              });
+            });
+          }).catch(function () {
+            setMsg('Cameras Decoded could not load just now. Check your connection and try again.');
+            setCta(primaryBtn('/signup.html', 'Join free'));
+          });
+        });
+      }
+
+      if (isInstructor) { runInstructorFlow(); return; }
       if (!code) { showInvalid(); return; }
 
       waitForPartner(function (seats) {
