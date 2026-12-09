@@ -1,0 +1,57 @@
+name: Public-profile backfill
+
+# One-time (and re-runnable) creation of publicProfiles/{uid} for
+# accounts created before signup wrote the public card itself.
+# Signup used to save the name and username only to the private
+# users/{uid} doc; the public card was only written when the owner
+# opened their own profile page. A signup who never did that had no
+# public record and was invisible to the feed search (which reads
+# publicProfiles by displayName / username prefix) and to follows.
+#
+# What the script does (tools/public-profile-backfill/backfill-public-profiles.js):
+# lists every users doc, skips uids that already have a publicProfiles
+# doc, and creates the missing ones from the users doc — only when the
+# user doc carries a non-empty display name or username. No name is
+# ever invented, no existing public doc is touched, no user doc is
+# touched. Re-running is a no-op for uids that already have one.
+#
+# Service-account pattern mirrors arena-winner-usernames-backfill.yml:
+# the whole Firebase service-account JSON lives in the
+# FIREBASE_SERVICE_ACCOUNT repo secret. No secrets in chat, no secrets
+# committed. No GitHub API calls, so no GITHUB_TOKEN is needed here.
+#
+# Dispatch-only, no schedule. dry_run defaults to true so an accidental
+# dispatch writes nothing — set it to false to actually write.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run (log what would be written, write nothing)"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: public-profile-backfill
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install firebase-admin
+        run: npm install --prefix /tmp/ppb firebase-admin@^12.7.0 --no-audit --no-fund
+      - name: Backfill missing public profiles
+        working-directory: tools/public-profile-backfill
+        run: NODE_PATH=/tmp/ppb/node_modules node backfill-public-profiles.js
+        env:
+          SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          DRY_RUN: ${{ inputs.dry_run }}

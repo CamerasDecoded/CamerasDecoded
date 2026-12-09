@@ -349,6 +349,23 @@
       };
     }
 
+    // Publish the public card at signup. The feed search reads
+    // publicProfiles, and nothing else writes it until the owner opens
+    // their profile page — so a signup who never visits their profile
+    // is invisible to search and follows. Keys must stay inside the
+    // rules allow-list (displayName, username, avatarUrl, updatedAt).
+    // Never fails signup: the profile page re-syncs on first render.
+    async function publishPublicProfile(uid, displayName, username, photoURL) {
+      try {
+        await db.collection('publicProfiles').doc(uid).set({
+          displayName: displayName || '',
+          username: (username || '').toLowerCase(),
+          avatarUrl: photoURL || '',
+          updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+        }, { merge: true });
+      } catch (e) {}
+    }
+
     // ---- Username policy: lowercase, 3-24 chars, letters/numbers/._- only,
     // no leading/trailing/consecutive separators, reserved words blocked,
     // globally unique via the usernames/{name} claim collection. ----
@@ -608,6 +625,7 @@
         const referrer = await resolveReferrer(user.uid);
         if (referrer) { data.referredBy = referrer.uid; data.referredByCode = referrer.code; }
         await db.collection('users').doc(user.uid).set(data, { merge: true });
+        await publishPublicProfile(user.uid, displayName, username, null);
         await claimReferralCode(referralCode, user.uid);
         await creditReferrer(referrer);
         clearSignupSource();
@@ -658,6 +676,7 @@
           const referrer = await resolveReferrer(user.uid);
           if (referrer) { data.referredBy = referrer.uid; data.referredByCode = referrer.code; }
           await db.collection('users').doc(user.uid).set(data, { merge: true });
+          await publishPublicProfile(user.uid, user.displayName || '', username, user.photoURL || null);
           await claimReferralCode(referralCode, user.uid);
           await creditReferrer(referrer);
           clearSignupSource();
