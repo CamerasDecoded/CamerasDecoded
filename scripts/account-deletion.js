@@ -359,6 +359,28 @@
         }
       },
       {
+        id: 'instructor-enrollment', label: 'Instructor class enrollment and invite link',
+        run: function (ctx) {
+          var chain = Promise.resolve();
+          /* Student side: delete my enrollment link docs. My own
+             users doc is deleted last by the flow, so no field
+             clearing is needed here. */
+          chain = chain.then(function () {
+            return deleteQuery(d().collection('instructorLinks').where('studentUid', '==', ctx.uid));
+          });
+          /* Instructor side: delete my students' link docs (their
+             instructorId fields self-heal on their next load via the
+             verify in instructor-links.js) and my public invite code. */
+          chain = chain.then(function () {
+            return deleteQuery(d().collection('instructorLinks').where('instructorUid', '==', ctx.uid));
+          });
+          chain = chain.then(function () {
+            return deleteQuery(d().collection('instructorInviteCodes').where('instructorUid', '==', ctx.uid));
+          });
+          return chain;
+        }
+      },
+      {
         id: 'founding', label: 'Founding 200 listing',
         run: function (ctx) {
           return d().collection('founding200').doc(ctx.uid).delete();

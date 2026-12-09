@@ -352,6 +352,18 @@
     document.body.appendChild(script);
   }
 
+  // Instructor invite links: instructor-links.js picks up a stashed
+  // invite code after signup (enrollment), heals stale student links,
+  // and exposes window.CDInstructor. Loader-owned like partner-seats;
+  // skipped when the page loads it directly.
+  function loadInstructorLinks() {
+    if (document.querySelector('script[src*="instructor-links.js"]')) return;
+    if (window.CDInstructor) return;
+    const script = document.createElement('script');
+    script.src = '/scripts/instructor-links.js?v=20261209a';
+    document.body.appendChild(script);
+  }
+
   function loadNotifications() {
     if (document.querySelector('script[src*="notifications.js"]')) return;
     const script = document.createElement('script');
@@ -460,6 +472,7 @@
     injectFloatingHeader();
     loadUserState();
     loadPartnerSeats();
+    loadInstructorLinks();
     loadHeaderBehavior();
     loadProCheckout();
     loadPaywall();
