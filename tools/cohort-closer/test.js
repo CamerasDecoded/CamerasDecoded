@@ -1,12 +1,18 @@
 /* Self-test for the cohort closer (cohort-logic.js + the closeCohorts sweep).
  * Run: node test.js  (no credentials, no network, no install)
- * Proves per build spec §3:
+ * Proves per build spec §3 + the cohort-rooms archive (Phase 2a):
  *   - pure logic: expired exactly at end + 24h, not a millisecond before;
- *     null end never expires; future end never expires.
+ *     null end never expires; future end never expires; purge due
+ *     exactly at end + 30d, not 1ms before.
  *   - fake-db sweep: expired instructor's links deleted + student docs
  *     cleared only when pointing at them + classEndsAt cleared; future-dated
  *     end untouched; grace-window end (ended <24h ago) untouched; a student
  *     who re-enrolled elsewhere NOT cleared; second run is a no-op.
+ *   - archive: an expired instructor's room is stamped archived with
+ *     the class end ON THE GROUP DOC, and its members/posts/messages
+ *     SURVIVE (read-only room); an already-archived room keeps its
+ *     original stamp; a room archived 31 days ago is purged with its
+ *     subcollections, a room archived 10 days ago survives.
  */
 "use strict";
 const assert = require("node:assert/strict");
@@ -18,6 +24,7 @@ const HOUR = 3600000;
 // ---- pure logic: boundaries ----
 const END = 1000000000000; // fixed class end (2001-09-09T01:46:40Z)
 assert.equal(L.GRACE_MS, 24 * HOUR);
+assert.equal(L.ARCHIVE_MS, 30 * 24 * HOUR);
 assert.equal(L.graceEndsAtMs(END), END + 24 * HOUR);
 assert.equal(L.graceEndsAtMs(null), null);
 assert.equal(L.isExpired(END, END + 24 * HOUR - 1), false);
@@ -25,9 +32,15 @@ assert.equal(L.isExpired(END, END + 24 * HOUR), true);
 assert.equal(L.isExpired(END, END + 25 * HOUR), true);
 assert.equal(L.isExpired(null, END + 24 * HOUR), false);
 assert.equal(L.isExpired(END + 24 * HOUR, END), false); // future end never expires
-console.log("pure logic: expired exactly at end+24h, not 1ms before; null/future end never expires — OK");
+assert.equal(L.isPurgeDue(END, END + 30 * 24 * HOUR - 1), false);
+assert.equal(L.isPurgeDue(END, END + 30 * 24 * HOUR), true);
+assert.equal(L.isPurgeDue(END, END + 31 * 24 * HOUR), true);
+assert.equal(L.isPurgeDue(null, END + 30 * 24 * HOUR), false);
+console.log("pure logic: expired exactly at end+24h, purge exactly at end+30d, not 1ms before; null/future end never expires — OK");
 
-// ---- fake Firestore (in-memory; Timestamp-like values carry toMillis) ----
+// ---- fake Firestore (in-memory; path-keyed docs; Timestamp-like
+// values carry toMillis). Supports subcollections, chained where(),
+// and limit() — the closer's archive + purge passes need all three.
 function norm(v) {
   if (v == null) return null;
   if (typeof v.toMillis === "function") return v.toMillis();
@@ -36,12 +49,52 @@ function norm(v) {
 }
 
 class FakeRef {
-  constructor(db, coll, id) {
-    this._db = db; this._coll = coll; this.id = id; this.path = coll + "/" + id;
+  constructor(db, path, id) {
+    this._db = db; this._path = path; this.id = id; this.path = path;
   }
   async get() {
-    const d = this._db._data[this._coll].get(this.id);
+    const d = this._db._store.get(this._path);
     return { exists: d !== undefined, id: this.id, ref: this, data: () => (d === undefined ? undefined : { ...d }) };
+  }
+  async set(data) { this._db._store.set(this._path, { ...data }); }
+  async update(data) {
+    const cur = this._db._store.get(this._path);
+    if (cur === undefined) throw new Error("update on missing doc " + this._path);
+    this._db._store.set(this._path, { ...cur, ...data });
+  }
+  async delete() { this._db._store.delete(this._path); }
+  collection(sub) { return new FakeCollection(this._db, this._path + "/" + sub); }
+}
+
+class FakeQuery {
+  constructor(db, path, wheres, lim) {
+    this._db = db; this._path = path; this._wheres = wheres || []; this._lim = lim || null;
+  }
+  where(field, op, value) {
+    return new FakeQuery(this._db, this._path, this._wheres.concat([[field, op, value]]), this._lim);
+  }
+  limit(n) { return new FakeQuery(this._db, this._path, this._wheres, n); }
+  async get() {
+    const prefix = this._path + "/";
+    const docs = [];
+    for (const [path, data] of this._db._store) {
+      if (!path.startsWith(prefix)) continue;
+      if (path.slice(prefix.length).includes("/")) continue; // direct children only
+      let match = true;
+      for (const [field, op, value] of this._wheres) {
+        const sv = norm(data[field]);
+        const qv = norm(value);
+        if (op === "==") { if (sv !== qv) { match = false; break; } }
+        else if (op === "<=") { if (sv == null || qv == null || sv > qv) { match = false; break; } }
+        else throw new Error("fake query: unsupported op " + op);
+      }
+      if (!match) continue;
+      const id = path.slice(prefix.length);
+      const ref = new FakeRef(this._db, path, id);
+      docs.push({ id, ref, data: () => ({ ...data }) });
+    }
+    const sliced = this._lim != null ? docs.slice(0, this._lim) : docs;
+    return { docs: sliced, empty: sliced.length === 0, size: sliced.length };
   }
 }
 
@@ -51,40 +104,26 @@ class FakeBatch {
   update(ref, fields) { this._ops.push({ op: "update", ref, fields }); return this; }
   async commit() {
     for (const o of this._ops) {
-      const map = this._db._data[o.ref._coll];
-      if (o.op === "delete") { map.delete(o.ref.id); continue; }
-      const cur = map.get(o.ref.id);
+      if (o.op === "delete") { this._db._store.delete(o.ref._path); continue; }
+      const cur = this._db._store.get(o.ref._path);
       if (cur === undefined) throw new Error("update on missing doc " + o.ref.path);
-      map.set(o.ref.id, { ...cur, ...o.fields });
+      this._db._store.set(o.ref._path, { ...cur, ...o.fields });
     }
   }
 }
 
 class FakeCollection {
-  constructor(db, name) { this._db = db; this._name = name; }
-  doc(id) { return new FakeRef(this._db, this._name, id); }
-  where(field, op, value) {
-    const qv = norm(value);
-    const docs = [];
-    for (const [id, data] of this._db._data[this._name]) {
-      const sv = norm(data[field]);
-      let match = false;
-      if (op === "==") match = sv === qv;
-      else if (op === "<=") match = sv != null && qv != null && sv <= qv; // nulls never match <=
-      if (match) {
-        const ref = new FakeRef(this._db, this._name, id);
-        docs.push({ id, ref, data: () => ({ ...data }) });
-      }
-    }
-    return { async get() { return { docs, empty: docs.length === 0 }; } };
-  }
+  constructor(db, path) { this._db = db; this._path = path; }
+  doc(id) { return new FakeRef(this._db, this._path + "/" + id, id); }
+  where(field, op, value) { return new FakeQuery(this._db, this._path, [[field, op, value]]); }
+  limit(n) { return new FakeQuery(this._db, this._path, [], n); }
+  async get() { return new FakeQuery(this._db, this._path, []).get(); }
 }
 
 class FakeDb {
   constructor(seed) {
-    this._data = { users: new Map(), instructorLinks: new Map() };
-    for (const [coll, docs] of Object.entries(seed || {}))
-      for (const [id, data] of Object.entries(docs)) this._data[coll].set(id, { ...data });
+    this._store = new Map();
+    for (const [path, data] of Object.entries(seed || {})) this._store.set(path, { ...data });
   }
   collection(name) { return new FakeCollection(this, name); }
   batch() { return new FakeBatch(this); }
@@ -93,12 +132,9 @@ class FakeDb {
 /** Serialize db state with Timestamp-like values flattened to ms, for comparison. */
 function dump(db) {
   const out = {};
-  for (const [coll, map] of Object.entries(db._data)) {
-    out[coll] = {};
-    for (const [id, data] of map) {
-      out[coll][id] = {};
-      for (const [k, v] of Object.entries(data)) out[coll][id][k] = norm(v);
-    }
+  for (const [path, data] of db._store) {
+    out[path] = {};
+    for (const [k, v] of Object.entries(data)) out[path][k] = norm(v);
   }
   return out;
 }
@@ -108,85 +144,124 @@ const NOW = Date.UTC(2026, 11, 10, 6, 5, 0); // 00:05 CST Dec 10 2026
 const ts = (ms) => ({ toMillis: () => ms });
 
 const seed = {
-  users: {
-    instA: { role: "Instructor", classEndsAt: ts(NOW - 25 * HOUR) },    // expired
-    instB: { role: "Instructor", classEndsAt: ts(NOW + 5 * 24 * HOUR) }, // future end
-    instC: { role: "Instructor", classEndsAt: ts(NOW - 23 * HOUR) },    // grace window (<24h ago)
-    instD: { role: "Instructor", classEndsAt: null },                    // no end scheduled
-    instE: { role: "Instructor", classEndsAt: ts(NOW - 48 * HOUR) },    // expired, no links
-    instF: { role: "Instructor", classEndsAt: ts(NOW - 24 * HOUR) },    // exactly at the boundary
-    s1: { instructorId: "instA", instructorEnrolledAt: ts(NOW - 30 * 24 * HOUR) },
-    s2: { instructorId: "instA", instructorEnrolledAt: ts(NOW - 30 * 24 * HOUR) },
-    s3: { instructorId: "instB", instructorEnrolledAt: ts(NOW - 2 * HOUR) }, // re-enrolled elsewhere
-    s4: { instructorId: "instB", instructorEnrolledAt: ts(NOW - 10 * 24 * HOUR) },
-    s5: { instructorId: "instC", instructorEnrolledAt: ts(NOW - 10 * 24 * HOUR) },
-    sF: { instructorId: "instF", instructorEnrolledAt: ts(NOW - 10 * 24 * HOUR) },
-  },
-  instructorLinks: {
-    instA_s1: { instructorUid: "instA", studentUid: "s1", status: "active" },
-    instA_s2: { instructorUid: "instA", studentUid: "s2", status: "active" },
-    instA_s3: { instructorUid: "instA", studentUid: "s3", status: "active" }, // stale link; student moved on
-    instB_s4: { instructorUid: "instB", studentUid: "s4", status: "active" },
-    instC_s5: { instructorUid: "instC", studentUid: "s5", status: "active" },
-    instF_sF: { instructorUid: "instF", studentUid: "sF", status: "active" },
-  },
+  "users/instA": { role: "Instructor", classEndsAt: ts(NOW - 25 * HOUR) },    // expired
+  "users/instB": { role: "Instructor", classEndsAt: ts(NOW + 5 * 24 * HOUR) }, // future end
+  "users/instC": { role: "Instructor", classEndsAt: ts(NOW - 23 * HOUR) },    // grace window (<24h ago)
+  "users/instD": { role: "Instructor", classEndsAt: null },                    // no end scheduled
+  "users/instE": { role: "Instructor", classEndsAt: ts(NOW - 48 * HOUR) },    // expired, no links
+  "users/instF": { role: "Instructor", classEndsAt: ts(NOW - 24 * HOUR) },    // exactly at the boundary
+  "users/s1": { instructorId: "instA", instructorEnrolledAt: ts(NOW - 30 * 24 * HOUR) },
+  "users/s2": { instructorId: "instA", instructorEnrolledAt: ts(NOW - 30 * 24 * HOUR) },
+  "users/s3": { instructorId: "instB", instructorEnrolledAt: ts(NOW - 2 * HOUR) }, // re-enrolled elsewhere
+  "users/s4": { instructorId: "instB", instructorEnrolledAt: ts(NOW - 10 * 24 * HOUR) },
+  "users/s5": { instructorId: "instC", instructorEnrolledAt: ts(NOW - 10 * 24 * HOUR) },
+  "users/sF": { instructorId: "instF", instructorEnrolledAt: ts(NOW - 10 * 24 * HOUR) },
+  "instructorLinks/instA_s1": { instructorUid: "instA", studentUid: "s1", status: "active" },
+  "instructorLinks/instA_s2": { instructorUid: "instA", studentUid: "s2", status: "active" },
+  "instructorLinks/instA_s3": { instructorUid: "instA", studentUid: "s3", status: "active" }, // stale link; student moved on
+  "instructorLinks/instB_s4": { instructorUid: "instB", studentUid: "s4", status: "active" },
+  "instructorLinks/instC_s5": { instructorUid: "instC", studentUid: "s5", status: "active" },
+  "instructorLinks/instF_sF": { instructorUid: "instF", studentUid: "sF", status: "active" },
+  // Rooms: A + F are live rooms of expired instructors (archive them,
+  // keep their subcollections); X is long-archived (purge it with its
+  // subcollections); Y is recently archived (keep it).
+  "groups/cohort_instA": { type: "cohort", ownerUid: "instA", archived: false },
+  "groups/cohort_instA/members/instA": { role: "owner" },
+  "groups/cohort_instA/members/s1": { role: "member" },
+  "groups/cohort_instA/members/s2": { role: "member" },
+  "groups/cohort_instA/posts/p1": { authorUid: "s1", text: "hello room" },
+  "groups/cohort_instA/messages/m1": { authorUid: "instA", text: "welcome" },
+  "groups/cohort_instF": { type: "cohort", ownerUid: "instF", archived: false },
+  "groups/cohort_instX": { type: "cohort", ownerUid: "instX", archived: true,
+    archivedAt: ts(NOW - 31 * 24 * HOUR), classEndedAt: ts(NOW - 31 * 24 * HOUR) },
+  "groups/cohort_instX/members/sX": { role: "member" },
+  "groups/cohort_instX/posts/pX": { authorUid: "sX", text: "old post" },
+  "groups/cohort_instX/messages/mX": { authorUid: "sX", text: "old message" },
+  "groups/cohort_instY": { type: "cohort", ownerUid: "instY", archived: true,
+    archivedAt: ts(NOW - 10 * 24 * HOUR), classEndedAt: ts(NOW - 10 * 24 * HOUR) },
+  "groups/cohort_instY/members/sY": { role: "member" },
 };
 
 async function main() {
   const db = new FakeDb(seed);
 
   const r1 = await closeCohorts(db, NOW);
-  // 3 expired instructors (A, E, F); 4 links deleted (A:3, F:1); 3 students released (s1, s2, sF)
-  assert.deepEqual(r1, { instructors: 3, linksDeleted: 4, studentsCleared: 3 });
-  console.log("run 1 totals: 3 instructors, 4 links deleted, 3 students released — OK");
+  // 3 expired instructors (A, E, F); 4 links deleted (A:3, F:1); 3 students released (s1, s2, sF);
+  // 2 rooms archived (A, F); 1 room purged (X).
+  assert.deepEqual(r1, { instructors: 3, linksDeleted: 4, studentsCleared: 3, roomsArchived: 2, roomsPurged: 1 });
+  console.log("run 1 totals: 3 instructors, 4 links deleted, 3 students released, 2 rooms archived, 1 room purged — OK");
 
   const state = dump(db);
 
   // expired instructor A: links gone, students cleared, end cleared
-  assert.equal(state.instructorLinks.instA_s1, undefined);
-  assert.equal(state.instructorLinks.instA_s2, undefined);
-  assert.equal(state.instructorLinks.instA_s3, undefined);
+  assert.equal(state["instructorLinks/instA_s1"], undefined);
+  assert.equal(state["instructorLinks/instA_s2"], undefined);
+  assert.equal(state["instructorLinks/instA_s3"], undefined);
   assert.deepEqual(
-    { instructorId: state.users.s1.instructorId, instructorEnrolledAt: state.users.s1.instructorEnrolledAt },
+    { instructorId: state["users/s1"].instructorId, instructorEnrolledAt: state["users/s1"].instructorEnrolledAt },
     { instructorId: null, instructorEnrolledAt: null });
   assert.deepEqual(
-    { instructorId: state.users.s2.instructorId, instructorEnrolledAt: state.users.s2.instructorEnrolledAt },
+    { instructorId: state["users/s2"].instructorId, instructorEnrolledAt: state["users/s2"].instructorEnrolledAt },
     { instructorId: null, instructorEnrolledAt: null });
-  assert.equal(state.users.instA.classEndsAt, null);
+  assert.equal(state["users/instA"].classEndsAt, null);
   console.log("expired instructor: links deleted, students cleared, classEndsAt null — OK");
 
   // boundary instructor F (ended exactly 24h ago): expired, swept the same way
-  assert.equal(state.instructorLinks.instF_sF, undefined);
-  assert.equal(state.users.sF.instructorId, null);
-  assert.equal(state.users.instF.classEndsAt, null);
+  assert.equal(state["instructorLinks/instF_sF"], undefined);
+  assert.equal(state["users/sF"].instructorId, null);
+  assert.equal(state["users/instF"].classEndsAt, null);
   console.log("boundary instructor (end exactly 24h ago): swept — OK");
 
   // expired instructor E with no links: end cleared, nothing else touched
-  assert.equal(state.users.instE.classEndsAt, null);
+  assert.equal(state["users/instE"].classEndsAt, null);
   console.log("expired instructor with no links: classEndsAt cleared — OK");
 
   // student who re-enrolled elsewhere (s3 -> instB): stale A link deleted, student NOT cleared
   assert.deepEqual(
-    { instructorId: state.users.s3.instructorId, instructorEnrolledAt: state.users.s3.instructorEnrolledAt },
+    { instructorId: state["users/s3"].instructorId, instructorEnrolledAt: state["users/s3"].instructorEnrolledAt },
     { instructorId: "instB", instructorEnrolledAt: NOW - 2 * HOUR });
   console.log("re-enrolled student: link deleted, enrollment with new instructor untouched — OK");
 
   // future end (B), grace window (C), no end (D): fully untouched
-  assert.equal(state.users.instB.classEndsAt, NOW + 5 * 24 * HOUR);
-  assert.equal(state.users.instC.classEndsAt, NOW - 23 * HOUR);
-  assert.equal(state.users.instD.classEndsAt, null);
-  assert.notEqual(state.instructorLinks.instB_s4, undefined);
-  assert.notEqual(state.instructorLinks.instC_s5, undefined);
-  assert.equal(state.users.s4.instructorId, "instB");
-  assert.equal(state.users.s5.instructorId, "instC");
+  assert.equal(state["users/instB"].classEndsAt, NOW + 5 * 24 * HOUR);
+  assert.equal(state["users/instC"].classEndsAt, NOW - 23 * HOUR);
+  assert.equal(state["users/instD"].classEndsAt, null);
+  assert.notEqual(state["instructorLinks/instB_s4"], undefined);
+  assert.notEqual(state["instructorLinks/instC_s5"], undefined);
+  assert.equal(state["users/s4"].instructorId, "instB");
+  assert.equal(state["users/s5"].instructorId, "instC");
   console.log("future end / grace window / no end: untouched — OK");
+
+  // archive: A's room is stamped archived with the class end ON THE
+  // GROUP DOC; F's room too. Members/posts/messages survive the archive.
+  assert.equal(state["groups/cohort_instA"].archived, true);
+  assert.equal(state["groups/cohort_instA"].classEndedAt, NOW - 25 * HOUR);
+  assert.equal(state["groups/cohort_instA"].archivedAt, NOW);
+  assert.equal(state["groups/cohort_instF"].archived, true);
+  assert.equal(state["groups/cohort_instF"].classEndedAt, NOW - 24 * HOUR);
+  assert.notEqual(state["groups/cohort_instA/members/s1"], undefined);
+  assert.notEqual(state["groups/cohort_instA/members/s2"], undefined);
+  assert.notEqual(state["groups/cohort_instA/posts/p1"], undefined);
+  assert.notEqual(state["groups/cohort_instA/messages/m1"], undefined);
+  console.log("archive: room stamped archived with class end on the group doc, members/posts/messages kept — OK");
+
+  // purge: X's room (ended 31d ago) is gone with its subcollections;
+  // Y's room (ended 10d ago) survives untouched.
+  assert.equal(state["groups/cohort_instX"], undefined);
+  assert.equal(state["groups/cohort_instX/members/sX"], undefined);
+  assert.equal(state["groups/cohort_instX/posts/pX"], undefined);
+  assert.equal(state["groups/cohort_instX/messages/mX"], undefined);
+  assert.notEqual(state["groups/cohort_instY"], undefined);
+  assert.notEqual(state["groups/cohort_instY/members/sY"], undefined);
+  assert.equal(state["groups/cohort_instY"].archived, true);
+  console.log("purge: 31-day-old archived room deleted with subcollections; 10-day-old room kept — OK");
 
   // second run: idempotent no-op
   const before = dump(db);
   const r2 = await closeCohorts(db, NOW);
-  assert.deepEqual(r2, { instructors: 0, linksDeleted: 0, studentsCleared: 0 });
+  assert.deepEqual(r2, { instructors: 0, linksDeleted: 0, studentsCleared: 0, roomsArchived: 0, roomsPurged: 0 });
   assert.deepEqual(dump(db), before);
-  console.log("second run: no-op (0/0/0, state unchanged) — OK");
+  console.log("second run: no-op (0/0/0/0/0, state unchanged) — OK");
 
   console.log("\nALL SELF-TESTS PASSED");
 }

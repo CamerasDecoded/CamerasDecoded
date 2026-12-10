@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=yes, viewport-fit=cover" />
   <title>Club — Cameras Decoded</title>
-  <script src="/scripts/master-loader.js?v=20261209a"></script>
+  <script src="/scripts/master-loader.js?v=20261210a"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
@@ -44,6 +44,31 @@ color:var(--text);font-family:var(--font-b);font-size:14px;padding:12px;min-heig
 font-family:var(--font-d);font-size:12px;font-weight:700;cursor:pointer}
 .btn-post-toggle{width:100%;background:var(--surface);border:1px dashed var(--border);color:var(--muted);
 border-radius:12px;padding:14px;font-family:var(--font-d);font-size:12px;cursor:pointer;margin-bottom:12px}
+/* cohort room: archived banner + chat (2026-12-10) */
+.archived-banner{background:#1a1408;border:1px solid rgba(224,177,45,.4);border-radius:12px;
+padding:12px 14px;font-size:13px;line-height:1.5;color:#f0d9a0;margin-bottom:16px;display:none}
+.archived-banner.show{display:block}
+.room-note{font-family:var(--font-d);font-size:11px;color:var(--muted-2);margin-bottom:16px}
+.chat-title{font-family:var(--font-d);font-size:12px;letter-spacing:.08em;color:var(--muted);margin:20px 0 10px}
+.chat-list{margin-bottom:12px}
+.chat-msg{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:10px 12px;margin-bottom:8px}
+.chat-msg-head{display:flex;align-items:baseline;gap:8px;margin-bottom:4px}
+.chat-msg-name{font-weight:700;font-size:12px}
+.chat-msg-time{font-family:var(--font-d);font-size:10px;color:var(--muted-2)}
+.chat-msg-text{font-size:14px;line-height:1.5;word-wrap:break-word}
+.chat-msg-del{background:none;border:none;color:var(--muted-2);font-family:var(--font-d);font-size:10px;cursor:pointer;padding:0;margin-top:6px}
+.chat-composer{display:flex;gap:8px;margin-bottom:12px}
+.chat-composer input{flex:1;background:var(--surface-2);border:1px solid var(--border);border-radius:10px;
+color:var(--text);font-family:var(--font-b);font-size:14px;padding:12px;min-width:0}
+.chat-composer button{background:var(--green);border:none;color:#0a0a0a;border-radius:10px;padding:12px 16px;
+font-family:var(--font-d);font-size:12px;font-weight:700;cursor:pointer;flex-shrink:0}
+.btn-danger{background:transparent;border:1px solid rgba(255,90,90,.5);color:#ff8a8a;border-radius:10px;
+padding:10px 20px;font-family:var(--font-d);font-size:12px;cursor:pointer}
+@media(max-width:640px){
+  .club-hero:not(.has-banner),.post,.composer,.chat-msg{background:transparent;border:none;border-radius:0;
+  padding-left:0;padding-right:0}
+  .post,.chat-msg{border-bottom:1px solid var(--border);padding-bottom:14px}
+}
 /* posts */
 .post{background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:16px;
 margin-bottom:12px;animation:fadeUp .4s var(--ease)}
@@ -61,8 +86,9 @@ display:flex;align-items:center;justify-content:center;font-family:var(--font-d)
 </head>
 <body>
   <div class="wrap">
-    <a class="back" href="/groups.html">&larr; All clubs</a>
+    <a class="back" id="backLink" href="/groups.html">&larr; All clubs</a>
     <div id="hero"><div class="loading">Loading club…</div></div>
+    <div class="archived-banner" id="archivedBanner"></div>
     <div id="joinRow" style="margin-bottom:16px"></div>
     <button class="btn-post-toggle" id="btnPostToggle" style="display:none">Share something with the club…</button>
     <div class="composer" id="composer">
@@ -70,6 +96,19 @@ display:flex;align-items:center;justify-content:center;font-family:var(--font-d)
       <button id="btnPost">Post</button>
     </div>
     <div id="postList"></div>
+    <div id="chatSection" style="display:none">
+      <div class="chat-title" id="chatTitle">GROUP CHAT</div>
+      <div class="chat-list" id="chatList"></div>
+      <div class="chat-composer" id="chatComposer">
+        <input id="chatInput" maxlength="500" placeholder="Message the room…" aria-label="Message the room" />
+        <button id="btnChatSend" type="button">Send</button>
+      </div>
+      <div class="room-note" id="chatNote" style="display:none"></div>
+    </div>
+    <div id="roomAdminRow" style="margin-top:24px;display:none">
+      <button class="btn-danger" id="btnDeleteRoom" type="button">Delete this room</button>
+      <div class="room-note" id="deleteRoomStatus" style="margin-top:8px"></div>
+    </div>
   </div>
 <script>
 (function(){
@@ -77,12 +116,19 @@ const gid=new URLSearchParams(location.search).get('id');
 const hero=document.getElementById('hero'), joinRow=document.getElementById('joinRow'),
       postList=document.getElementById('postList'),
       btnToggle=document.getElementById('btnPostToggle'), composer=document.getElementById('composer');
-let isMember=false, clubData=null;
+let isMember=false, isOwner=false, isMod=false, isCohort=false, isArchived=false,
+    clubData=null, chatUnsub=null, lastChatSendMs=0;
 function esc(s){ const d=document.createElement('div'); d.textContent=s||''; return d.innerHTML; }
 function timeAgo(ts){ if(!ts) return ''; const ms=ts.toMillis?ts.toMillis():(ts.seconds*1000);
   const s=Math.floor((Date.now()-ms)/1000);
   if(s<60) return 'just now'; if(s<3600) return Math.floor(s/60)+'m ago';
   if(s<86400) return Math.floor(s/3600)+'h ago'; return Math.floor(s/86400)+'d ago'; }
+
+function renderHero(){
+  hero.innerHTML=`<div class="club-hero"><div class="club-hero-name">${esc(clubData.name)}</div>`+
+    (clubData.description?`<p>${esc(clubData.description)}</p>`:'')+
+    `<div class="club-hero-meta"><span>${clubData.memberCount||1} members</span><span>by ${esc(clubData.ownerName||'Operator')}</span></div></div>`;
+}
 
 async function init(){
   if(!gid){ hero.innerHTML='<div class="empty">No club selected.</div>'; return; }
@@ -90,21 +136,54 @@ async function init(){
     hero.innerHTML='<div class="empty">No connection.</div>'; return;
   }
   const db=firebase.firestore();
-  const doc=await db.collection('groups').doc(gid).get();
+  // COHORT ROOMS 2026-12-10: a cohort room is members-only, so a
+  // non-member's read is denied here. That denial is the private-room
+  // notice — never an error page, and never a leak of the room's name.
+  let doc;
+  try{
+    doc=await db.collection('groups').doc(gid).get();
+  }catch(e){
+    hero.innerHTML='<div class="empty">This is a private class room. Only enrolled students can see it.</div>';
+    return;
+  }
   if(!doc.exists){ hero.innerHTML='<div class="empty">Club not found.</div>'; return; }
   clubData=doc.data();
+  isCohort=clubData.type==='cohort';
+  isArchived=clubData.archived===true;
   document.title=clubData.name+' — Cameras Decoded';
-  hero.innerHTML=`<div class="club-hero"><div class="club-hero-name">${esc(clubData.name)}</div>`+
-    (clubData.description?`<p>${esc(clubData.description)}</p>`:'')+
-    `<div class="club-hero-meta"><span>${clubData.memberCount||1} members</span><span>by ${esc(clubData.ownerName||'Operator')}</span></div></div>`;
-  loadPartnerBanner();
+  if(isArchived){
+    const banner=document.getElementById('archivedBanner');
+    if(banner){
+      banner.textContent='This class has ended. The room is read-only — you can still read everything here.';
+      banner.classList.add('show');
+    }
+  }
 
   const u=firebase.auth().currentUser;
   if(u){
-    const m=await db.collection('groups').doc(gid).collection('members').doc(u.uid).get();
-    isMember=m.exists;
+    if(clubData.ownerUid===u.uid) isOwner=true;
+    try{
+      const m=await db.collection('groups').doc(gid).collection('members').doc(u.uid).get();
+      isMember=m.exists;
+      if(m.exists){
+        const role=(m.data()||{}).role;
+        if(role==='owner') isOwner=true;
+        if(role==='owner'||role==='mod') isMod=true;
+      }
+    }catch(e){ isMember=false; }
   }
-  renderJoin(); loadPosts();
+  // Cohort member counts come from the members list (the enroll
+  // transaction cannot bump memberCount — the group update rule only
+  // allows the owner — so the stored count would go stale).
+  if(isCohort && isMember){
+    try{
+      const ms=await db.collection('groups').doc(gid).collection('members').get();
+      clubData.memberCount=ms.size;
+    }catch(e){}
+  }
+  renderHero();
+  loadPartnerBanner();
+  renderJoin(); loadPosts(); loadChat();
 }
 
 /* Partner banner cover: branding.bannerUrl on the tenant record the
@@ -132,16 +211,38 @@ async function loadPartnerBanner(){
 
 function renderJoin(){
   const u=firebase.auth().currentUser;
+  // Cohort rooms are reached from the dashboard (instructor) or
+  // Settings (student), not from the clubs listing — point back there.
+  const back=document.getElementById('backLink');
+  if(back && isCohort){
+    back.textContent=isOwner?'← Back to dashboard':'← Back to Settings';
+    back.href=isOwner?'/instructor-dashboard.html':'/settings.html';
+  }
+  const adminRow=document.getElementById('roomAdminRow');
+  if(adminRow) adminRow.style.display=(isArchived && isOwner)?'block':'none';
   if(!u){ joinRow.innerHTML=''; return; }
-  joinRow.innerHTML=isMember
-    ? '<span class="btn-joined">Member</span>'
-    : '<button class="btn-join" id="btnJoin">Join Club</button>';
-  btnToggle.style.display=isMember?'block':'none';
+  // COHORT ROOMS 2026-12-10: no self-join for cohorts — membership
+  // comes only from enrollment (the member create rule enforces this
+  // server-side too; the button is hidden so nobody is invited to
+  // try). This branch also holds while the new rules are unpasted.
+  if(isCohort && !isMember){
+    joinRow.innerHTML='<span class="room-note">Private class room — invite only. Students join by enrolling with the instructor.</span>';
+  }else{
+    joinRow.innerHTML=isMember
+      ? '<span class="btn-joined">Member</span>'
+      : '<button class="btn-join" id="btnJoin">Join Club</button>';
+  }
+  btnToggle.textContent=isCohort?'Share something with the class…':'Share something with the club…';
+  btnToggle.style.display=(isMember && !isArchived)?'block':'none';
   const b=document.getElementById('btnJoin');
   if(b) b.onclick=joinClub;
 }
 
 async function joinClub(){
+  // Defense in depth: the cohort fence above hides the button, and
+  // the member create rule rejects a cohort self-join. Never join a
+  // cohort room from here.
+  if(clubData && clubData.type==='cohort') return;
   const u=firebase.auth().currentUser; if(!u) return;
   const db=firebase.firestore();
   try{
@@ -156,6 +257,12 @@ async function joinClub(){
 }
 
 async function loadPosts(){
+  // Cohort posts are members-only (rules). While the new rules are
+  // unpasted, the UI still hides them from non-members.
+  if(isCohort && !isMember){
+    postList.innerHTML='<div class="empty">This is a private class room. Only enrolled students can see the posts.</div>';
+    return;
+  }
   const db=firebase.firestore();
   try{
     const snap=await db.collection('groups').doc(gid).collection('posts')
@@ -177,7 +284,7 @@ async function loadPosts(){
 btnToggle.onclick=()=>composer.classList.toggle('open');
 document.getElementById('btnPost').onclick=async()=>{
   const text=document.getElementById('postText').value.trim();
-  if(!text||!isMember) return;
+  if(!text||!isMember||isArchived) return;
   const u=firebase.auth().currentUser; if(!u) return;
   const userName=(window.USER&&window.USER.name)||u.displayName||'Operator';
   const db=firebase.firestore();
@@ -186,21 +293,142 @@ document.getElementById('btnPost').onclick=async()=>{
       authorUid:u.uid, authorName:userName, text:text,
       createdAt:firebase.firestore.FieldValue.serverTimestamp()
     });
-    /* feed: club post (best-effort) */
-    try{
-      await db.collection('feedItems').add({
-        type:'club_post', actorUid:u.uid, actorName:userName,
-        actorAvatar:(window.USER && window.USER.avatar) || u.photoURL || null,
-        text:userName+' posted in '+clubData.name,
-        targetType:'group', targetId:gid,
-        createdAt:firebase.firestore.FieldValue.serverTimestamp(),
-        visibility:'public'
-      });
-    }catch(e){}
+    /* feed: club post (best-effort) — COHORT ROOMS 2026-12-10: never
+       cross-post a cohort post. The feedItems write is public, so
+       cross-posting would surface a private class room's activity
+       outside the room no matter what the group rules say. */
+    if(clubData.type!=='cohort'){
+      try{
+        await db.collection('feedItems').add({
+          type:'club_post', actorUid:u.uid, actorName:userName,
+          actorAvatar:(window.USER && window.USER.avatar) || u.photoURL || null,
+          text:userName+' posted in '+clubData.name,
+          targetType:'group', targetId:gid,
+          createdAt:firebase.firestore.FieldValue.serverTimestamp(),
+          visibility:'public'
+        });
+      }catch(e){}
+    }
     document.getElementById('postText').value='';
     composer.classList.remove('open');
     loadPosts();
   }catch(e){}
+};
+
+/* ---- Room chat (COHORT ROOMS 2026-12-10) ----
+   messages subcollection under the group. Members-only read/write
+   (rules); live via onSnapshot. Send throttle: one message per 3s,
+   client-side — the rules cap length (500) and authorship, and the
+   instructor (owner/mod) can delete any message. */
+function loadChat(){
+  const section=document.getElementById('chatSection');
+  if(!section) return;
+  if(!isMember){ section.style.display='none'; return; }
+  section.style.display='block';
+  const title=document.getElementById('chatTitle');
+  if(title) title.textContent=isCohort?'CLASS CHAT':'GROUP CHAT';
+  const composerEl=document.getElementById('chatComposer');
+  const note=document.getElementById('chatNote');
+  if(isArchived){
+    if(composerEl) composerEl.style.display='none';
+    if(note){ note.style.display='block'; note.textContent='Chat is closed — this class has ended.'; }
+  }
+  const db=firebase.firestore();
+  const list=document.getElementById('chatList');
+  try{
+    chatUnsub=db.collection('groups').doc(gid).collection('messages')
+      .orderBy('createdAt','desc').limit(50).onSnapshot(function(snap){
+        renderChat(snap);
+      }, function(){
+        list.innerHTML='<div class="empty">Could not load chat.</div>';
+      });
+  }catch(e){ list.innerHTML='<div class="empty">Could not load chat.</div>'; }
+}
+function renderChat(snap){
+  const list=document.getElementById('chatList');
+  if(!list) return;
+  if(snap.empty){
+    list.innerHTML='<div class="empty">No messages yet. Say hello to the room.</div>';
+    return;
+  }
+  const docs=[]; snap.forEach(function(doc){ docs.push(doc); });
+  docs.reverse();
+  const u=firebase.auth().currentUser;
+  list.innerHTML='';
+  docs.forEach(function(doc){
+    const d=doc.data();
+    const el=document.createElement('div'); el.className='chat-msg';
+    const canDelete=u && (d.authorUid===u.uid || isOwner || isMod);
+    el.innerHTML=`<div class="chat-msg-head"><div class="chat-msg-name">${esc(d.authorName||'Operator')}</div>`+
+      `<div class="chat-msg-time">${timeAgo(d.createdAt)}</div></div>`+
+      `<div class="chat-msg-text">${esc(d.text||'')}</div>`+
+      (canDelete?`<button class="chat-msg-del" type="button">Delete</button>`:'');
+    if(canDelete){
+      el.querySelector('.chat-msg-del').onclick=function(){ deleteChatMessage(doc.id, el); };
+    }
+    list.appendChild(el);
+  });
+}
+async function deleteChatMessage(messageId, el){
+  const db=firebase.firestore();
+  try{
+    await db.collection('groups').doc(gid).collection('messages').doc(messageId).delete();
+    if(el) el.remove();
+  }catch(e){}
+}
+document.getElementById('btnChatSend').onclick=async()=>{
+  const input=document.getElementById('chatInput');
+  const text=input.value.trim();
+  if(!text||!isMember||isArchived) return;
+  const now=Date.now();
+  if(now-lastChatSendMs<3000) return; // 3s send throttle (abuse guard)
+  const u=firebase.auth().currentUser; if(!u) return;
+  const userName=(window.USER&&window.USER.name)||u.displayName||'Operator';
+  lastChatSendMs=now;
+  const db=firebase.firestore();
+  try{
+    await db.collection('groups').doc(gid).collection('messages').add({
+      authorUid:u.uid, authorName:userName, text:text.slice(0,500),
+      createdAt:firebase.firestore.FieldValue.serverTimestamp()
+    });
+    input.value='';
+  }catch(e){}
+};
+
+/* ---- Delete an archived room (COHORT ROOMS 2026-12-10) ----
+   Owner-only, archived rooms only. Firestore client deletes do not
+   cascade, so the subcollections are deleted first (paged, 100 at a
+   time) and the group doc last — otherwise a later dashboard visit
+   would re-create the group and the old members/posts/messages would
+   come back with it. */
+async function deleteSubcollection(sub){
+  const db=firebase.firestore();
+  for(let page=0; page<10; page++){
+    const snap=await db.collection('groups').doc(gid).collection(sub).limit(100).get();
+    if(snap.empty) return;
+    const batch=db.batch();
+    snap.forEach(function(doc){ batch.delete(doc.ref); });
+    await batch.commit();
+    if(snap.size<100) return;
+  }
+}
+document.getElementById('btnDeleteRoom').onclick=async()=>{
+  if(!isOwner||!isArchived) return;
+  if(!confirm('Delete this room for good? The posts and chat messages go with it. Students keep their accounts.')) return;
+  const btn=document.getElementById('btnDeleteRoom');
+  const status=document.getElementById('deleteRoomStatus');
+  btn.disabled=true; btn.textContent='Deleting…';
+  const db=firebase.firestore();
+  try{
+    await deleteSubcollection('members');
+    await deleteSubcollection('posts');
+    await deleteSubcollection('messages');
+    await db.collection('groups').doc(gid).delete();
+    location.href='/instructor-dashboard.html';
+  }catch(e){
+    btn.disabled=false; btn.textContent='Delete this room';
+    if(status) status.textContent='Could not delete the room. Try again.';
+  }
 };
 
 function boot(){
