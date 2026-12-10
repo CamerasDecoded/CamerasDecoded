@@ -376,6 +376,14 @@
     .invite-actions { display:flex; flex-wrap:wrap; gap:8px; }
     .invite-actions .load-more-btn { margin:0; }
 
+    /* Class end controls (inside #inviteSection, under the invite actions) */
+    .class-end { border-top:1px solid rgba(255,255,255,0.06); margin-top:16px; padding-top:14px; }
+    .class-end input[type="date"] {
+      background:transparent; border:1px solid var(--green); color:var(--green);
+      padding:8px 12px; border-radius:6px; font-family:'Space Mono',monospace; font-size:13px; color-scheme:dark;
+    }
+    .class-end input[type="date"]:disabled, .load-more-btn:disabled { opacity:0.5; }
+
     #toast-container {
       position:fixed; top:20px; left:50%; transform:translateX(-50%); z-index:9999;
       display:flex; flex-direction:column; gap:10px; align-items:center; pointer-events:none;
@@ -475,6 +483,18 @@
         <button class="load-more-btn" id="copyInviteBtn" type="button">Copy link</button>
         <button class="load-more-btn" id="rotateInviteBtn" type="button">Rotate code</button>
         <button class="load-more-btn" id="toggleInviteBtn" type="button">Pause invites</button>
+      </div>
+
+      <!-- CLASS END -->
+      <div class="class-end">
+        <h3>Class end</h3>
+        <p class="invite-note" id="classEndStatus">No class end set — students stay enrolled until you end the class.</p>
+        <div class="invite-actions">
+          <input type="date" id="classEndDate" aria-label="Class end date">
+          <button class="load-more-btn" id="setClassEndBtn" type="button">Set end date</button>
+          <button class="load-more-btn" id="endClassNowBtn" type="button">End class now</button>
+          <button class="load-more-btn" id="clearClassEndBtn" type="button" style="display:none;">Clear</button>
+        </div>
       </div>
     </div>
 
@@ -878,6 +898,115 @@
       });
     }
 
+    // ===== CLASS END (cohort-end enforcement) =====
+    // classEndsAt (Timestamp | null) on the instructor's own users/{uid}
+    // doc. Null = no end scheduled. The nightly sweep removes students
+    // 24h after the end; until then they keep access.
+    let classEndState = { endsAt: null, uid: null, wired: false, saving: false };
+    function classEndDateMs(ts) {
+      if (!ts) return null;
+      if (typeof ts.toDate === 'function') { try { return ts.toDate().getTime(); } catch (e) { return null; } }
+      if (typeof ts.seconds === 'number') return ts.seconds * 1000;
+      if (typeof ts === 'number') return ts;
+      var ms = Date.parse(ts);
+      return isNaN(ms) ? null : ms;
+    }
+    function fmtChicago(ms) {
+      return new Date(ms).toLocaleDateString('en-US', { timeZone: 'America/Chicago', year: 'numeric', month: 'long', day: 'numeric' });
+    }
+    function renderClassEnd() {
+      var statusEl = document.getElementById('classEndStatus');
+      var clearBtn = document.getElementById('clearClassEndBtn');
+      var dateInput = document.getElementById('classEndDate');
+      var endMs = classEndState.endsAt;
+      if (clearBtn) clearBtn.style.display = endMs ? '' : 'none';
+      if (dateInput && endMs) {
+        // Pre-fill the picker with the current end date (Chicago date).
+        var parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(endMs));
+        var y = '', m = '', d = '';
+        parts.forEach(function (p) { if (p.type === 'year') y = p.value; if (p.type === 'month') m = p.value; if (p.type === 'day') d = p.value; });
+        if (y && m && d) dateInput.value = y + '-' + m + '-' + d;
+      } else if (dateInput) {
+        // No end set (e.g. just cleared): empty the picker so a stale
+        // date cannot be re-set by accident.
+        dateInput.value = '';
+      }
+      if (!statusEl) return;
+      if (!endMs) {
+        statusEl.textContent = 'No class end set — students stay enrolled until you end the class.';
+        return;
+      }
+      var graceMs = endMs + 24 * 60 * 60 * 1000;
+      var endStr = fmtChicago(endMs);
+      var graceStr = fmtChicago(graceMs);
+      if (Date.now() >= endMs) {
+        statusEl.textContent = 'Class ended ' + endStr + '. Students keep access until ' + graceStr + ', then they\'re removed.';
+      } else {
+        statusEl.textContent = 'Class ends ' + endStr + '. Students keep access until ' + graceStr + '.';
+      }
+    }
+    function setClassEndBusy(busy) {
+      classEndState.saving = busy;
+      ['setClassEndBtn', 'endClassNowBtn', 'clearClassEndBtn'].forEach(function (id) {
+        var b = document.getElementById(id);
+        if (b) b.disabled = busy;
+      });
+      var di = document.getElementById('classEndDate');
+      if (di) di.disabled = busy;
+    }
+    async function saveClassEnd(value, localMs) {
+      if (!classEndState.uid) return false;
+      setClassEndBusy(true);
+      try {
+        await db.collection('users').doc(classEndState.uid).update({
+          classEndsAt: value,
+          updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+        });
+        classEndState.endsAt = localMs;
+        if (instructorData) instructorData.classEndsAt = value;
+        renderClassEnd();
+        return true;
+      } catch (err) {
+        console.error('Class end update failed:', err);
+        cdToast('Could not save the class end. The new access rules may not be live yet — try again after they are pasted.', 'error');
+        return false;
+      } finally {
+        setClassEndBusy(false);
+      }
+    }
+    function initClassEnd(instructorUid) {
+      classEndState.uid = instructorUid;
+      var d = instructorData || {};
+      classEndState.endsAt = classEndDateMs(d.classEndsAt);
+      renderClassEnd();
+      if (classEndState.wired) return;
+      classEndState.wired = true;
+      var setBtn = document.getElementById('setClassEndBtn');
+      if (setBtn) setBtn.addEventListener('click', async function () {
+        var input = document.getElementById('classEndDate');
+        var raw = input ? input.value : '';
+        if (!raw) { cdToast('Pick a date first.', 'error'); return; }
+        var parts = raw.split('-');
+        var y = parseInt(parts[0], 10), m = parseInt(parts[1], 10), day = parseInt(parts[2], 10);
+        if (!y || !m || !day) { cdToast('Pick a valid date.', 'error'); return; }
+        var endMs = new Date(y, m - 1, day, 23, 59, 59).getTime();
+        var ok = await saveClassEnd(firebase.firestore.Timestamp.fromDate(new Date(endMs)), endMs);
+        if (ok) cdToast('Class end set for ' + fmtChicago(endMs) + '.');
+      });
+      var nowBtn = document.getElementById('endClassNowBtn');
+      if (nowBtn) nowBtn.addEventListener('click', async function () {
+        if (!confirm('End the class now? Students keep access for 24 hours, then they are removed.')) return;
+        var ok = await saveClassEnd(firebase.firestore.FieldValue.serverTimestamp(), Date.now());
+        if (ok) cdToast('Class ended. Students keep access for 24 hours.');
+      });
+      var clearBtn = document.getElementById('clearClassEndBtn');
+      if (clearBtn) clearBtn.addEventListener('click', async function () {
+        if (!confirm('Clear the class end date? Students stay enrolled until you end the class.')) return;
+        var ok = await saveClassEnd(null, null);
+        if (ok) cdToast('Class end cleared.');
+      });
+    }
+
     // ================================================================
     // AUTH + RENDER — HARDENED WITH DEBUG LOGGING
     // ================================================================
@@ -958,6 +1087,9 @@
 
         // Invite link controls (mint on first load when none exists)
         initInviteLink(user.uid);
+
+        // Class end controls
+        initClassEnd(user.uid);
 
       } catch (err) {
         console.error('🔥 Auth check error:', err);
