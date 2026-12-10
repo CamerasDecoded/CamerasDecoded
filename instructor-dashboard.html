@@ -59,6 +59,18 @@
     a { text-decoration: none; color: inherit; }
     h1, h2, h3, .mono { font-family: 'Space Mono', monospace; }
 
+    /* BODY-LAYOUT GUARD (2026-12-10): design-system.css loads later
+       via master-loader and forces body{display:flex;justify-content:center}.
+       Without this, a child wider than the viewport — the 8-column
+       students table (Progress / Badges / Last active) — grows
+       .main-content past the viewport and the flex centering clips
+       BOTH side edges (measured: main 593px at x=-100 on a 393px
+       phone, header and table cut off on the left). display:block
+       keeps main at viewport width; the table scrolls inside its
+       own overflow-x:auto wrap. Same guard as darkroom.css /
+       field-manual / operator-dashboard.css. */
+    body{display:block !important;justify-content:normal !important;align-items:normal !important;padding:0 !important}
+
     #particles {
       position: fixed;
       top: 0;
@@ -459,12 +471,12 @@
         <div class="label">Total Students</div>
       </div>
       <div class="stat-card" style="background-image:url('images/stats/stat-snapshots.jpg');">
-        <div class="number" id="statCourses">0</div>
-        <div class="label">Active Courses</div>
+        <div class="number" id="statActive">0</div>
+        <div class="label">Active Students</div>
       </div>
       <div class="stat-card" style="background-image:url('images/stats/stat-other.jpg');">
-        <div class="number" id="statAssignments">0</div>
-        <div class="label">Assignments Graded</div>
+        <div class="number" id="statPoints">0</div>
+        <div class="label">Total XP</div>
       </div>
       <div class="stat-card" style="background-image:url('images/stats/stat-community.jpg');">
         <div class="number" id="statEngagement">0%</div>
@@ -484,9 +496,9 @@
         <div class="card-sub" id="topPerformerScore">0 pts</div>
       </div>
       <div class="bento-card">
-        <div class="card-title"><i class="fas fa-book-open"></i> Most Popular Course</div>
-        <div class="card-value" id="topCourse">—</div>
-        <div class="card-sub" id="topCourseEnrollees">0 enrollees</div>
+        <div class="card-title"><i class="fas fa-book-open"></i> Badges Earned</div>
+        <div class="card-value" id="badgesTotal">—</div>
+        <div class="card-sub" id="badgesSub">0 students earned a badge</div>
       </div>
       <div class="bento-card span-2">
         <div class="card-title"><i class="fas fa-robot"></i> AI Tool Usage (students)</div>
@@ -494,7 +506,7 @@
           <div class="ai-item" style="font-size:13px; color:var(--text-muted); display:flex; justify-content:space-between; padding:4px 0; border-bottom:1px solid rgba(255,255,255,0.04);"><span>Prompt</span> <strong id="aiPrompt">0</strong></div>
           <div class="ai-item" style="font-size:13px; color:var(--text-muted); display:flex; justify-content:space-between; padding:4px 0; border-bottom:1px solid rgba(255,255,255,0.04);"><span>Snapshot</span> <strong id="aiSnapshot">0</strong></div>
           <div class="ai-item" style="font-size:13px; color:var(--text-muted); display:flex; justify-content:space-between; padding:4px 0; border-bottom:1px solid rgba(255,255,255,0.04);"><span>Ideas</span> <strong id="aiIdeas">0</strong></div>
-          <div class="ai-item" style="font-size:13px; color:var(--text-muted); display:flex; justify-content:space-between; padding:4px 0; border-bottom:1px solid rgba(255,255,255,0.04);"><span>Critique</span> <strong id="aiCritique">0</strong></div>
+          <div class="ai-item" style="font-size:13px; color:var(--text-muted); display:flex; justify-content:space-between; padding:4px 0; border-bottom:1px solid rgba(255,255,255,0.04);"><span>Total</span> <strong id="aiTotal">0</strong></div>
         </div>
       </div>
     </div>
@@ -543,9 +555,9 @@
       <div style="overflow-x:auto;">
         <table>
           <thead>
-            <tr><th>Student</th><th>Enrolled</th><th>Via</th><th>Status</th><th>Action</th></tr>
+            <tr><th>Student</th><th>Enrolled</th><th>Via</th><th>Status</th><th>Progress</th><th>Badges</th><th>Last active</th><th>Action</th></tr>
           </thead>
-          <tbody id="studentsTableBody"><tr><td colspan="5" style="text-align:center; padding:20px;">Loading students...</td></tr></tbody>
+          <tbody id="studentsTableBody"><tr><td colspan="8" style="text-align:center; padding:20px;">Loading students...</td></tr></tbody>
         </table>
         <div id="loadMoreContainer"></div>
       </div>
@@ -645,7 +657,13 @@
     }
 
     // ===== CACHE =====
-    const CACHE_KEY = 'instructorStatsCache';
+    // V2: the old key cached the FULL student users docs (including
+    // email) from the pre-roster stats fetch. That fetch is gone —
+    // the V2 cache holds only the derived stats object (counts and
+    // names, no student rows, no email). Remove the old key on boot
+    // so a stale copy with student emails never renders again.
+    const CACHE_KEY = 'instructorStatsCacheV2';
+    try { localStorage.removeItem('instructorStatsCache'); } catch (e) {}
     const CACHE_TTL = 15 * 60 * 1000;
 
     function getCache() {
@@ -663,78 +681,101 @@
     }
 
     // ================================================================
-    // COMPUTE INSTRUCTOR STATS
+    // ROSTER SUMMARY — the instructor-visible progress source.
+    // The nightly job (tools/instructor-roster-sync, 01:05 CST)
+    // writes ONE doc per instructor: instructorRosters/{uid} with
+    // name + progress + badges + last active ONLY — no email, no
+    // tier/payment info, no per-student AI detail (class total
+    // only). The dashboard reads THAT doc, never the students'
+    // private users docs: no rule can grant an instructor a safe
+    // read of a student users doc (rules cannot field-filter), so
+    // the old full-users-snapshot fetch is gone for good.
+    //
+    // The doc is fetched once per page load and shared by the stats
+    // strip and the students table. Until the first job run (or
+    // until the roster rules are pasted) the doc does not exist or
+    // is unreadable: stats show zeros + a plain "summary pending"
+    // note, the table's progress cells show "—" — never an error
+    // toast, never a fallback read of student users docs.
     // ================================================================
-    function computeInstructorStats(usersSnap, instructorId) {
-      let totalStudents = 0;
-      let totalPoints = 0;
-      let totalModules = 0;
-      let completedAssignments = 0;
-      const aiUsage = { prompt: 0, snapshot: 0, ideas: 0, critique: 0 };
-      const today = new Date(); today.setHours(0,0,0,0);
-      let activeToday = 0;
-      let topPerformer = { name: null, points: 0 };
-      let courseEnrollees = {};
+    let rosterSummary = null;
+    let rosterSummaryUid = null;
+    let rosterSummaryPromise = null;
 
-      usersSnap.forEach(doc => {
-        const u = doc.data();
-        if (u.instructorId !== instructorId) return;
+    function loadRosterSummary(instructorId, force) {
+      if (!instructorId) return Promise.resolve(null);
+      if (rosterSummary && rosterSummaryUid === instructorId && !force) return Promise.resolve(rosterSummary);
+      if (rosterSummaryPromise && rosterSummaryUid === instructorId && !force) return rosterSummaryPromise;
+      rosterSummaryUid = instructorId;
+      rosterSummaryPromise = db.collection('instructorRosters').doc(instructorId).get()
+        .then(function (snap) {
+          rosterSummary = snap.exists ? (snap.data() || null) : null;
+          return rosterSummary;
+        })
+        .catch(function (err) {
+          // Rules not pasted yet, or the job has not run: not an
+          // error state — the page degrades to zeros + pending note.
+          // Clear the promise so a later Refresh retries the read.
+          console.warn('Roster summary unavailable:', err && err.code ? err.code : err);
+          rosterSummary = null;
+          rosterSummaryPromise = null;
+          return null;
+        });
+      return rosterSummaryPromise;
+    }
 
-        totalStudents++;
-        totalPoints += u.points || u.totalPoints || 0;
-        totalModules += u.modulesCompleted || u.completedModules || 0;
-        completedAssignments += u.assignmentsGraded || 0;
-
-        if (u.lastActive) {
-          const last = u.lastActive.toDate ? u.lastActive.toDate() : new Date(u.lastActive);
-          if (last >= today) activeToday++;
-        }
-
-        const usage = u.aiUsage || u.ai_usage || {};
-        aiUsage.prompt += usage.prompt || 0;
-        aiUsage.snapshot += usage.snapshot || 0;
-        aiUsage.ideas += usage.ideas || 0;
-        aiUsage.critique += usage.critique || 0;
-
-        const pts = u.points || u.totalPoints || 0;
-        if (pts > topPerformer.points) {
-          topPerformer.points = pts;
-          topPerformer.name = u.displayName || u.username || doc.id;
-        }
-
-        if (u.courses && Array.isArray(u.courses)) {
-          u.courses.forEach(c => {
-            courseEnrollees[c] = (courseEnrollees[c] || 0) + 1;
-          });
-        }
-      });
-
-      const avgEngagement = totalStudents > 0 ? Math.round((activeToday / totalStudents) * 100) : 0;
-
-      let topCourse = { name: null, count: 0 };
-      for (const [courseId, count] of Object.entries(courseEnrollees)) {
-        if (count > topCourse.count) {
-          topCourse.count = count;
-          topCourse.name = courseId;
-        }
+    function rosterEntryFor(studentUid) {
+      if (!rosterSummary || !Array.isArray(rosterSummary.students)) return null;
+      for (var i = 0; i < rosterSummary.students.length; i++) {
+        if (rosterSummary.students[i].studentUid === studentUid) return rosterSummary.students[i];
       }
+      return null;
+    }
 
+    function rosterProgressText(entry) {
+      if (!entry) return '—';
+      var lessons = (entry.lessonsCompleted || 0) + (entry.chaptersCompleted || 0) + (entry.cameraSelectLessons || 0);
+      return (entry.points || 0) + ' pts · ' + lessons + ' lessons';
+    }
+
+    function num(v) { var n = Number(v); return Number.isFinite(n) ? n : 0; }
+
+    function zeroStats() {
       return {
-        totalStudents,
-        totalCourses: Object.keys(courseEnrollees).length,
-        assignmentsGraded: completedAssignments,
-        avgEngagement,
-        aiUsage,
-        topPerformer,
-        topCourse,
-        students: usersSnap.docs
-          .filter(doc => doc.data().instructorId === instructorId)
-          .map(doc => ({ id: doc.id, ...doc.data() }))
+        totalStudents: 0, activeStudents: 0, totalPoints: 0, avgEngagement: 0,
+        aiUsage: { prompt: 0, snapshot: 0, ideas: 0, total: 0 },
+        topPerformer: { name: null, points: 0 },
+        badges: { total: 0, studentsWithBadges: 0 },
+        timestamp: Date.now()
       };
     }
 
+    // Stats object, derived from the roster doc only. Same shape
+    // displayStats renders; nothing here holds a student users doc.
+    function computeRosterStats(roster) {
+      var totals = (roster && roster.totals) || {};
+      var ai = totals.aiUsage || {};
+      var top = (roster && roster.topPerformer) || {};
+      return {
+        totalStudents: num(roster && roster.totalStudents),
+        activeStudents: num(roster && roster.activeStudents),
+        totalPoints: num(totals.points),
+        avgEngagement: num(roster && roster.avgEngagement),
+        aiUsage: { prompt: num(ai.prompt), snapshot: num(ai.snapshot), ideas: num(ai.ideas), total: num(ai.total) },
+        topPerformer: { name: top.name || null, points: num(top.points) },
+        badges: { total: num(totals.badges), studentsWithBadges: num(roster && roster.studentsWithBadges) },
+        timestamp: Date.now()
+      };
+    }
+
+    function setRosterPendingNote(show) {
+      var el = document.getElementById('lastUpdatedLabel');
+      if (!el) return;
+      if (show) el.textContent = 'Roster summary pending — updates nightly.';
+    }
+
     // ================================================================
-    // LOAD STATS
+    // LOAD STATS — from the roster summary doc, never users.
     // ================================================================
     async function loadStats(forceRefresh = false, instructorId) {
       if (!forceRefresh) {
@@ -747,33 +788,38 @@
         }
       }
 
-      console.log('🔄 Fetching fresh instructor stats...');
-      cdToast('Refreshing stats...', 'success');
       try {
-        const usersSnap = await db.collection('users').get();
-        const stats = computeInstructorStats(usersSnap, instructorId);
+        const roster = await loadRosterSummary(instructorId, forceRefresh);
+        if (!roster) {
+          displayStats(zeroStats());
+          setRosterPendingNote(true);
+          return;
+        }
+        const stats = computeRosterStats(roster);
         stats.timestamp = Date.now();
         setCache(stats);
         displayStats(stats);
         updateLastUpdated(stats.timestamp);
         // The students table loads independently (instructorLinks)
-        // in the auth flow — not from the users-doc stats fetch.
+        // in the auth flow — its progress cells read the same
+        // in-memory roster summary via rosterEntryFor().
       } catch (err) {
-        console.error('Error loading instructor stats:', err);
-        cdToast('Failed to load stats: ' + err.message, 'error');
+        console.warn('Error loading instructor stats:', err);
+        displayStats(zeroStats());
+        setRosterPendingNote(true);
       }
     }
 
     function displayStats(stats) {
       animateNumber(document.getElementById('statStudents'), stats.totalStudents);
-      animateNumber(document.getElementById('statCourses'), stats.totalCourses);
-      animateNumber(document.getElementById('statAssignments'), stats.assignmentsGraded);
+      animateNumber(document.getElementById('statActive'), stats.activeStudents);
+      animateNumber(document.getElementById('statPoints'), stats.totalPoints);
       document.getElementById('statEngagement').textContent = stats.avgEngagement + '%';
 
       document.getElementById('aiPrompt').textContent = stats.aiUsage.prompt;
       document.getElementById('aiSnapshot').textContent = stats.aiUsage.snapshot;
       document.getElementById('aiIdeas').textContent = stats.aiUsage.ideas;
-      document.getElementById('aiCritique').textContent = stats.aiUsage.critique;
+      document.getElementById('aiTotal').textContent = stats.aiUsage.total;
 
       if (stats.topPerformer.name) {
         document.getElementById('topPerformer').textContent = stats.topPerformer.name;
@@ -783,13 +829,15 @@
         document.getElementById('topPerformerScore').textContent = '0 pts';
       }
 
-      if (stats.topCourse.name) {
-        document.getElementById('topCourse').textContent = stats.topCourse.name;
-        document.getElementById('topCourseEnrollees').textContent = stats.topCourse.count + ' enrollees';
-      } else {
-        document.getElementById('topCourse').textContent = '—';
-        document.getElementById('topCourseEnrollees').textContent = '0 enrollees';
-      }
+      // Badges Earned replaces Most Popular Course: no `courses` data
+      // exists anywhere in the codebase (no writer), so a top course
+      // cannot be sourced — badge totals come from the roster doc.
+      var badgeTotal = (stats.badges && stats.badges.total) || 0;
+      var badgeStudents = (stats.badges && stats.badges.studentsWithBadges) || 0;
+      document.getElementById('badgesTotal').textContent = badgeTotal > 0 ? String(badgeTotal) : '—';
+      document.getElementById('badgesSub').textContent = badgeStudents === 1
+        ? '1 student earned a badge'
+        : badgeStudents + ' students earned a badge';
 
       // Recent activity renders from real enrollment records —
       // see loadRecentActivity(). No placeholder copy lives here.
@@ -806,10 +854,13 @@
     // ================================================================
     // STUDENTS TABLE — sourced from instructorLinks (the enrollment
     // record of truth) + publicProfiles for display names. The
-    // instructor can read both under the current rules; student
-    // users docs (email / points / progress) are NOT readable by
-    // the instructor, so those columns are intentionally absent —
-    // restoring them needs a rules/access decision.
+    // instructor can read both under the current rules. Progress,
+    // badges, and last active come from the in-memory roster
+    // summary (instructorRosters/{uid}, written nightly by the
+    // server job) — student users docs are NEVER read here, and
+    // those columns show "—" until the first job run. A student
+    // removed from the table leaves it immediately; the roster
+    // summary drops them at the next nightly run.
     // ================================================================
     let lastDoc = null;
 
@@ -850,9 +901,12 @@
     async function loadStudentsTable(forceReset = false, instructorId) {
       instructorId = instructorId || (currentUser && currentUser.uid) || null;
       if (!instructorId) return;
+      // Roster progress for the table cells (one doc read, shared
+      // with the stats strip). Missing doc -> "—" cells, not an error.
+      try { await loadRosterSummary(instructorId); } catch (e) {}
       if (forceReset) {
         lastDoc = null;
-        document.getElementById('studentsTableBody').innerHTML = '<tr><td colspan="5" style="text-align:center;padding:20px;">Loading students...</td></tr>';
+        document.getElementById('studentsTableBody').innerHTML = '<tr><td colspan="8" style="text-align:center;padding:20px;">Loading students...</td></tr>';
         document.getElementById('loadMoreContainer').innerHTML = '';
       }
 
@@ -868,7 +922,7 @@
         const tbody = document.getElementById('studentsTableBody');
 
         if (snapshot.empty && !lastDoc) {
-          tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:20px;">No students enrolled yet — share your invite link above to add your first student.</td></tr>';
+          tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:20px;">No students enrolled yet — share your invite link above to add your first student.</td></tr>';
           return;
         }
 
@@ -886,6 +940,7 @@
           const l = doc.data();
           const sid = l.studentUid;
           const name = names[sid] || sid.slice(0, 8);
+          const entry = rosterEntryFor(sid);
           const row = document.createElement('tr');
           row.dataset.studentUid = sid;
           const td = function (text) { var c = document.createElement('td'); c.textContent = text; return c; };
@@ -893,6 +948,9 @@
           row.appendChild(td(fmtEnrolledDate(l.enrolledAt)));
           row.appendChild(td(viaLabel(l.via)));
           row.appendChild(td(statusLabel(l.status)));
+          row.appendChild(td(rosterProgressText(entry)));
+          row.appendChild(td(entry ? String(entry.badgeCount || 0) : '—'));
+          row.appendChild(td(entry && entry.lastActiveMs ? fmtEnrolledDate(entry.lastActiveMs) : '—'));
           const action = document.createElement('td');
           const btn = document.createElement('button');
           btn.type = 'button';
