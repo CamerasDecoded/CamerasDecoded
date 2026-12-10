@@ -1,0 +1,57 @@
+name: Instructor roster sync
+
+# Nightly instructor progress summaries: reads each linked student's
+# private progress records server-side and writes ONE summary doc per
+# instructor — name + progress + badges + last active only, NO email.
+# The instructor dashboard reads that summary, never the students'
+# private accounts (rules cannot field-filter reads, so no rule can
+# grant an instructor a safe read of a student users doc).
+#
+# Service-account pattern mirrors cohort-close.yml / arena-close.yml exactly:
+#   1. Firebase console → Project settings → Service accounts →
+#      "Generate new private key" (JSON).
+#   2. GitHub repo → Settings → Secrets and variables → Actions →
+#      repo secret named FIREBASE_SERVICE_ACCOUNT, whole JSON pasted.
+# No secrets in chat, no secrets committed.
+#
+# Cadence: once daily UTC.
+#   07:05 (01:05 CST / 02:05 CDT) — AFTER the cohort closer (00:05 CST),
+#            which deletes the very links this job reads. The closer
+#            runs first; this job reads the post-close links, so a
+#            class ended overnight is already gone from the roster.
+# The sync is the SINGLE WRITER for instructorRosters docs. Clients
+# can read only their own summary (rules in the canonical file);
+# client writes are denied outright.
+#
+# Schema + verified progress sources: tools/instructor-roster-sync/roster-logic.js
+# (header comment). Fields with no writer anywhere in the codebase
+# (modulesCompleted, courses, assignmentsGraded, bare `points`,
+# badgesEarned) are NOT in the summary — the job never invents them.
+
+on:
+  schedule:
+    - cron: '5 7 * * *'
+  workflow_dispatch:
+
+# Serialize with every other roster-sync execution: the sync stays the
+# single writer for instructorRosters state even under dense triggers.
+concurrency:
+  group: instructor-roster-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install firebase-admin
+        run: npm install
+        working-directory: tools/instructor-roster-sync
+      - name: Run the roster sync
+        run: node sync.js
+        working-directory: tools/instructor-roster-sync
+        env:
+          SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
