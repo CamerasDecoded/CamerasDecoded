@@ -6,7 +6,7 @@
   <title>Instructor Dashboard — Cameras Decoded</title>
 
   <!-- ===== MASTER LOADER ===== -->
-  <script src="/scripts/master-loader.js?v=20261209a"></script>
+  <script src="/scripts/master-loader.js?v=20261210a"></script>
 
   <!-- ===== FIREBASE SDKs ===== -->
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
@@ -510,6 +510,15 @@
         <button class="load-more-btn" id="copyInviteBtn" type="button">Copy link</button>
         <button class="load-more-btn" id="rotateInviteBtn" type="button">Rotate code</button>
         <button class="load-more-btn" id="toggleInviteBtn" type="button">Pause invites</button>
+      </div>
+
+      <!-- CLASS ROOM (COHORT ROOMS 2026-12-10) -->
+      <div class="class-end">
+        <h3>Class room</h3>
+        <p class="invite-note">Your students join this room automatically when they enroll — posts and chat, just for your class.</p>
+        <div class="invite-actions">
+          <a class="load-more-btn" id="openRoomBtn" href="#" style="text-decoration:none;text-align:center;">Open class room</a>
+        </div>
       </div>
 
       <!-- CLASS END -->
@@ -1094,6 +1103,23 @@
       });
     }
 
+    // ===== CLASS ROOM (COHORT ROOMS 2026-12-10) =====
+    // One private room per instructor, created on first dashboard
+    // load (ensureCohortGroup mirrors mintInviteCode). The link
+    // points at the deterministic room id, so it is set immediately
+    // and stays right even before the room exists.
+    function initCohortRoom(instructorUid) {
+      var btn = document.getElementById('openRoomBtn');
+      if (btn) btn.href = '/group.html?id=' + encodeURIComponent('cohort_' + instructorUid);
+      waitForInstructorLinks(function (links) {
+        if (!links) return;
+        links.ensureCohortGroup(instructorUid).then(function (gid) {
+          if (!gid) return;
+          if (btn) btn.href = '/group.html?id=' + encodeURIComponent(gid);
+        }).catch(function () {});
+      });
+    }
+
     // ===== CLASS END (cohort-end enforcement) =====
     // classEndsAt (Timestamp | null) on the instructor's own users/{uid}
     // doc. Null = no end scheduled. The nightly sweep removes students
@@ -1187,7 +1213,12 @@
         if (!y || !m || !day) { cdToast('Pick a valid date.', 'error'); return; }
         var endMs = new Date(y, m - 1, day, 23, 59, 59).getTime();
         var ok = await saveClassEnd(firebase.firestore.Timestamp.fromDate(new Date(endMs)), endMs);
-        if (ok) cdToast('Class end set for ' + fmtChicago(endMs) + '.');
+        if (ok) {
+          cdToast('Class end set for ' + fmtChicago(endMs) + '.');
+          // A future end date reopens an archived room for the new
+          // class (ensureCohortGroup un-archives on a future end).
+          if (endMs > Date.now()) initCohortRoom(classEndState.uid);
+        }
       });
       var nowBtn = document.getElementById('endClassNowBtn');
       if (nowBtn) nowBtn.addEventListener('click', async function () {
@@ -1283,6 +1314,9 @@
 
         // Invite link controls (mint on first load when none exists)
         initInviteLink(user.uid);
+
+        // Class room (created on first load when none exists)
+        initCohortRoom(user.uid);
 
         // Class end controls
         initClassEnd(user.uid);

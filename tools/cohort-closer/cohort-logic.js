@@ -8,6 +8,7 @@
 "use strict";
 
 const GRACE_MS = 24 * 3600 * 1000; // 24h grace window after classEndsAt
+const ARCHIVE_MS = 30 * 24 * 3600 * 1000; // 30d read-only archive after class end
 
 /**
  * End of the grace window for a class end, as epoch ms.
@@ -30,4 +31,18 @@ function isExpired(classEndsAtMs, nowMs) {
   return Number(nowMs) >= Number(classEndsAtMs) + GRACE_MS;
 }
 
-module.exports = { GRACE_MS, isExpired, graceEndsAtMs };
+/**
+ * Whether an archived room is due for deletion at the given instant.
+ * The 30-day timer runs from the class end stored ON THE GROUP DOC
+ * (classEndedAt, stamped at archive time) — the instructor's
+ * classEndsAt is cleared at archive, so it cannot drive the timer.
+ * @param {number|null} classEndedAtMs class end stamped on the group doc
+ * @param {number} nowMs run time, epoch ms
+ * @returns {boolean} true exactly when nowMs >= classEndedAt + 30d
+ */
+function isPurgeDue(classEndedAtMs, nowMs) {
+  if (classEndedAtMs == null) return false;
+  return Number(nowMs) >= Number(classEndedAtMs) + ARCHIVE_MS;
+}
+
+module.exports = { GRACE_MS, ARCHIVE_MS, isExpired, graceEndsAtMs, isPurgeDue };

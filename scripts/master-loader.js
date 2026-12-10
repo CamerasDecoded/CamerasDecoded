@@ -360,7 +360,7 @@
     if (document.querySelector('script[src*="instructor-links.js"]')) return;
     if (window.CDInstructor) return;
     const script = document.createElement('script');
-    script.src = '/scripts/instructor-links.js?v=20261209a';
+    script.src = '/scripts/instructor-links.js?v=20261210a';
     document.body.appendChild(script);
   }
 
