@@ -1,0 +1,47 @@
+name: Cohort closer
+
+# Nightly cohort-end sweep: deletes expired instructorLinks docs, releases
+# enrolled students (clears instructorId / instructorEnrolledAt only when
+# they still point at the expired instructor), and clears classEndsAt.
+#
+# Service-account pattern mirrors arena-close.yml / upload-curriculum.yml exactly:
+#   1. Firebase console → Project settings → Service accounts →
+#      "Generate new private key" (JSON).
+#   2. GitHub repo → Settings → Secrets and variables → Actions →
+#      repo secret named FIREBASE_SERVICE_ACCOUNT, whole JSON pasted.
+# No secrets in chat, no secrets committed.
+#
+# Cadence: once daily UTC (class end + 24h grace window, America/Chicago).
+#   06:05 (00:05 CST / 01:05 CDT) — sweep cohorts whose classEndsAt is
+#            more than 24h in the past.
+# The closer is the SINGLE WRITER for cohort-end enforcement. The client-side
+# classEndsAt write (dashboard) depends on the rules in the canonical file
+# being pasted after the PR merges — see the PR body.
+
+on:
+  schedule:
+    - cron: '5 6 * * *'
+  workflow_dispatch:
+
+# Serialize with every other cohort-closer execution: the closer stays the
+# single writer for cohort-end state even under dense triggers.
+concurrency:
+  group: cohort-closer
+  cancel-in-progress: false
+
+jobs:
+  close:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install firebase-admin
+        run: npm install
+        working-directory: tools/cohort-closer
+      - name: Run the cohort closer
+        run: node closer.js
+        working-directory: tools/cohort-closer
+        env:
+          SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
