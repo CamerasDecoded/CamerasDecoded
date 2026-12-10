@@ -371,6 +371,19 @@
     }
     .load-more-btn:hover { background:rgba(141,235,0,0.08); }
 
+    /* Remove-student button: plain red outline. Never the chase-border
+       treatment — that belongs to the single primary CTA per screen. */
+    .remove-student-btn {
+      background:transparent; border:1px solid #ff4a4a; color:#ff4a4a; padding:6px 14px; border-radius:6px; cursor:pointer; font-family:'Space Mono',monospace; font-size:12px; transition:0.3s; white-space:nowrap;
+    }
+    .remove-student-btn:hover { background:rgba(255,74,74,0.08); }
+    .remove-student-btn:disabled { opacity:0.5; cursor:default; }
+
+    /* Recent activity rows: divider rows, no invented content. */
+    .activity-summary { font-size:13px; color:#fff; font-family:'Space Mono',monospace; margin-bottom:6px; }
+    .activity-row { padding:8px 0; border-bottom:1px solid rgba(255,255,255,0.06); }
+    .activity-row:last-child { border-bottom:none; }
+
     .invite-link { font-family:'Space Mono',monospace; color:var(--green); word-break:break-all; margin:6px 0 4px; font-size:14px; }
     .invite-note { font-size:13px; color:var(--text-muted); margin:0 0 12px; }
     .invite-actions { display:flex; flex-wrap:wrap; gap:8px; }
@@ -385,7 +398,7 @@
     .class-end input[type="date"]:disabled, .load-more-btn:disabled { opacity:0.5; }
 
     #toast-container {
-      position:fixed; top:20px; left:50%; transform:translateX(-50%); z-index:9999;
+      position:fixed; top:calc(max(12px, env(safe-area-inset-top, 0px)) + 66px); left:50%; transform:translateX(-50%); z-index:9999;
       display:flex; flex-direction:column; gap:10px; align-items:center; pointer-events:none;
     }
     .toast {
@@ -407,6 +420,20 @@
       .stats-row { grid-template-columns:1fr; }
       .bento-grid { grid-template-columns:1fr; }
     }
+
+    /* ===== FLAT MOBILE (<=640px): cards go flat, divider rows only.
+       Applies to the students table + activity cards on this screen.
+       Modals/sheets keep their boxes. ===== */
+    @media (max-width: 640px) {
+      .bento-card, .users-table-wrap {
+        background:transparent; border:none; border-radius:0; box-shadow:none;
+        backdrop-filter:none; padding-left:0; padding-right:0;
+      }
+      .bento-card { padding-top:14px; padding-bottom:14px; min-height:0; border-bottom:1px solid rgba(255,255,255,0.08); }
+      .bento-card:hover { transform:none; box-shadow:none; border-color:rgba(255,255,255,0.08); }
+      .users-table-wrap { padding-top:14px; padding-bottom:14px; }
+      .users-table-wrap h3 { margin-bottom:8px; }
+    }
   </style>
 </head>
 <body>
@@ -421,7 +448,7 @@
       <h1><i class="fas fa-chalkboard-teacher"></i> Instructor Dashboard</h1>
       <div class="greeting">
         <span id="lastUpdatedLabel">Last updated: —</span>
-        <button onclick="refreshAllStats()" style="background:transparent;border:1px solid var(--green);color:var(--green);padding:4px 14px;border-radius:6px;cursor:pointer;font-family:'Space Mono',monospace;font-size:12px;">↻ Refresh</button>
+        <button onclick="refreshAllStats()" style="background:transparent;border:1px solid var(--green);color:var(--green);padding:4px 14px;border-radius:6px;cursor:pointer;font-family:'Space Mono',monospace;font-size:12px;">Refresh</button>
       </div>
     </div>
 
@@ -502,20 +529,24 @@
     <div class="users-table-wrap">
       <h3>
         <i class="fas fa-user-graduate"></i> My Students
-        <button class="refresh-btn" onclick="loadStudentsTable(true)">↻ Refresh</button>
+        <button class="refresh-btn" onclick="loadStudentsTable(true)">Refresh</button>
       </h3>
       <div style="overflow-x:auto;">
         <table>
           <thead>
-            <tr><th>Name</th><th>Email</th><th>Plan</th><th>Points</th><th>Modules Done</th><th>Last Active</th></tr>
+            <tr><th>Student</th><th>Enrolled</th><th>Via</th><th>Status</th><th>Action</th></tr>
           </thead>
-          <tbody id="studentsTableBody"><tr><td colspan="6" style="text-align:center; padding:20px;">Loading students...</td></tr></tbody>
+          <tbody id="studentsTableBody"><tr><td colspan="5" style="text-align:center; padding:20px;">Loading students...</td></tr></tbody>
         </table>
         <div id="loadMoreContainer"></div>
       </div>
     </div>
 
   </main>
+
+  <!-- Toasts render here: direct child of body, never inside main,
+       so no stacking context can paint over them. -->
+  <div id="toast-container" aria-live="polite"></div>
 
   <div id="bottomNavContainer" data-role="instructor"></div>
 
@@ -524,17 +555,29 @@
     // INSTRUCTOR DASHBOARD – STANDARDISED PATTERN (with debugging)
     // ================================================================
 
+    // Self-contained toast (admin-dashboard pattern): renders into
+    // #toast-container, a direct child of body — never an alert() and
+    // never delegated to another global, so it cannot recurse (the
+    // 2026-12-09 Maximum-call-stack bug came from delegating to a
+    // window.cdToast that was this same function). Never throws.
     function cdToast(msg, type) {
-      // PREREQUISITE FIX (2026-12-09): the guard below assigns
-      // window.cdToast = cdToast when no global toast exists, so the
-      // call above used to invoke itself forever (Maximum call stack
-      // size exceeded on the first toast — e.g. Rotate / Pause).
-      // Only delegate when the global is a *different* function.
-      if (typeof window.cdToast === 'function' && window.cdToast !== cdToast) {
-        window.cdToast(msg, type);
-      } else {
-        alert(msg);
-      }
+      try {
+        var container = document.getElementById('toast-container');
+        if (!container) {
+          container = document.createElement('div');
+          container.id = 'toast-container';
+          document.body.appendChild(container);
+        }
+        var el = document.createElement('div');
+        el.className = 'toast' + (type === 'error' ? ' error' : '');
+        el.textContent = msg;
+        container.appendChild(el);
+        requestAnimationFrame(function () { el.classList.add('show'); });
+        setTimeout(function () {
+          el.classList.remove('show');
+          setTimeout(function () { el.remove(); }, 400);
+        }, 3200);
+      } catch (e) { /* a toast must never break the page */ }
     }
     if (typeof window.cdToast === 'undefined') {
       window.cdToast = cdToast;
@@ -704,7 +747,8 @@
         setCache(stats);
         displayStats(stats);
         updateLastUpdated(stats.timestamp);
-        await loadStudentsTable(true, instructorId);
+        // The students table loads independently (instructorLinks)
+        // in the auth flow — not from the users-doc stats fetch.
       } catch (err) {
         console.error('Error loading instructor stats:', err);
         cdToast('Failed to load stats: ' + err.message, 'error');
@@ -738,12 +782,8 @@
         document.getElementById('topCourseEnrollees').textContent = '0 enrollees';
       }
 
-      document.getElementById('recentActivity').innerHTML = `
-        <div>📘 Student "Alex" completed "Lighting Fundamentals"</div>
-        <div>📝 3 new assignment submissions today</div>
-        <div>🔥 5 students on a 7‑day streak</div>
-        <div>💬 12 new questions in the Q&A</div>
-      `;
+      // Recent activity renders from real enrollment records —
+      // see loadRecentActivity(). No placeholder copy lives here.
     }
 
     function updateLastUpdated(timestamp) {
@@ -755,20 +795,61 @@
     }
 
     // ================================================================
-    // STUDENTS TABLE (paginated, filtered by instructorId)
+    // STUDENTS TABLE — sourced from instructorLinks (the enrollment
+    // record of truth) + publicProfiles for display names. The
+    // instructor can read both under the current rules; student
+    // users docs (email / points / progress) are NOT readable by
+    // the instructor, so those columns are intentionally absent —
+    // restoring them needs a rules/access decision.
     // ================================================================
     let lastDoc = null;
 
+    function fmtEnrolledDate(ts) {
+      try {
+        var d = null;
+        if (!ts) return '—';
+        if (typeof ts.toDate === 'function') d = ts.toDate();
+        else if (typeof ts.seconds === 'number') d = new Date(ts.seconds * 1000);
+        else if (ts instanceof Date) d = ts;
+        else d = new Date(ts);
+        if (!d || isNaN(d.getTime())) return '—';
+        return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+      } catch (e) { return '—'; }
+    }
+    function viaLabel(via) {
+      if (via === 'invite_link') return 'Invite link';
+      return via ? String(via) : '—';
+    }
+    function statusLabel(status) {
+      if (!status) return '—';
+      var s = String(status);
+      return s.charAt(0).toUpperCase() + s.slice(1);
+    }
+    async function resolveStudentNames(linkDocs) {
+      // publicProfiles is public-read; one get per student, in parallel.
+      var names = {};
+      await Promise.all(linkDocs.map(function (doc) {
+        var sid = doc.data().studentUid;
+        return db.collection('publicProfiles').doc(sid).get().then(function (snap) {
+          var p = snap.exists ? (snap.data() || {}) : {};
+          names[sid] = p.displayName || p.username || sid.slice(0, 8);
+        }).catch(function () { names[sid] = sid.slice(0, 8); });
+      }));
+      return names;
+    }
+
     async function loadStudentsTable(forceReset = false, instructorId) {
+      instructorId = instructorId || (currentUser && currentUser.uid) || null;
+      if (!instructorId) return;
       if (forceReset) {
         lastDoc = null;
-        document.getElementById('studentsTableBody').innerHTML = '<tr><td colspan="6" style="text-align:center;padding:20px;">Loading students...</td></tr>';
+        document.getElementById('studentsTableBody').innerHTML = '<tr><td colspan="5" style="text-align:center;padding:20px;">Loading students...</td></tr>';
         document.getElementById('loadMoreContainer').innerHTML = '';
       }
 
-      let query = db.collection('users')
-        .where('instructorId', '==', instructorId)
-        .orderBy('createdAt', 'desc')
+      let query = db.collection('instructorLinks')
+        .where('instructorUid', '==', instructorId)
+        .orderBy('enrolledAt', 'desc')
         .limit(20);
 
       if (lastDoc) query = query.startAfter(lastDoc);
@@ -778,7 +859,7 @@
         const tbody = document.getElementById('studentsTableBody');
 
         if (snapshot.empty && !lastDoc) {
-          tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:20px;">No students assigned</td></tr>';
+          tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:20px;">No students enrolled yet — share your invite link above to add your first student.</td></tr>';
           return;
         }
 
@@ -787,24 +868,31 @@
           return;
         }
 
-        if (!lastDoc && tbody.children.length === 1 && tbody.children[0].colSpan === 6) {
-          tbody.innerHTML = '';
-        }
+        if (!lastDoc) tbody.innerHTML = '';
 
         lastDoc = snapshot.docs[snapshot.docs.length - 1];
+        const names = await resolveStudentNames(snapshot.docs);
 
         snapshot.forEach(doc => {
-          const u = doc.data();
+          const l = doc.data();
+          const sid = l.studentUid;
+          const name = names[sid] || sid.slice(0, 8);
           const row = document.createElement('tr');
-          const lastActive = u.lastActive ? (u.lastActive.toDate ? u.lastActive.toDate().toLocaleDateString() : new Date(u.lastActive).toLocaleDateString()) : '—';
-          row.innerHTML = `
-            <td>${u.displayName || u.username || '—'}</td>
-            <td>${u.email || '—'}</td>
-            <td>${u.tier || u.plan || 'free'}</td>
-            <td>${u.points || u.totalPoints || 0}</td>
-            <td>${u.modulesCompleted || u.completedModules || 0}</td>
-            <td>${lastActive}</td>
-          `;
+          row.dataset.studentUid = sid;
+          const td = function (text) { var c = document.createElement('td'); c.textContent = text; return c; };
+          row.appendChild(td(name));
+          row.appendChild(td(fmtEnrolledDate(l.enrolledAt)));
+          row.appendChild(td(viaLabel(l.via)));
+          row.appendChild(td(statusLabel(l.status)));
+          const action = document.createElement('td');
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'remove-student-btn';
+          btn.textContent = 'Remove';
+          btn.setAttribute('data-student-uid', sid);
+          btn.setAttribute('data-student-name', name);
+          action.appendChild(btn);
+          row.appendChild(action);
           tbody.appendChild(row);
         });
 
@@ -821,9 +909,117 @@
       }
     }
 
+    // ---- Remove a student (instructor-initiated release) ----
+    // Confirm first; releaseEnrollment deletes the instructorLinks
+    // doc. The student's own users-doc link is NOT cleared here —
+    // it self-heals on their next load via verifyEnrollmentForUser
+    // (see scripts/instructor-links.js). The row leaves the table
+    // immediately; the activity feed re-loads so its enrollment
+    // count stays honest.
+    function removeStudent(studentUid, studentName, btn) {
+      if (!studentUid) return;
+      if (!confirm('Remove ' + studentName + ' from your class? Their enrollment will be deleted. They will lose instructor access on their next visit.')) return;
+      if (btn) { btn.disabled = true; btn.textContent = 'Removing…'; }
+      waitForInstructorLinks(function (links) {
+        if (!links) {
+          if (btn) { btn.disabled = false; btn.textContent = 'Remove'; }
+          cdToast('Student tools still loading — try again in a moment.', 'error');
+          return;
+        }
+        var iid = (currentUser && currentUser.uid) || null;
+        links.releaseEnrollment(iid, studentUid, iid).then(function (r) {
+          if (r && r.ok) {
+            var row = btn ? btn.closest('tr') : null;
+            if (row) row.remove();
+            cdToast(r.reason === 'already-released'
+              ? studentName + ' was already removed.'
+              : 'Removed ' + studentName + ' from your class.');
+            loadRecentActivity(iid);
+            return;
+          }
+          if (btn) { btn.disabled = false; btn.textContent = 'Remove'; }
+          cdToast('Could not remove ' + studentName + '. Try again.', 'error');
+        }).catch(function () {
+          if (btn) { btn.disabled = false; btn.textContent = 'Remove'; }
+          cdToast('Could not remove ' + studentName + '. Try again.', 'error');
+        });
+      });
+    }
+    document.getElementById('studentsTableBody').addEventListener('click', function (ev) {
+      var btn = ev.target && ev.target.closest ? ev.target.closest('.remove-student-btn') : null;
+      if (!btn) return;
+      removeStudent(btn.getAttribute('data-student-uid'), btn.getAttribute('data-student-name'), btn);
+    });
+
+    // ================================================================
+    // RECENT STUDENT ACTIVITY — real enrollment events only.
+    // Source: instructorLinks docs the instructor can read
+    // (enrolledAt / via / status) + publicProfiles for names.
+    // No invented activity, no student-private collections.
+    // ================================================================
+    async function loadRecentActivity(instructorUid) {
+      var el = document.getElementById('recentActivity');
+      if (!el || !instructorUid) return;
+      try {
+        var snap = await db.collection('instructorLinks')
+          .where('instructorUid', '==', instructorUid)
+          .orderBy('enrolledAt', 'desc')
+          .limit(10).get();
+        var total = null;
+        try {
+          var agg = await db.collection('instructorLinks')
+            .where('instructorUid', '==', instructorUid)
+            .count().get();
+          total = agg.data().count;
+        } catch (e) { total = null; }
+        if (snap.empty) {
+          el.innerHTML = '';
+          var none = document.createElement('div');
+          none.className = 'activity-row';
+          none.textContent = 'No enrollments yet — share your invite link above to add your first student.';
+          el.appendChild(none);
+          return;
+        }
+        var names = await resolveStudentNames(snap.docs);
+        var now = Date.now();
+        var recent = 0;
+        snap.forEach(function (doc) {
+          var l = doc.data();
+          var ms = null;
+          if (l.enrolledAt && typeof l.enrolledAt.toDate === 'function') { try { ms = l.enrolledAt.toDate().getTime(); } catch (e) {} }
+          else if (l.enrolledAt && typeof l.enrolledAt.seconds === 'number') ms = l.enrolledAt.seconds * 1000;
+          if (ms && now - ms < 30 * 24 * 60 * 60 * 1000) recent++;
+        });
+        el.innerHTML = '';
+        if (total !== null) {
+          var sum = document.createElement('div');
+          sum.className = 'activity-summary';
+          sum.textContent = total + (total === 1 ? ' student enrolled' : ' students enrolled') +
+            (recent > 0 ? ' — ' + recent + ' joined in the last 30 days' : '');
+          el.appendChild(sum);
+        }
+        snap.forEach(function (doc) {
+          var l = doc.data();
+          var sid = l.studentUid;
+          var name = names[sid] || sid.slice(0, 8);
+          var row = document.createElement('div');
+          row.className = 'activity-row';
+          var when = fmtEnrolledDate(l.enrolledAt);
+          row.textContent = name + ' enrolled' + (when !== '—' ? ' ' + when : '') +
+            (l.via === 'invite_link' ? ' — via invite link' : '');
+          el.appendChild(row);
+        });
+      } catch (err) {
+        console.error('Error loading recent activity:', err);
+        el.textContent = 'Could not load recent activity.';
+      }
+    }
+
     window.refreshAllStats = function() {
       if (currentUser && instructorData) {
         loadStats(true, currentUser.uid);
+        loadStudentsTable(true, currentUser.uid);
+        loadRecentActivity(currentUser.uid);
       }
     };
 
@@ -1090,6 +1286,11 @@
 
         // Class end controls
         initClassEnd(user.uid);
+
+        // Students table + recent activity load independently from
+        // the stats fetch (instructorLinks, not the users docs).
+        loadStudentsTable(true, user.uid);
+        loadRecentActivity(user.uid);
 
       } catch (err) {
         console.error('🔥 Auth check error:', err);
