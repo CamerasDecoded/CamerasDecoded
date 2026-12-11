@@ -1,0 +1,114 @@
+name: Instructor commission ledger
+
+# Nightly instructor commission recording + reconciliation: for each
+# approved Pro conversion (proRequests status 'active') with a live
+# instructor link, record 40% of the first Pro payment as
+# users/{instructorUid}/commissions/pro_{buyerUid} and increment the
+# instructor's totalCommissionEarned / totalReferrals. One commission
+# per buyerUid ever. Then reconcile: conversions with no ledger
+# entry, ledger entries with no matching conversion, and instructor
+# totals that drift from the ledger sum — all reported, never
+# silently fixed.
+#
+# Amount source: the plan -> price mapping (weekly $4.99 / monthly
+# $14.99 / annual $119 — the fixed prices in why-pro.html,
+# pro-checkout.html, signup.html and the admin dashboard's
+# planLabel). The admin verifies the payment in Stripe before
+# approving, so approval is the payment verification. When
+# STRIPE_SECRET_KEY is set, the live Payment Link price is compared
+# to the mapping: match -> stripeVerified:true; drift -> the
+# conversion is flagged and NOT recorded; Stripe unreachable ->
+# recorded from the mapping with stripeVerified:false, reported.
+# An unknown plan has no price: flagged as needs-amount, never
+# fabricated. No payout code, no Stripe Connect onboarding, no
+# dashboard UI in this job (Phase B reads the commissions
+# subcollection).
+#
+# Service-account pattern mirrors cohort-close.yml /
+# instructor-roster-sync.yml exactly:
+#   1. Firebase console → Project settings → Service accounts →
+#      "Generate new private key" (JSON).
+#   2. GitHub repo → Settings → Secrets and variables → Actions →
+#      repo secret named FIREBASE_SERVICE_ACCOUNT, whole JSON pasted.
+#   3. STRIPE_SECRET_KEY — Stripe secret key (repo secret; PROVEN
+#      present Dec 10, 2026 by the pro-reconciliation run log).
+#      Optional: without it the Stripe cross-check is skipped.
+# No secrets in chat, no secrets committed.
+#
+# Cadence: once daily UTC.
+#   08:05 (02:05 CST / 03:05 CDT) — AFTER the cohort closer (00:05
+#            CST) and the roster sync (01:05 CST), which both touch
+#            the instructor links this job reads.
+# The ledger is the SINGLE WRITER for commissions docs with
+# source == 'instructor-commission-ledger' and for the
+# totalCommissionEarned / totalReferrals totals (recomputed from
+# the ledger when they drift). Demo rows from the client writers
+# (partner-dashboard simulatePurchase, products.html
+# awardCommission) are ignored by the sums — demo earnings are
+# never real earnings.
+#
+# Schema + amount decision + attribution rules:
+# tools/instructor-commission-ledger/README.md and ledger-logic.js
+# (header comment).
+
+on:
+  schedule:
+    - cron: '5 8 * * *'
+  workflow_dispatch:
+
+# Serialize with every other ledger execution: the job stays the
+# single writer for ledger state even under dense triggers.
+concurrency:
+  group: instructor-commission-ledger
+  cancel-in-progress: false
+
+jobs:
+  ledger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install firebase-admin
+        run: npm install
+        working-directory: tools/instructor-commission-ledger
+      - name: Run the commission ledger
+        run: node ledger.js
+        working-directory: tools/instructor-commission-ledger
+        env:
+          SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
+          LEDGER_REPORT_PATH: /tmp/instructor-commission-ledger/REPORT.md
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: instructor-commission-ledger-${{ github.run_number }}
+          path: /tmp/instructor-commission-ledger/REPORT.md
+          retention-days: 90
+          if-no-files-found: warn
+      - name: Flag mismatches
+        if: always()
+        run: |
+          REPORT=/tmp/instructor-commission-ledger/REPORT.md
+          if [ ! -f "$REPORT" ]; then
+            echo "::error::Commission ledger report was not produced"
+            exit 1
+          fi
+          if grep -q "^- \[FLAG\]" "$REPORT"; then
+            echo "::warning::Pro conversions with no ledger entry found - download the artifact for details"
+            grep "^- \[FLAG\]" "$REPORT" | head -20
+          fi
+          if grep -q "^- \[ORPHAN\]" "$REPORT"; then
+            echo "::warning::Orphan ledger entries found - download the artifact for details"
+            grep "^- \[ORPHAN\]" "$REPORT" | head -20
+          fi
+          if grep -q "^- \[REPAIRED\]" "$REPORT"; then
+            echo "::warning::Instructor totals repaired to the ledger sum - download the artifact for details"
+            grep "^- \[REPAIRED\]" "$REPORT" | head -20
+          fi
+          if ! grep -qE "^- \[(FLAG|ORPHAN|REPAIRED)\]" "$REPORT"; then
+            echo "No mismatches this run."
+          fi
