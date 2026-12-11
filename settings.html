@@ -16,6 +16,7 @@
   <!-- ===== FIREBASE INIT ===== -->
   <script src="/scripts/firebase-init.js?v=20261007b"></script>
   <script src="/scripts/cd-upload.js?v=20261014b"></script>
+  <script src="/scripts/instructor-public.js?v=20261210a"></script>
 
   <!-- ===== SHARED COMPONENT SCRIPTS ===== -->
   <script src="/header.js?v=20261109a"></script>
@@ -239,6 +240,32 @@
         <span class="status-text" id="uploadStatus"></span>
         <span class="hint-text">Max 5MB · JPG, PNG, GIF</span>
       </div>
+    </div>
+  </div>
+
+  <!-- Instructor Photo (Phase A1) — instructors only, shown by JS when
+       the signed-in user has role 'Instructor'. A DEDICATED photo/logo
+       for the public instructor page + join page: a logo is not a
+       selfie, so this never overwrites the account photo above.
+       Remove reverts to the account photo on the public pages. -->
+  <div class="card" id="instructorPhotoCard" style="display:none">
+    <div class="card-header"><span class="title-fallback">Instructor Photo</span></div>
+    <div class="avatar-row">
+      <div class="avatar-preview" id="instPhotoPreview"><i class="fas fa-user" style="font-size:32px;color:#555;"></i></div>
+      <div>
+        <input type="file" id="instPhotoInput" accept="image/*" style="display:none;" />
+        <div class="btn-row">
+          <button class="btn-upload" id="instPhotoUploadBtn"><i class="fas fa-upload"></i> Upload Instructor Photo</button>
+          <button class="btn-remove-icon" id="instPhotoRemoveBtn" style="display:none;" title="Revert to account photo"><i class="fas fa-trash-alt"></i></button>
+        </div>
+        <span class="status-text" id="instPhotoStatus"></span>
+        <span class="hint-text">Max 5MB · JPG, PNG, GIF. Your selfie or your logo — this is the photo on your public instructor page and join page. Your account photo above stays as it is.</span>
+      </div>
+    </div>
+    <div id="instPhotoShare" style="margin-top:14px;display:none">
+      <span class="hint-text">Your public page: </span>
+      <span class="status-text" id="instPhotoLink" style="color:#8deb00"></span>
+      <button class="btn-ghost" id="instPhotoCopyBtn" type="button" style="margin-left:8px">Copy</button>
     </div>
   </div>
 
@@ -651,6 +678,9 @@ async function loadSettings(user) {
       av2.appendChild(ai2);
       document.getElementById('removeBtn').style.display = 'inline-flex';
     }
+    // Instructor photo card (Phase A1): only for instructors, and only
+    // once — loadSettings runs per auth change.
+    setupInstructorAvatar(user, d);
     // Gear
     if (d.cameraBrand) {
       document.querySelectorAll('#brandGrid .brand-card').forEach(function(b) {
@@ -711,6 +741,98 @@ function setupAvatarUpload() {
     document.getElementById('avatarPreview').innerHTML = '<i class="fas fa-user" style="font-size:32px;color:#555;"></i>';
     removeBtn.style.display = 'none';
     cdToast('Photo removed');
+  });
+}
+
+/* ---------- Instructor photo (Phase A1) ---------- */
+// Dedicated instructor photo/logo for the public instructor page +
+// join page. Saves users.instructorAvatarUrl (never touches the
+// account photoURL above) and syncs the public mirror, so both public
+// pages repaint from the same record. Remove reverts to the account
+// photo on the public pages (mirror falls back to avatarUrl).
+var instPhotoWired = false;
+function waitForInstructorPublic(cb) {
+  var tries = 0;
+  var iv = setInterval(function () {
+    tries++;
+    if (window.CDInstructorPublic) { clearInterval(iv); cb(window.CDInstructorPublic); }
+    else if (tries > 60) { clearInterval(iv); cb(null); }
+  }, 100);
+}
+function paintInstructorPhoto(d) {
+  var prev = document.getElementById('instPhotoPreview');
+  if (!prev) return;
+  var url = d.instructorAvatarUrl || d.photoURL;
+  if (url) {
+    prev.innerHTML = '';
+    var img = document.createElement('img');
+    img.src = url;
+    img.style.cssText = 'width:100%;height:100%;object-fit:cover;';
+    prev.appendChild(img);
+  } else {
+    prev.innerHTML = '<i class="fas fa-user" style="font-size:32px;color:#555;"></i>';
+  }
+  document.getElementById('instPhotoRemoveBtn').style.display = d.instructorAvatarUrl ? 'inline-flex' : 'none';
+  document.getElementById('instPhotoStatus').textContent = d.instructorAvatarUrl
+    ? 'Showing your instructor photo.'
+    : (d.photoURL ? 'No instructor photo set — showing your account photo.' : 'No photo set yet.');
+  var share = document.getElementById('instPhotoShare');
+  if (share && d.username) {
+    document.getElementById('instPhotoLink').textContent = 'camerasdecoded.com/i/' + d.username + '/';
+    share.style.display = '';
+  } else if (share) {
+    share.style.display = 'none';
+  }
+}
+function setupInstructorAvatar(user, d) {
+  var card = document.getElementById('instructorPhotoCard');
+  if (!card || d.role !== 'Instructor') return;
+  card.style.display = '';
+  if (instPhotoWired) { paintInstructorPhoto(d); return; }
+  instPhotoWired = true;
+  paintInstructorPhoto(d);
+  var fileInput = document.getElementById('instPhotoInput');
+  var uploadBtn = document.getElementById('instPhotoUploadBtn');
+  var removeBtn = document.getElementById('instPhotoRemoveBtn');
+  var copyBtn = document.getElementById('instPhotoCopyBtn');
+  uploadBtn.addEventListener('click', function() { fileInput.click(); });
+  fileInput.addEventListener('change', async function(e) {
+    var file = e.target.files[0];
+    if (!file) return;
+    if (file.size > 5*1024*1024) { cdToast('File too large (max 5MB)', 'error'); return; }
+    document.getElementById('instPhotoStatus').textContent = 'Uploading...';
+    try {
+      var up = await window.CDUpload.upload(file);
+      if (up && up.url) {
+        await userDocRef.update({ instructorAvatarUrl: up.url });
+        acctDocData.instructorAvatarUrl = up.url;
+        paintInstructorPhoto(acctDocData);
+        waitForInstructorPublic(function (ipub) {
+          if (ipub) ipub.syncInstructorPublic(user.uid);
+        });
+        document.getElementById('instPhotoStatus').textContent = 'Done! Your public page and join page now show this photo.';
+      } else throw new Error('Upload failed');
+    } catch(err) {
+      document.getElementById('instPhotoStatus').textContent = 'Upload failed \u2014 check your connection and try again.';
+      cdToast('Your instructor photo could not be uploaded. Check your connection and try again \u2014 JPG or PNG works best.', 'error');
+    }
+  });
+  removeBtn.addEventListener('click', async function() {
+    if (!confirm('Revert to your account photo on the public pages?')) return;
+    await userDocRef.update({ instructorAvatarUrl: null });
+    acctDocData.instructorAvatarUrl = null;
+    paintInstructorPhoto(acctDocData);
+    waitForInstructorPublic(function (ipub) {
+      if (ipub) ipub.syncInstructorPublic(user.uid);
+    });
+    cdToast('Instructor photo removed — your account photo shows instead');
+  });
+  if (copyBtn) copyBtn.addEventListener('click', function() {
+    var link = 'https://camerasdecoded.com/i/' + (acctDocData.username || '') + '/';
+    function done(ok) { copyBtn.textContent = ok ? 'Copied' : 'Copy'; setTimeout(function () { copyBtn.textContent = 'Copy'; }, 2000); }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(link).then(function () { done(true); }, function () { done(false); });
+    } else { done(false); }
   });
 }
 
