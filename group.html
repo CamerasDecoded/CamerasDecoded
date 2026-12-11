@@ -10,6 +10,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
   <script src="/scripts/firebase-init.js?v=20261007b"></script>
   <script src="/scripts/user-state.js?v=20261204a"></script>
+  <script src="/scripts/cd-upload.js?v=20261014b"></script>
   <script src="header.js?v=20261109a"></script>
   <script src="/scripts/desktop-sidebar.js?v=20261121a"></script>
   <link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Montserrat:wght@400;600;700;800&display=swap" rel="stylesheet" />
@@ -64,6 +65,11 @@ color:var(--text);font-family:var(--font-b);font-size:14px;padding:12px;min-widt
 font-family:var(--font-d);font-size:12px;font-weight:700;cursor:pointer;flex-shrink:0}
 .btn-danger{background:transparent;border:1px solid rgba(255,90,90,.5);color:#ff8a8a;border-radius:10px;
 padding:10px 20px;font-family:var(--font-d);font-size:12px;cursor:pointer}
+/* cohort room banner control (owner-only): green outline, same size
+   language as the other room buttons. */
+.banner-change-btn{background:transparent;border:1px solid var(--green-border);color:var(--green);
+border-radius:10px;padding:8px 16px;font-family:var(--font-d);font-size:12px;cursor:pointer}
+.banner-change-btn:disabled{opacity:.5;cursor:default}
 @media(max-width:640px){
   .club-hero:not(.has-banner),.post,.composer,.chat-msg{background:transparent;border:none;border-radius:0;
   padding-left:0;padding-right:0}
@@ -88,6 +94,11 @@ display:flex;align-items:center;justify-content:center;font-family:var(--font-d)
   <div class="wrap">
     <a class="back" id="backLink" href="/groups.html">&larr; All clubs</a>
     <div id="hero"><div class="loading">Loading club…</div></div>
+    <div id="bannerRow" style="display:none;margin-bottom:16px">
+      <button class="banner-change-btn" id="btnChangeBanner" type="button">Change banner</button>
+      <input type="file" id="bannerInput" accept="image/*" hidden />
+      <div class="room-note" id="bannerStatus" style="margin-top:8px;margin-bottom:0"></div>
+    </div>
     <div class="archived-banner" id="archivedBanner"></div>
     <div id="joinRow" style="margin-bottom:16px"></div>
     <button class="btn-post-toggle" id="btnPostToggle" style="display:none">Share something with the club…</button>
@@ -183,6 +194,7 @@ async function init(){
   }
   renderHero();
   loadPartnerBanner();
+  loadRoomBanner();
   renderJoin(); loadPosts(); loadChat();
 }
 
@@ -209,6 +221,59 @@ async function loadPartnerBanner(){
   }catch(e){}
 }
 
+/* Cohort room banner (instructor-customizable, 2026-12-10): the
+   room's own bannerUrl paints the hero background with the same
+   scrim as partner banners. No banner leaves the hero exactly
+   as it was. */
+function loadRoomBanner(){
+  if(!isCohort||!clubData||!clubData.bannerUrl) return;
+  var url=clubData.bannerUrl;
+  var img=new Image();
+  img.onload=function(){
+    var el=document.querySelector('.club-hero');
+    if(!el) return;
+    el.classList.add('has-banner');
+    el.style.backgroundImage=
+      'linear-gradient(180deg, rgba(8,8,10,.18), rgba(8,8,10,.86)), url("'+url+'")';
+  };
+  img.src=url;
+}
+
+/* Change banner (owner-only): reuses the profile cover upload
+   pattern — 5MB cap, CDUpload unsigned upload, URL saved to the
+   group doc. The groups update rule already allows the owner to
+   update the doc, so no rules change is needed. */
+function wireBannerUpload(){
+  var btn=document.getElementById('btnChangeBanner');
+  var input=document.getElementById('bannerInput');
+  var status=document.getElementById('bannerStatus');
+  if(!btn||!input||btn.dataset.bound) return;
+  btn.dataset.bound='1';
+  btn.addEventListener('click',function(){ input.click(); });
+  input.addEventListener('change',async function(){
+    var file=input.files[0];
+    input.value='';
+    if(!file||!isOwner) return;
+    if(file.size>5*1024*1024){ if(status) status.textContent='That image is too large (max 5MB).'; return; }
+    if(!window.CDUpload||!window.CDUpload.upload){ if(status) status.textContent='Image uploads are not available right now.'; return; }
+    btn.disabled=true;
+    if(status) status.textContent='Uploading banner…';
+    try{
+      var up=await window.CDUpload.upload(file);
+      if(!up||!up.url) throw new Error('Upload failed');
+      await firebase.firestore().collection('groups').doc(gid).update({ bannerUrl: up.url });
+      clubData.bannerUrl=up.url;
+      loadRoomBanner();
+      btn.textContent='Change banner';
+      if(status) status.textContent='Banner updated.';
+    }catch(e){
+      if(status) status.textContent='Could not upload the banner. Check your connection and try again.';
+    }finally{
+      btn.disabled=false;
+    }
+  });
+}
+
 function renderJoin(){
   const u=firebase.auth().currentUser;
   // Cohort rooms are reached from the dashboard (instructor) or
@@ -220,6 +285,13 @@ function renderJoin(){
   }
   const adminRow=document.getElementById('roomAdminRow');
   if(adminRow) adminRow.style.display=(isArchived && isOwner)?'block':'none';
+  // Room banner control: cohort owner only, never on an archived
+  // room, never for students. Label reads Add until one is set.
+  var bannerRow=document.getElementById('bannerRow');
+  if(bannerRow) bannerRow.style.display=(isCohort&&isOwner&&!isArchived)?'block':'none';
+  var bannerBtn=document.getElementById('btnChangeBanner');
+  if(bannerBtn&&clubData) bannerBtn.textContent=clubData.bannerUrl?'Change banner':'Add banner';
+  wireBannerUpload();
   if(!u){ joinRow.innerHTML=''; return; }
   // COHORT ROOMS 2026-12-10: no self-join for cohorts — membership
   // comes only from enrollment (the member create rule enforces this
