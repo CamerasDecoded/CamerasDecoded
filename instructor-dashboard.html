@@ -305,7 +305,10 @@
       align-items:center;
       gap:12px;
     }
-    .greeting { color:var(--text-muted); font-size:14px; display:flex; align-items:center; gap:12px; }
+    .greeting { color:var(--text-muted); font-size:14px; display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+    /* Refresh hint: one short line under Last updated / Refresh, so
+       the button says what it does (phones have no hover). */
+    .refresh-hint { flex-basis:100%; text-align:right; font-size:11px; color:var(--text-muted); font-family:'Space Mono',monospace; }
 
     .stats-row {
       display:grid; grid-template-columns:repeat(4,1fr); gap:15px; margin-bottom:24px;
@@ -371,6 +374,14 @@
       background:transparent; border:1px solid var(--green); color:var(--green); padding:4px 12px; border-radius:6px; font-family:'Space Mono',monospace; font-size:11px; cursor:pointer; transition:0.3s;
     }
     .users-table-wrap h3 .refresh-btn:hover { background:rgba(141,235,0,0.08); }
+    /* My Students collapsible (owner, 2026-12-10): the header is the
+       tap target; the Refresh button inside it refreshes and never
+       toggles. Default open. Chevron is CSS borders, never a glyph. */
+    .users-table-wrap h3[role="button"] { cursor:pointer; }
+    .users-table-wrap h3 .collapse-chevron { width:9px; height:9px; border-right:2px solid var(--green); border-bottom:2px solid var(--green); transform:rotate(45deg); transition:transform .25s var(--transition-smooth); flex-shrink:0; margin-top:-4px; }
+    .users-table-wrap.collapsed h3 .collapse-chevron { transform:rotate(-45deg); margin-top:1px; }
+    .users-table-wrap.collapsed #studentsTableBodyWrap { display:none; }
+    .users-table-wrap h3 .refresh-btn { margin-left:auto; }
     .users-table-wrap table { width:100%; border-collapse:collapse; font-size:13px; color:var(--text-muted); }
     .users-table-wrap table thead th {
       text-align:left; padding:10px 8px; border-bottom:1px solid var(--border-dim);
@@ -429,8 +440,19 @@
       .bento-card.span-row-2 { grid-row:span 1; }
     }
     @media (max-width: 600px) {
-      .stats-row { grid-template-columns:1fr; }
+      /* 2x2 stats on phones (owner, 2026-12-10): all four cards stay
+         visible in two columns instead of one tall stack. */
+      .stats-row { grid-template-columns:1fr 1fr; }
       .bento-grid { grid-template-columns:1fr; }
+    }
+    @media (max-width: 820px) {
+      /* Bottom-nav clearance: the fixed bottom nav is 74px tall and
+         bottom-nav.js's own body padding-bottom is zeroed by the
+         body-layout guard above (padding:0 !important). Without this
+         the last content — including the collapsed My Students header
+         — sits under the nav at max scroll and cannot be tapped. Same
+         74px value as bottom-nav.js and operator-dashboard.css. */
+      body { padding-bottom:calc(74px + env(safe-area-inset-bottom, 0px)) !important; }
     }
 
     /* ===== FLAT MOBILE (<=640px): cards go flat, divider rows only.
@@ -460,7 +482,8 @@
       <h1><i class="fas fa-chalkboard-teacher"></i> Instructor Dashboard</h1>
       <div class="greeting">
         <span id="lastUpdatedLabel">Last updated: —</span>
-        <button onclick="refreshAllStats()" style="background:transparent;border:1px solid var(--green);color:var(--green);padding:4px 14px;border-radius:6px;cursor:pointer;font-family:'Space Mono',monospace;font-size:12px;">Refresh</button>
+        <button onclick="refreshAllStats()" title="Pulls fresh numbers from the server" style="background:transparent;border:1px solid var(--green);color:var(--green);padding:4px 14px;border-radius:6px;cursor:pointer;font-family:'Space Mono',monospace;font-size:12px;">Refresh</button>
+        <span class="refresh-hint">Refresh pulls fresh numbers from the server.</span>
       </div>
     </div>
 
@@ -519,7 +542,7 @@
       <div class="invite-link" id="inviteLink">—</div>
       <p class="invite-note">Your students open this link and enroll themselves when they sign up. No invites to send, no accounts to make for them.</p>
       <div class="invite-actions">
-        <button class="load-more-btn" id="copyInviteBtn" type="button">Copy link</button>
+        <button class="load-more-btn" id="copyInviteBtn" type="button">Copy invite</button>
         <button class="load-more-btn" id="rotateInviteBtn" type="button">Rotate code</button>
         <button class="load-more-btn" id="toggleInviteBtn" type="button">Pause invites</button>
       </div>
@@ -547,12 +570,13 @@
     </div>
 
     <!-- STUDENTS TABLE -->
-    <div class="users-table-wrap">
-      <h3>
+    <div class="users-table-wrap" id="studentsSection">
+      <h3 id="studentsSectionHeader" role="button" tabindex="0" aria-expanded="true" aria-controls="studentsTableBodyWrap">
         <i class="fas fa-user-graduate"></i> My Students
-        <button class="refresh-btn" onclick="loadStudentsTable(true)">Refresh</button>
+        <span class="collapse-chevron" aria-hidden="true"></span>
+        <button class="refresh-btn" onclick="loadStudentsTable(true)" title="Pulls fresh student data from the server">Refresh</button>
       </h3>
-      <div style="overflow-x:auto;">
+      <div id="studentsTableBodyWrap" style="overflow-x:auto;">
         <table>
           <thead>
             <tr><th>Student</th><th>Enrolled</th><th>Via</th><th>Status</th><th>Progress</th><th>Badges</th><th>Last active</th><th>Action</th></tr>
@@ -1132,7 +1156,15 @@
       if (copyBtn) copyBtn.addEventListener('click', function () {
         var url = inviteState.code ? window.CDInstructor.inviteUrl(inviteState.code) : '';
         if (!url) return;
-        navigator.clipboard.writeText(url).then(function () { cdToast('Invite link copied!'); })
+        // Copy a short message, not just the bare URL, so the text
+        // thread says who the invite is from. The URL stays intact
+        // so it still unfurls a preview in the thread.
+        var d = instructorData || {};
+        var name = d.displayName || d.username || '';
+        var msg = name
+          ? 'Join ' + name + '\'s class on Cameras Decoded: ' + url
+          : 'Join my class on Cameras Decoded: ' + url;
+        navigator.clipboard.writeText(msg).then(function () { cdToast('Invite message copied — paste it in your text.'); })
           .catch(function () { cdToast('Copy failed — long-press the link to copy it.', 'error'); });
       });
       var rotBtn = document.getElementById('rotateInviteBtn');
@@ -1160,6 +1192,26 @@
         } catch (err) { cdToast('Update failed. Try again.', 'error'); }
       });
     }
+
+    // ===== MY STUDENTS — COLLAPSIBLE SECTION (2026-12-10) =====
+    // Header tap toggles the table; default open. The Refresh button
+    // inside the header refreshes the table and must NOT toggle.
+    (function initStudentsCollapse() {
+      var section = document.getElementById('studentsSection');
+      var header = document.getElementById('studentsSectionHeader');
+      if (!section || !header || header.dataset.collapseBound) return;
+      header.dataset.collapseBound = '1';
+      var refreshBtn = header.querySelector('.refresh-btn');
+      if (refreshBtn) refreshBtn.addEventListener('click', function (ev) { ev.stopPropagation(); });
+      var toggle = function () {
+        var collapsed = section.classList.toggle('collapsed');
+        header.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+      };
+      header.addEventListener('click', toggle);
+      header.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); toggle(); }
+      });
+    })();
 
     // ===== CLASS ROOM (COHORT ROOMS 2026-12-10) =====
     // One private room per instructor, created on first dashboard
