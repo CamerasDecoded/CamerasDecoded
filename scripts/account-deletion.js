@@ -221,7 +221,7 @@
         }
       },
       {
-        id: 'social-graph', label: 'Followers, following and profile likes',
+        id: 'social-graph', label: 'Network, signals and profile likes',
         run: function (ctx) {
           var chain = Promise.resolve();
           chain = chain.then(function () {

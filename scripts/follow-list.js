@@ -221,7 +221,7 @@
   function operatorRowHtml(op) {
     var why = op.reason === 'winner'
       ? 'Arena winner' + (op.roundId ? ' \u00b7 ' + op.roundId : '')
-      : 'Most followed' + ((typeof op.followerCount === 'number' && op.followerCount > 0) ? ' \u00b7 ' + op.followerCount + ' followers' : '');
+      : 'Biggest network' + ((typeof op.followerCount === 'number' && op.followerCount > 0) ? ' \u00b7 ' + op.followerCount : '');
     return '' +
       '<div class="fl-row" data-uid="' + esc(op.uid) + '">' +
       '<span class="fl-avatar">' + (op.avatarUrl
