@@ -1,13 +1,26 @@
 /* Cohort closer — GitHub Actions scheduled job (.github/workflows/cohort-close.yml).
  *
- * The nightly sweep for instructor cohorts. An instructor sets classEndsAt
- * (Firestore Timestamp, or null) on their users/{uid} doc from the dashboard;
- * 24h after that instant the cohort ends: every instructorLinks doc for the
- * instructor is deleted, every enrolled student is released (their
- * instructorId / instructorEnrolledAt cleared — but ONLY if they still point
- * at this instructor; a student who re-enrolled elsewhere is never
- * clobbered), and the instructor's classEndsAt is cleared to null so a
- * later class can reuse the same invite link.
+ * The nightly sweep for instructor cohorts. An instructor sets an end
+ * date per class (instructorClasses/{iid}_{classId}.endsAt, Firestore
+ * Timestamp or null; the MAIN class's end is mirrored on
+ * users/{uid}.classEndsAt for the legacy pass below); 24h after that
+ * instant the class ends: every instructorLinks doc for THAT CLASS is
+ * deleted, every enrolled student in that class is released (their
+ * instructorId / instructorEnrolledAt cleared — but ONLY if they still
+ * point at this instructor; a student who re-enrolled elsewhere is never
+ * clobbered), and the class's endsAt is cleared to null so a later class
+ * can reuse the same invite link.
+ *
+ * Two passes, one run (2-CLASS MODEL 2026-12-10):
+ *   1. Per-class pass: instructorClasses docs with endsAt past end +
+ *      24h. Archives THAT class's room, deletes THAT class's links
+ *      (links without classId count as 'main'), clears the class doc's
+ *      endsAt (and the legacy users.classEndsAt for 'main').
+ *   2. Legacy pass: users docs with classEndsAt past end + 24h — the
+ *      pre-2-class sweep, kept for instructors whose main class doc
+ *      was never created (rules unpasted / dashboard never ran the
+ *      ensure). An instructor whose main class already closed in pass
+ *      1 is skipped here, so no link is ever counted twice.
  *
  * No Cloud Functions (Spark tier), no client-side close path. Runs once
  * daily at 00:05 CST / 01:05 CDT (cron '5 6 * * *' — GitHub cron is UTC).
@@ -17,11 +30,14 @@
  *                          FIREBASE_SERVICE_ACCOUNT), same pattern as
  *                          tools/arena-closer / tools/curriculum-uploader.
  *
- * Firestore names per build spec §3:
- *   users/{iid}.classEndsAt (Timestamp | null)
- *   instructorLinks/{iid}_{sid} (instructorUid, studentUid, enrolledAt, via, status)
+ * Firestore names per build spec §3 (2-CLASS MODEL 2026-12-10):
+ *   instructorClasses/{iid}_{classId}.endsAt (Timestamp | null) — the
+ *     per-class end; 'main' mirrors it on users/{iid}.classEndsAt
+ *   users/{iid}.classEndsAt (Timestamp | null) — legacy main-class end
+ *   instructorLinks/{iid}_{sid} (instructorUid, studentUid, enrolledAt, via, status, classId)
  *   users/{sid}.instructorId / .instructorEnrolledAt
- *   groups/cohort_{iid} (type 'cohort') + members/posts/messages
+ *   groups/cohort_{iid} (type 'cohort') + members/posts/messages — main room
+ *   groups/cohort_{iid}_2 (type 'cohort') + members/posts/messages — second room
  *
  * Archive (COHORT ROOMS 2026-12-10): at end + 24h the room is marked
  * archived/read-only (archived: true, archivedAt: now, classEndedAt:
@@ -68,8 +84,135 @@ function classEndsAtMs(value) {
 }
 
 /** The deterministic class-room id (mirrors scripts/instructor-links.js). */
-function cohortGroupId(instructorUid) {
-  return "cohort_" + instructorUid;
+function cohortGroupId(instructorUid, classId) {
+  return classId === "second"
+    ? "cohort_" + instructorUid + "_2"
+    : "cohort_" + instructorUid;
+}
+
+/** classId from a class/link doc: 'second' or 'main' (absent = 'main'). */
+function classIdOf(value) {
+  return value === "second" ? "second" : "main";
+}
+
+/**
+ * Archive one class room: stamp archived + the class end ON THE GROUP
+ * DOC, so the 30-day purge timer survives the class end being cleared.
+ * A room that is already archived keeps its original stamp — never
+ * overwrite it, or the purge would be postponed on every run.
+ * @returns {Promise<number>} 1 when this run archived the room, 0 otherwise
+ */
+async function archiveRoom(db, writer, groupRef, endMs, nowMs) {
+  const gSnap = await groupRef.get();
+  if (!gSnap.exists) return 0;
+  const g = gSnap.data() || {};
+  if (g.archived) {
+    log(`room ${groupRef.id}: already archived — stamp kept`);
+    return 0;
+  }
+  writer.get().update(groupRef, {
+    archived: true,
+    archivedAt: new Date(nowMs),
+    classEndedAt: new Date(endMs),
+  });
+  log(`room ${groupRef.id}: archived (class ended ${new Date(endMs).toISOString()})`);
+  return 1;
+}
+
+/**
+ * Delete one class's links and release its students. Shared by the
+ * per-class pass (links filtered to that class) and the legacy pass
+ * (every link for the instructor).
+ * @returns {Promise<{links:number, cleared:number}>}
+ */
+async function releaseClassLinks(db, writer, iid, classIdOrNull) {
+  const linksSnap = await db.collection("instructorLinks")
+    .where("instructorUid", "==", iid)
+    .get();
+  let links = 0, cleared = 0;
+  for (const l of linksSnap.docs) {
+    const ld = l.data() || {};
+    if (classIdOrNull !== null && classIdOf(ld.classId) !== classIdOrNull) continue;
+    const sid = ld.studentUid;
+    writer.get().delete(l.ref);
+    links++;
+    if (!sid) {
+      loud(`link ${l.id}: no studentUid — doc deleted, no student to release`);
+      continue;
+    }
+    const sSnap = await db.collection("users").doc(sid).get();
+    if (!sSnap.exists) {
+      loud(`student ${sid}: user doc missing — link deleted, nothing to clear`);
+      continue;
+    }
+    const s = sSnap.data() || {};
+    if (s.instructorId !== iid) {
+      // Re-enrolled elsewhere since the link was written — never clobber.
+      log(`student ${sid}: now enrolled with ${s.instructorId || "(none)"} — left alone`);
+      continue;
+    }
+    writer.get().update(sSnap.ref, { instructorId: null, instructorEnrolledAt: null });
+    cleared++;
+  }
+  return { links, cleared };
+}
+
+/**
+ * Pass 1 — per-class sweep. One instructorClasses doc per class,
+ * endsAt past end + 24h: archive that class's room, delete that
+ * class's links, clear the class doc's endsAt (and the legacy
+ * users.classEndsAt for 'main'). Links without classId count as
+ * 'main'. Ids of instructors whose MAIN class closed here are added
+ * to mainClosedIds so the legacy pass never re-sweeps them (the
+ * batch is uncommitted until the end of the run, so the legacy query
+ * would otherwise still match them and double-count).
+ * @returns {Promise<{linksDeleted:number, studentsCleared:number, roomsArchived:number, closedIds:Set<string>}>}
+ */
+async function closeExpiredClasses(db, nowMs, cutoffMs, writer, mainClosedIds) {
+  let linksDeleted = 0, studentsCleared = 0, roomsArchived = 0;
+  const closedIds = new Set();
+  // Firestore accepts a JS Date for a Timestamp field; nulls never match
+  // a <= comparison, so classes with no end scheduled are excluded
+  // with no composite index needed.
+  const snap = await db.collection("instructorClasses")
+    .where("endsAt", "<=", new Date(cutoffMs))
+    .get();
+  if (snap.empty) {
+    log("cohort closer: no expired classes — per-class pass skipped");
+    return { linksDeleted, studentsCleared, roomsArchived, closedIds };
+  }
+  for (const d of snap.docs) {
+    const data = d.data() || {};
+    const iid = data.instructorUid || null;
+    const classId = classIdOf(data.classId) === "second" || String(d.id || "").endsWith("_second")
+      ? "second" : "main";
+    const endMs = classEndsAtMs(data.endsAt);
+    if (!iid) {
+      loud(`class doc ${d.id}: no instructorUid — skipped`);
+      continue;
+    }
+    if (!logic.isExpired(endMs, nowMs)) {
+      // The query already filters, but never trust the filter alone.
+      loud(`class ${d.id}: endsAt not past grace window — skipped`);
+      continue;
+    }
+    const roomId = data.roomId || cohortGroupId(iid, classId);
+    roomsArchived += await archiveRoom(db, writer, db.collection("groups").doc(roomId), endMs, nowMs);
+    const rel = await releaseClassLinks(db, writer, iid, classId);
+    linksDeleted += rel.links;
+    studentsCleared += rel.cleared;
+    writer.get().update(d.ref, { endsAt: null });
+    if (classId === "main") {
+      mainClosedIds.add(iid);
+      // Keep the legacy field in sync — the legacy pass reads it, and
+      // any other reader of classEndsAt must see the same truth.
+      const uSnap = await db.collection("users").doc(iid).get();
+      if (uSnap.exists) writer.get().update(uSnap.ref, { classEndsAt: null });
+    }
+    closedIds.add(iid);
+    log(`class ${d.id}: ${rel.links} link(s) deleted, ${rel.cleared} student(s) released, endsAt cleared`);
+  }
+  return { linksDeleted, studentsCleared, roomsArchived, closedIds };
 }
 
 /** Delete every doc in a group's subcollection (paged, 100 at a time). */
@@ -93,6 +236,25 @@ async function deleteSubcollection(db, writer, groupRef, sub) {
  */
 async function closeCohorts(db, nowMs) {
   const cutoffMs = nowMs - logic.GRACE_MS;
+  const writer = chunkedBatch(db);
+  // Distinct instructors closed across BOTH passes — one instructor
+  // with two expired classes counts once.
+  const closedInstructorIds = new Set();
+  let linksDeleted = 0, studentsCleared = 0, roomsArchived = 0;
+
+  // Pass 1 — per-class sweep (instructorClasses docs).
+  const mainClosedIds = new Set();
+  const perClass = await closeExpiredClasses(db, nowMs, cutoffMs, writer, mainClosedIds);
+  linksDeleted += perClass.linksDeleted;
+  studentsCleared += perClass.studentsCleared;
+  roomsArchived += perClass.roomsArchived;
+  for (const iid of perClass.closedIds) closedInstructorIds.add(iid);
+
+  // Pass 2 — legacy sweep (users.classEndsAt). Kept for instructors
+  // whose main class doc was never created. An instructor whose main
+  // class already closed in pass 1 is skipped: the batch is still
+  // uncommitted, so the query would otherwise match them again and
+  // every link would be counted twice.
   // Firestore accepts a JS Date for a Timestamp field; nulls never match
   // a <= comparison, so instructors with no end scheduled are excluded
   // with no composite index needed.
@@ -100,13 +262,14 @@ async function closeCohorts(db, nowMs) {
     .where("classEndsAt", "<=", new Date(cutoffMs))
     .get();
 
-  const writer = chunkedBatch(db);
-  let instructors = 0, linksDeleted = 0, studentsCleared = 0, roomsArchived = 0;
-
   if (!snap.empty) {
     for (const d of snap.docs) {
       const iid = d.id;
       const data = d.data() || {};
+      if (mainClosedIds.has(iid)) {
+        log(`instructor ${iid}: main class already closed in the per-class pass — legacy pass skipped`);
+        continue;
+      }
       const endMs = classEndsAtMs(data.classEndsAt);
       if (!logic.isExpired(endMs, nowMs)) {
         // The query already filters, but never trust the filter alone:
@@ -120,55 +283,14 @@ async function closeCohorts(db, nowMs) {
       // purge timer survives classEndsAt being cleared below. A room
       // that is already archived keeps its original stamp — never
       // overwrite it, or the purge would be postponed on every run.
-      const groupRef = db.collection("groups").doc(cohortGroupId(iid));
-      const gSnap = await groupRef.get();
-      if (gSnap.exists) {
-        const g = gSnap.data() || {};
-        if (!g.archived) {
-          writer.get().update(groupRef, {
-            archived: true,
-            archivedAt: new Date(nowMs),
-            classEndedAt: new Date(endMs),
-          });
-          roomsArchived++;
-          log(`instructor ${iid}: room ${cohortGroupId(iid)} archived (class ended ${new Date(endMs).toISOString()})`);
-        } else {
-          log(`instructor ${iid}: room ${cohortGroupId(iid)} already archived — stamp kept`);
-        }
-      }
+      roomsArchived += await archiveRoom(db, writer, db.collection("groups").doc(cohortGroupId(iid)), endMs, nowMs);
 
-      const linksSnap = await db.collection("instructorLinks")
-        .where("instructorUid", "==", iid)
-        .get();
-      let links = 0, cleared = 0;
-      for (const l of linksSnap.docs) {
-        const ld = l.data() || {};
-        const sid = ld.studentUid;
-        writer.get().delete(l.ref);
-        links++;
-        if (!sid) {
-          loud(`link ${l.id}: no studentUid — doc deleted, no student to release`);
-          continue;
-        }
-        const sSnap = await db.collection("users").doc(sid).get();
-        if (!sSnap.exists) {
-          loud(`student ${sid}: user doc missing — link deleted, nothing to clear`);
-          continue;
-        }
-        const s = sSnap.data() || {};
-        if (s.instructorId !== iid) {
-          // Re-enrolled elsewhere since the link was written — never clobber.
-          log(`student ${sid}: now enrolled with ${s.instructorId || "(none)"} — left alone`);
-          continue;
-        }
-        writer.get().update(sSnap.ref, { instructorId: null, instructorEnrolledAt: null });
-        cleared++;
-      }
+      const rel = await releaseClassLinks(db, writer, iid, null);
       writer.get().update(d.ref, { classEndsAt: null });
-      instructors++;
-      linksDeleted += links;
-      studentsCleared += cleared;
-      log(`instructor ${iid}: ${links} link(s) deleted, ${cleared} student(s) released, classEndsAt cleared`);
+      closedInstructorIds.add(iid);
+      linksDeleted += rel.links;
+      studentsCleared += rel.cleared;
+      log(`instructor ${iid}: ${rel.links} link(s) deleted, ${rel.cleared} student(s) released, classEndsAt cleared`);
     }
   } else {
     log("cohort closer: no expired cohorts — nothing to do");
@@ -199,6 +321,7 @@ async function closeCohorts(db, nowMs) {
   }
 
   await writer.commitAll();
+  const instructors = closedInstructorIds.size;
   log(`cohort closer run complete: ${instructors} instructor(s), ${linksDeleted} link(s) deleted, ${studentsCleared} student(s) released, ${roomsArchived} room(s) archived, ${roomsPurged} room(s) purged`);
   return { instructors, linksDeleted, studentsCleared, roomsArchived, roomsPurged };
 }
@@ -233,4 +356,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { closeCohorts, chunkedBatch, classEndsAtMs, cohortGroupId };
+module.exports = { closeCohorts, closeExpiredClasses, chunkedBatch, classEndsAtMs, cohortGroupId, classIdOf };

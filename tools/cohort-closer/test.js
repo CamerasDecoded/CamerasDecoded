@@ -13,6 +13,14 @@
  *     SURVIVE (read-only room); an already-archived room keeps its
  *     original stamp; a room archived 31 days ago is purged with its
  *     subcollections, a room archived 10 days ago survives.
+ *   - 2-class sweep: a per-class pass over instructorClasses docs —
+ *     each class archives ITS room and deletes only ITS links (a link
+ *     without classId counts as 'main'); a main-class close also
+ *     clears the legacy users.classEndsAt and the legacy pass then
+ *     skips that instructor (no double-count); a second class closes
+ *     while the main class has no end; a grace-window class is
+ *     untouched by both passes; one instructor with two expired
+ *     classes counts once.
  */
 "use strict";
 const assert = require("node:assert/strict");
@@ -262,6 +270,81 @@ async function main() {
   assert.deepEqual(r2, { instructors: 0, linksDeleted: 0, studentsCleared: 0, roomsArchived: 0, roomsPurged: 0 });
   assert.deepEqual(dump(db), before);
   console.log("second run: no-op (0/0/0/0/0, state unchanged) — OK");
+
+  // ---- 2-class sweep: fresh db, per-class pass + legacy skip ----
+  const db2 = new FakeDb({
+    // instG: BOTH classes expired; the legacy field is expired too —
+    // the per-class pass must close main (and clear the legacy field),
+    // and the legacy pass must then SKIP instG (no double-count).
+    "users/instG": { role: "Instructor", classEndsAt: ts(NOW - 25 * HOUR) },
+    "instructorClasses/instG_main": { instructorUid: "instG", classId: "main", endsAt: ts(NOW - 25 * HOUR), roomId: "cohort_instG" },
+    "instructorClasses/instG_second": { instructorUid: "instG", classId: "second", endsAt: ts(NOW - 48 * HOUR), roomId: "cohort_instG_2" },
+    // instH: ONLY the second class expires; the main class has no end.
+    "users/instH": { role: "Instructor", classEndsAt: null },
+    "instructorClasses/instH_second": { instructorUid: "instH", classId: "second", endsAt: ts(NOW - 25 * HOUR), roomId: "cohort_instH_2" },
+    // instJ: main class ended 23h ago — inside the grace window, both passes skip.
+    "users/instJ": { role: "Instructor", classEndsAt: ts(NOW + 5 * 24 * HOUR) },
+    "instructorClasses/instJ_main": { instructorUid: "instJ", classId: "main", endsAt: ts(NOW - 23 * HOUR), roomId: "cohort_instJ" },
+    "users/g1": { instructorId: "instG", instructorEnrolledAt: ts(NOW - 30 * 24 * HOUR) },
+    "users/g2": { instructorId: "instG", instructorEnrolledAt: ts(NOW - 30 * 24 * HOUR) },
+    "users/g3": { instructorId: "instH", instructorEnrolledAt: ts(NOW - 2 * HOUR) }, // re-enrolled elsewhere
+    "users/h1": { instructorId: "instH", instructorEnrolledAt: ts(NOW - 10 * 24 * HOUR) },
+    "users/j1": { instructorId: "instJ", instructorEnrolledAt: ts(NOW - 10 * 24 * HOUR) },
+    "instructorLinks/instG_g1": { instructorUid: "instG", studentUid: "g1", status: "active" }, // NO classId — counts as main
+    "instructorLinks/instG_g2": { instructorUid: "instG", studentUid: "g2", status: "active", classId: "second" },
+    "instructorLinks/instG_g3": { instructorUid: "instG", studentUid: "g3", status: "active", classId: "second" },
+    "instructorLinks/instH_h1": { instructorUid: "instH", studentUid: "h1", status: "active", classId: "second" },
+    "instructorLinks/instJ_j1": { instructorUid: "instJ", studentUid: "j1", status: "active", classId: "main" },
+    "groups/cohort_instG": { type: "cohort", ownerUid: "instG", archived: false },
+    "groups/cohort_instG_2": { type: "cohort", ownerUid: "instG", archived: false },
+    "groups/cohort_instH_2": { type: "cohort", ownerUid: "instH", archived: false },
+    "groups/cohort_instJ": { type: "cohort", ownerUid: "instJ", archived: false },
+  });
+  const r3 = await closeCohorts(db2, NOW);
+  // 2 instructors (instG counts ONCE despite two expired classes);
+  // 4 links deleted (g1, g2, g3, h1); 3 students released (g3 moved on);
+  // 3 rooms archived (G main, G second, H second); 0 purged.
+  assert.deepEqual(r3, { instructors: 2, linksDeleted: 4, studentsCleared: 3, roomsArchived: 3, roomsPurged: 0 });
+  console.log("per-class run totals: 2 instructors, 4 links deleted, 3 students released, 3 rooms archived — OK");
+
+  const s2 = dump(db2);
+  // instG: both class docs cleared, legacy field cleared, both rooms
+  // archived with their own class ends stamped on the group docs.
+  assert.equal(s2["instructorClasses/instG_main"].endsAt, null);
+  assert.equal(s2["instructorClasses/instG_second"].endsAt, null);
+  assert.equal(s2["users/instG"].classEndsAt, null);
+  assert.equal(s2["groups/cohort_instG"].archived, true);
+  assert.equal(s2["groups/cohort_instG"].classEndedAt, NOW - 25 * HOUR);
+  assert.equal(s2["groups/cohort_instG_2"].archived, true);
+  assert.equal(s2["groups/cohort_instG_2"].classEndedAt, NOW - 48 * HOUR);
+  // The legacy link without classId was swept as a MAIN link.
+  assert.equal(s2["instructorLinks/instG_g1"], undefined);
+  assert.equal(s2["users/g1"].instructorId, null);
+  assert.equal(s2["instructorLinks/instG_g2"], undefined);
+  assert.equal(s2["users/g2"].instructorId, null);
+  // g3's stale second-class link is deleted, but g3 (now with instH) is not cleared.
+  assert.equal(s2["instructorLinks/instG_g3"], undefined);
+  assert.equal(s2["users/g3"].instructorId, "instH");
+  // instH: only the second class closed; main untouched, no legacy field set.
+  assert.equal(s2["instructorClasses/instH_second"].endsAt, null);
+  assert.equal(s2["users/instH"].classEndsAt, null);
+  assert.equal(s2["groups/cohort_instH_2"].archived, true);
+  assert.equal(s2["instructorLinks/instH_h1"], undefined);
+  assert.equal(s2["users/h1"].instructorId, null);
+  // instJ: grace window — class doc, legacy field, link, room all untouched.
+  assert.equal(s2["instructorClasses/instJ_main"].endsAt, NOW - 23 * HOUR);
+  assert.equal(s2["users/instJ"].classEndsAt, NOW + 5 * 24 * HOUR);
+  assert.notEqual(s2["instructorLinks/instJ_j1"], undefined);
+  assert.equal(s2["groups/cohort_instJ"].archived, false);
+  assert.equal(s2["users/j1"].instructorId, "instJ");
+  console.log("per-class state: each room archived with its own end, legacy link swept as main, grace-window class untouched — OK");
+
+  // second run on the 2-class db: idempotent no-op
+  const before2 = dump(db2);
+  const r4 = await closeCohorts(db2, NOW);
+  assert.deepEqual(r4, { instructors: 0, linksDeleted: 0, studentsCleared: 0, roomsArchived: 0, roomsPurged: 0 });
+  assert.deepEqual(dump(db2), before2);
+  console.log("per-class second run: no-op (0/0/0/0/0, state unchanged) — OK");
 
   console.log("\nALL SELF-TESTS PASSED");
 }

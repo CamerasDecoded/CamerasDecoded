@@ -6,7 +6,7 @@
   <title>Instructor Dashboard — Cameras Decoded</title>
 
   <!-- ===== MASTER LOADER ===== -->
-  <script src="/scripts/master-loader.js?v=20261210a"></script>
+  <script src="/scripts/master-loader.js?v=20261210b"></script>
 
   <!-- ===== FIREBASE SDKs ===== -->
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
@@ -18,6 +18,12 @@
 
   <!-- ===== USER STATE (creates window.USER) ===== -->
   <script src="/scripts/user-state.js?v=20261204a"></script>
+
+  <!-- ===== PUBLIC MIRROR HELPER (Phase A1, PR #1080) ===== -->
+  <!-- Loaded directly (same tag A1's pages use). The file does not exist
+       on main until A1 merges — the tag 404s harmlessly and every call
+       below is null-guarded, so the dashboard works either way. -->
+  <script src="/scripts/instructor-public.js?v=20261210a"></script>
 
   <!-- ===== SHARED COMPONENT SCRIPTS ===== -->
   <script src="/header.js?v=20261109a"></script>
@@ -380,7 +386,7 @@
     .users-table-wrap h3[role="button"] { cursor:pointer; }
     .users-table-wrap h3 .collapse-chevron { width:9px; height:9px; border-right:2px solid var(--green); border-bottom:2px solid var(--green); transform:rotate(45deg); transition:transform .25s var(--transition-smooth); flex-shrink:0; margin-top:-4px; }
     .users-table-wrap.collapsed h3 .collapse-chevron { transform:rotate(-45deg); margin-top:1px; }
-    .users-table-wrap.collapsed #studentsTableBodyWrap { display:none; }
+    .users-table-wrap.collapsed #studentsTableBodyWrapMain, .users-table-wrap.collapsed #studentsTableBodyWrapSecond { display:none; }
     .users-table-wrap h3 .refresh-btn { margin-left:auto; }
     .users-table-wrap table { width:100%; border-collapse:collapse; font-size:13px; color:var(--text-muted); }
     .users-table-wrap table thead th {
@@ -454,6 +460,59 @@
          74px value as bottom-nav.js and operator-dashboard.css. */
       body { padding-bottom:calc(74px + env(safe-area-inset-bottom, 0px)) !important; }
     }
+
+    /* ===== TWO CLASSES (Phase B1, 2026-12-10) ===== */
+    /* One invite section, two class blocks. The divider between them is
+       a plain border-top — on phones the whole section goes flat with
+       the .users-table-wrap rule below, dividers only. */
+    .class-block { padding-top:6px; }
+    .class-block + .class-block { border-top:1px solid rgba(255,255,255,0.08); margin-top:18px; padding-top:18px; }
+    .class-block .class-title { font-family:'Space Mono',monospace; font-size:15px; color:#fff; margin-bottom:10px; display:flex; align-items:center; gap:8px; }
+    .class-block .class-title .class-tag { font-size:11px; color:var(--text-muted); border:1px solid var(--border-dim); border-radius:20px; padding:2px 10px; font-family:'Space Mono',monospace; }
+    .class-block .class-title .class-tag.paused { color:#e0b12d; border-color:#e0b12d; }
+
+    /* Class-words edit form (name / description / welcome message).
+       The [hidden] guard is load-bearing: .words-form sets
+       display:flex, and author display rules beat the UA's
+       [hidden]{display:none} — without it the form renders even
+       when hidden is set (it stayed open after every save). */
+    [hidden] { display:none !important; }
+    .words-form { margin-top:12px; display:flex; flex-direction:column; gap:10px; }
+    .words-form label { font-size:12px; color:var(--text-muted); font-family:'Space Mono',monospace; text-transform:uppercase; letter-spacing:0.5px; }
+    .words-form input[type="text"], .words-form textarea {
+      width:100%; background:transparent; border:1px solid var(--green); color:#fff;
+      padding:8px 12px; border-radius:6px; font-family:'Montserrat',sans-serif; font-size:13px;
+    }
+    .words-form textarea { min-height:64px; resize:vertical; }
+    .words-form .invite-actions { margin-top:2px; }
+    .words-current { font-size:13px; color:var(--text-muted); line-height:1.6; margin:4px 0 0; }
+    .words-current strong { color:#fff; font-weight:600; }
+
+    /* Weekly digest: four mini-stats + top performer, divider rows. */
+    .digest-grid { display:grid; grid-template-columns:1fr 1fr; gap:0 20px; margin-top:6px; }
+    .digest-item { padding:10px 0; border-bottom:1px solid rgba(255,255,255,0.06); }
+    .digest-item .digest-num { font-size:24px; font-weight:700; color:var(--green); font-family:'Space Mono',monospace; }
+    .digest-item .digest-label { font-size:12px; color:var(--text-muted); font-family:'Space Mono',monospace; text-transform:uppercase; letter-spacing:0.5px; }
+    .digest-item .digest-sub { font-size:12px; color:var(--text-muted); margin-top:2px; }
+    .digest-top { padding:12px 0 2px; font-size:14px; color:#fff; }
+    .digest-top strong { color:var(--green); }
+
+    /* Earnings: totals row + recent commission rows, divider rows. */
+    .earn-totals { display:flex; gap:24px; flex-wrap:wrap; margin:6px 0 4px; }
+    .earn-total .earn-num { font-size:28px; font-weight:700; color:var(--green); font-family:'Space Mono',monospace; }
+    .earn-total .earn-label { font-size:11px; color:var(--text-muted); font-family:'Space Mono',monospace; text-transform:uppercase; letter-spacing:0.5px; }
+    .earn-row { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:10px 0; border-bottom:1px solid rgba(255,255,255,0.06); font-size:13px; }
+    .earn-row:last-child { border-bottom:none; }
+    .earn-row .earn-what { color:#fff; }
+    .earn-row .earn-meta { color:var(--text-muted); font-size:12px; margin-top:2px; }
+    .earn-row .earn-amt { color:var(--green); font-family:'Space Mono',monospace; font-weight:700; white-space:nowrap; }
+
+    /* Student avatars in the table: the student's public photo, or an
+       initials circle when they have none. 32px, never a generic image. */
+    .student-cell { display:flex; align-items:center; gap:10px; min-width:140px; }
+    .student-avatar { width:32px; height:32px; border-radius:50%; object-fit:cover; border:1px solid var(--border-dim); flex-shrink:0; background:#1a1a1a; }
+    .student-initials { width:32px; height:32px; border-radius:50%; border:1px solid var(--green); color:var(--green); display:flex; align-items:center; justify-content:center; font-family:'Space Mono',monospace; font-size:12px; font-weight:700; flex-shrink:0; background:rgba(141,235,0,0.06); }
+    .student-cell .student-name { color:#fff; }
 
     /* ===== FLAT MOBILE (<=640px): cards go flat, divider rows only.
        Applies to the students table + activity cards on this screen.
@@ -534,56 +593,190 @@
       </div>
     </div>
 
-    <!-- INVITE LINK -->
+    <!-- WEEKLY DIGEST (Phase B1) — from the nightly roster summary
+         only (instructorRosters/{uid}): new enrollments, active this
+         week, gone quiet, top performer. The roster is a single
+         snapshot, not a time series, so this card shows this week's
+         counts — never a trend or a "top mover" (that would be faked). -->
+    <div class="users-table-wrap" id="digestSection" style="margin-bottom:24px;">
+      <h3>
+        <i class="fas fa-calendar-week"></i> This week in your class
+      </h3>
+      <p class="invite-note" id="digestNote">From your nightly roster summary — new enrollments, who was active, who went quiet, and your top performer.</p>
+      <div id="digestBody"><p class="invite-note">Loading this week's numbers…</p></div>
+    </div>
+
+    <!-- EARNINGS (Phase B1) — the A2 commission ledger
+         (users/{uid}/commissions, 40% of a linked student's first Pro
+         payment). No payout UI: Stripe Connect is not built yet. -->
+    <div class="users-table-wrap" id="earningsSection" style="margin-bottom:24px;">
+      <h3>
+        <i class="fas fa-coins"></i> Earnings
+      </h3>
+      <div id="earningsBody"><p class="invite-note">Loading earnings…</p></div>
+      <p class="invite-note">Payouts are not set up yet — when Stripe Connect lands, your payout account status will show here. There is no payout action on this page.</p>
+    </div>
+
+    <!-- YOUR CLASSES (Phase B1 — 2-class model) -->
+    <!-- Two classes, two invite links, two rooms, two end dates. Your
+         existing students are in your Main class. A student can only be
+         in one class at a time. -->
     <div class="users-table-wrap" id="inviteSection" style="margin-bottom:24px;">
       <h3>
-        <i class="fas fa-link"></i> Your invite link
+        <i class="fas fa-link"></i> Your classes
       </h3>
-      <div class="invite-link" id="inviteLink">—</div>
-      <p class="invite-note">Your students open this link and enroll themselves when they sign up. No invites to send, no accounts to make for them.</p>
-      <div class="invite-actions">
-        <button class="load-more-btn" id="copyInviteBtn" type="button">Copy invite</button>
-        <button class="load-more-btn" id="rotateInviteBtn" type="button">Rotate code</button>
-        <button class="load-more-btn" id="toggleInviteBtn" type="button">Pause invites</button>
-      </div>
+      <p class="invite-note">Two classes, two invite links, two rooms. Your existing students are in your Main class.</p>
 
-      <!-- CLASS ROOM (COHORT ROOMS 2026-12-10) -->
-      <div class="class-end">
-        <h3>Class room</h3>
-        <p class="invite-note">Your students join this room automatically when they enroll — posts and chat, just for your class.</p>
+      <!-- MAIN CLASS — ids kept from the single-class layout -->
+      <div class="class-block" id="classMain">
+        <div class="class-title"><span id="classMainName">Main class</span><span class="class-tag" id="classMainTag">Main</span></div>
+        <div class="invite-link" id="inviteLink">—</div>
+        <p class="invite-note">Your students open this link and enroll themselves when they sign up. No invites to send, no accounts to make for them.</p>
         <div class="invite-actions">
-          <a class="load-more-btn" id="openRoomBtn" href="#" style="text-decoration:none;text-align:center;">Open class room</a>
+          <button class="load-more-btn" id="copyInviteBtn" type="button">Copy invite</button>
+          <button class="load-more-btn" id="rotateInviteBtn" type="button">Rotate code</button>
+          <button class="load-more-btn" id="toggleInviteBtn" type="button">Pause invites</button>
+        </div>
+
+        <!-- CLASS ROOM (COHORT ROOMS 2026-12-10) -->
+        <div class="class-end">
+          <h3>Class room</h3>
+          <p class="invite-note">Your students join this room automatically when they enroll — posts and chat, just for your class.</p>
+          <div class="invite-actions">
+            <a class="load-more-btn" id="openRoomBtn" href="#" style="text-decoration:none;text-align:center;">Open class room</a>
+          </div>
+        </div>
+
+        <!-- CLASS WORDS (Phase B1) — name / description / welcome message -->
+        <div class="class-end">
+          <h3>Class words</h3>
+          <p class="invite-note">The name, description and welcome message students see in your room — and on your public page.</p>
+          <p class="words-current" id="wordsCurrentMain">Loading class words…</p>
+          <div class="invite-actions">
+            <button class="load-more-btn" id="editWordsMainBtn" type="button">Edit class words</button>
+          </div>
+          <div class="words-form" id="wordsFormMain" hidden>
+            <label for="wordsNameMain">Class name</label>
+            <input type="text" id="wordsNameMain" maxlength="80" autocomplete="off">
+            <label for="wordsDescMain">Description</label>
+            <textarea id="wordsDescMain" maxlength="500"></textarea>
+            <label for="wordsWelcomeMain">Welcome message</label>
+            <textarea id="wordsWelcomeMain" maxlength="500"></textarea>
+            <div class="invite-actions">
+              <button class="load-more-btn" id="saveWordsMainBtn" type="button">Save class words</button>
+              <button class="load-more-btn" id="cancelWordsMainBtn" type="button">Cancel</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- CLASS END -->
+        <div class="class-end">
+          <h3>Class end</h3>
+          <p class="invite-note" id="classEndStatus">No class end set — students stay enrolled until you end the class.</p>
+          <div class="invite-actions">
+            <input type="date" id="classEndDate" aria-label="Class end date">
+            <button class="load-more-btn" id="setClassEndBtn" type="button">Set end date</button>
+            <button class="load-more-btn" id="endClassNowBtn" type="button">End class now</button>
+            <button class="load-more-btn" id="clearClassEndBtn" type="button" style="display:none;">Clear</button>
+          </div>
         </div>
       </div>
 
-      <!-- CLASS END -->
-      <div class="class-end">
-        <h3>Class end</h3>
-        <p class="invite-note" id="classEndStatus">No class end set — students stay enrolled until you end the class.</p>
-        <div class="invite-actions">
-          <input type="date" id="classEndDate" aria-label="Class end date">
-          <button class="load-more-btn" id="setClassEndBtn" type="button">Set end date</button>
-          <button class="load-more-btn" id="endClassNowBtn" type="button">End class now</button>
-          <button class="load-more-btn" id="clearClassEndBtn" type="button" style="display:none;">Clear</button>
+      <!-- SECOND CLASS -->
+      <div class="class-block" id="classSecond">
+        <div class="class-title"><span id="classSecondName">Second class</span><span class="class-tag" id="classSecondTag">Second</span></div>
+        <div id="secondSetup">
+          <p class="invite-note">A second class gets its own invite link, room and end date. Your students can only be in one class at a time — someone in your Main class leaves it first to switch.</p>
+          <div class="invite-actions">
+            <button class="load-more-btn" id="setupSecondBtn" type="button">Set up second class</button>
+          </div>
+        </div>
+        <div id="secondBody" hidden>
+          <div class="invite-link" id="inviteLink2">—</div>
+          <p class="invite-note">Your second class's own invite link — students who open it enroll in your Second class.</p>
+          <div class="invite-actions">
+            <button class="load-more-btn" id="copyInviteBtn2" type="button">Copy invite</button>
+            <button class="load-more-btn" id="rotateInviteBtn2" type="button">Rotate code</button>
+            <button class="load-more-btn" id="toggleInviteBtn2" type="button">Pause invites</button>
+          </div>
+
+          <div class="class-end">
+            <h3>Class room</h3>
+            <p class="invite-note">Your second class's own room — posts and chat, just for these students.</p>
+            <div class="invite-actions">
+              <a class="load-more-btn" id="openRoomBtn2" href="#" style="text-decoration:none;text-align:center;">Open class room</a>
+            </div>
+          </div>
+
+          <div class="class-end">
+            <h3>Class words</h3>
+            <p class="invite-note">The name, description and welcome message your second class sees in their room.</p>
+            <p class="words-current" id="wordsCurrentSecond">Loading class words…</p>
+            <div class="invite-actions">
+              <button class="load-more-btn" id="editWordsSecondBtn" type="button">Edit class words</button>
+            </div>
+            <div class="words-form" id="wordsFormSecond" hidden>
+              <label for="wordsNameSecond">Class name</label>
+              <input type="text" id="wordsNameSecond" maxlength="80" autocomplete="off">
+              <label for="wordsDescSecond">Description</label>
+              <textarea id="wordsDescSecond" maxlength="500"></textarea>
+              <label for="wordsWelcomeSecond">Welcome message</label>
+              <textarea id="wordsWelcomeSecond" maxlength="500"></textarea>
+              <div class="invite-actions">
+                <button class="load-more-btn" id="saveWordsSecondBtn" type="button">Save class words</button>
+                <button class="load-more-btn" id="cancelWordsSecondBtn" type="button">Cancel</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="class-end">
+            <h3>Class end</h3>
+            <p class="invite-note" id="classEndStatus2">No class end set — students stay enrolled until you end the class.</p>
+            <div class="invite-actions">
+              <input type="date" id="classEndDate2" aria-label="Second class end date">
+              <button class="load-more-btn" id="setClassEndBtn2" type="button">Set end date</button>
+              <button class="load-more-btn" id="endClassNowBtn2" type="button">End class now</button>
+              <button class="load-more-btn" id="clearClassEndBtn2" type="button" style="display:none;">Clear</button>
+            </div>
+          </div>
         </div>
       </div>
     </div>
 
-    <!-- STUDENTS TABLE -->
-    <div class="users-table-wrap" id="studentsSection">
-      <h3 id="studentsSectionHeader" role="button" tabindex="0" aria-expanded="true" aria-controls="studentsTableBodyWrap">
-        <i class="fas fa-user-graduate"></i> My Students
+    <!-- STUDENTS TABLES (Phase B1 — one list per class) -->
+    <!-- One shared paged query over instructorLinks; each row lands in
+         its class's table by the link's classId (absent = main). -->
+    <div class="users-table-wrap" id="studentsSectionMain" style="margin-bottom:24px;">
+      <h3 id="studentsSectionHeaderMain" role="button" tabindex="0" aria-expanded="true" aria-controls="studentsTableBodyWrapMain">
+        <i class="fas fa-user-graduate"></i> Main class — Students
         <span class="collapse-chevron" aria-hidden="true"></span>
         <button class="refresh-btn" onclick="loadStudentsTable(true)" title="Pulls fresh student data from the server">Refresh</button>
       </h3>
-      <div id="studentsTableBodyWrap" style="overflow-x:auto;">
+      <div id="studentsTableBodyWrapMain" style="overflow-x:auto;">
         <table>
           <thead>
             <tr><th>Student</th><th>Enrolled</th><th>Via</th><th>Status</th><th>Progress</th><th>Badges</th><th>Last active</th><th>Action</th></tr>
           </thead>
-          <tbody id="studentsTableBody"><tr><td colspan="8" style="text-align:center; padding:20px;">Loading students...</td></tr></tbody>
+          <tbody id="studentsTableBodyMain"><tr><td colspan="8" style="text-align:center; padding:20px;">Loading students...</td></tr></tbody>
         </table>
-        <div id="loadMoreContainer"></div>
+        <div id="loadMoreContainerMain"></div>
+      </div>
+    </div>
+
+    <div class="users-table-wrap" id="studentsSectionSecond">
+      <h3 id="studentsSectionHeaderSecond" role="button" tabindex="0" aria-expanded="true" aria-controls="studentsTableBodyWrapSecond">
+        <i class="fas fa-user-graduate"></i> Second class — Students
+        <span class="collapse-chevron" aria-hidden="true"></span>
+        <button class="refresh-btn" onclick="loadStudentsTable(true)" title="Pulls fresh student data from the server">Refresh</button>
+      </h3>
+      <div id="studentsTableBodyWrapSecond" style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr><th>Student</th><th>Enrolled</th><th>Via</th><th>Status</th><th>Progress</th><th>Badges</th><th>Last active</th><th>Action</th></tr>
+          </thead>
+          <tbody id="studentsTableBodySecond"><tr><td colspan="8" style="text-align:center; padding:20px;">Loading students...</td></tr></tbody>
+        </table>
+        <div id="loadMoreContainerSecond"></div>
       </div>
     </div>
 
@@ -909,17 +1102,71 @@
       var s = String(status);
       return s.charAt(0).toUpperCase() + s.slice(1);
     }
-    async function resolveStudentNames(linkDocs) {
-      // publicProfiles is public-read; one get per student, in parallel.
-      var names = {};
+    // Student display profiles: publicProfiles is public-read; one get
+    // per student, in parallel. Name + photo (avatarUrl) — the photo
+    // renders in the table; a missing photo renders initials instead.
+    // Nothing here reads a student's private users doc.
+    async function resolveStudentProfiles(linkDocs) {
+      var profiles = {};
       await Promise.all(linkDocs.map(function (doc) {
         var sid = doc.data().studentUid;
         return db.collection('publicProfiles').doc(sid).get().then(function (snap) {
           var p = snap.exists ? (snap.data() || {}) : {};
-          names[sid] = p.displayName || p.username || sid.slice(0, 8);
-        }).catch(function () { names[sid] = sid.slice(0, 8); });
+          profiles[sid] = {
+            name: p.displayName || p.username || sid.slice(0, 8),
+            avatarUrl: (typeof p.avatarUrl === 'string' && p.avatarUrl) ? p.avatarUrl : null
+          };
+        }).catch(function () { profiles[sid] = { name: sid.slice(0, 8), avatarUrl: null }; });
       }));
-      return names;
+      return profiles;
+    }
+    function resolveStudentNames(linkDocs) {
+      return resolveStudentProfiles(linkDocs).then(function (profiles) {
+        var names = {};
+        Object.keys(profiles).forEach(function (sid) { names[sid] = profiles[sid].name; });
+        return names;
+      });
+    }
+    function initialsFor(name) {
+      var parts = String(name || '').trim().split(/\s+/).filter(function (p) { return p; });
+      if (!parts.length) return '?';
+      var first = parts[0].charAt(0);
+      var second = parts.length > 1 ? parts[parts.length - 1].charAt(0) : '';
+      return (first + second).toUpperCase();
+    }
+    // The Student cell: the student's public photo, or an initials
+    // circle when they have no photo. (The instructor's own avatar has
+    // no meaning in a table of students — these are student photos.)
+    function studentCell(profile, name) {
+      var cell = document.createElement('td');
+      var wrap = document.createElement('span');
+      wrap.className = 'student-cell';
+      if (profile && profile.avatarUrl) {
+        var img = document.createElement('img');
+        img.className = 'student-avatar';
+        img.src = profile.avatarUrl;
+        img.alt = '';
+        img.referrerPolicy = 'no-referrer';
+        // A broken photo URL falls back to initials, never a broken image.
+        img.onerror = function () {
+          var ini = document.createElement('span');
+          ini.className = 'student-initials';
+          ini.textContent = initialsFor(name);
+          if (img.parentNode) img.parentNode.replaceChild(ini, img);
+        };
+        wrap.appendChild(img);
+      } else {
+        var ini = document.createElement('span');
+        ini.className = 'student-initials';
+        ini.textContent = initialsFor(name);
+        wrap.appendChild(ini);
+      }
+      var n = document.createElement('span');
+      n.className = 'student-name';
+      n.textContent = name;
+      wrap.appendChild(n);
+      cell.appendChild(wrap);
+      return cell;
     }
 
     async function loadStudentsTable(forceReset = false, instructorId) {
@@ -928,10 +1175,16 @@
       // Roster progress for the table cells (one doc read, shared
       // with the stats strip). Missing doc -> "—" cells, not an error.
       try { await loadRosterSummary(instructorId); } catch (e) {}
+      var tbodyMain = document.getElementById('studentsTableBodyMain');
+      var tbodySecond = document.getElementById('studentsTableBodySecond');
       if (forceReset) {
         lastDoc = null;
-        document.getElementById('studentsTableBody').innerHTML = '<tr><td colspan="8" style="text-align:center;padding:20px;">Loading students...</td></tr>';
-        document.getElementById('loadMoreContainer').innerHTML = '';
+        if (tbodyMain) tbodyMain.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:20px;">Loading students...</td></tr>';
+        if (tbodySecond) tbodySecond.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:20px;">Loading students...</td></tr>';
+        var lmM = document.getElementById('loadMoreContainerMain');
+        var lmS = document.getElementById('loadMoreContainerSecond');
+        if (lmM) lmM.innerHTML = '';
+        if (lmS) lmS.innerHTML = '';
       }
 
       let query = db.collection('instructorLinks')
@@ -943,32 +1196,63 @@
 
       try {
         const snapshot = await query.get();
-        const tbody = document.getElementById('studentsTableBody');
 
+        // One shared paged query; each row lands in its class's table
+        // by the link's classId (absent = main). A page can hold both
+        // classes, so the Load More button lives under BOTH tables and
+        // both call this same loader.
         if (snapshot.empty && !lastDoc) {
-          tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:20px;">No students enrolled yet — share your invite link above to add your first student.</td></tr>';
+          if (tbodyMain) tbodyMain.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:20px;">No students enrolled yet — share your invite link above to add your first student.</td></tr>';
+          if (tbodySecond) tbodySecond.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:20px;">No students in your Second class yet — set it up above, then share its invite link.</td></tr>';
           return;
         }
 
         if (snapshot.empty && lastDoc) {
-          document.getElementById('loadMoreContainer').innerHTML = '<p style="text-align:center;color:var(--text-muted);font-size:13px;">— End of list —</p>';
+          var endHtml = '<p style="text-align:center;color:var(--text-muted);font-size:13px;">— End of list —</p>';
+          var lmM2 = document.getElementById('loadMoreContainerMain');
+          var lmS2 = document.getElementById('loadMoreContainerSecond');
+          if (lmM2) lmM2.innerHTML = endHtml;
+          if (lmS2) lmS2.innerHTML = endHtml;
           return;
         }
 
-        if (!lastDoc) tbody.innerHTML = '';
+        if (!lastDoc) {
+          if (tbodyMain) tbodyMain.innerHTML = '';
+          if (tbodySecond) tbodySecond.innerHTML = '';
+        }
 
+        var isFirstPage = !lastDoc;
         lastDoc = snapshot.docs[snapshot.docs.length - 1];
-        const names = await resolveStudentNames(snapshot.docs);
+        const profiles = await resolveStudentProfiles(snapshot.docs);
+
+        // On the first page the tbodies were just emptied; track rows
+        // added in THIS page so a class with no students this page
+        // still gets its honest empty row.
+        var pageMain = 0, pageSecond = 0;
+
+        // A later page can add a class's first student after the first
+        // page showed that class's empty row — drop the empty row so
+        // real rows never sit under it.
+        if (!isFirstPage) {
+          [tbodyMain, tbodySecond].forEach(function (tb) {
+            if (!tb) return;
+            var first = tb.querySelector('tr');
+            if (first && first.querySelector('td[colspan="8"]')) tb.innerHTML = '';
+          });
+        }
 
         snapshot.forEach(doc => {
           const l = doc.data();
           const sid = l.studentUid;
-          const name = names[sid] || sid.slice(0, 8);
+          const profile = profiles[sid] || { name: sid.slice(0, 8), avatarUrl: null };
+          const name = profile.name;
+          const classId = (l.classId === 'second') ? 'second' : 'main';
           const entry = rosterEntryFor(sid);
           const row = document.createElement('tr');
           row.dataset.studentUid = sid;
+          row.dataset.classId = classId;
           const td = function (text) { var c = document.createElement('td'); c.textContent = text; return c; };
-          row.appendChild(td(name));
+          row.appendChild(studentCell(profile, name));
           row.appendChild(td(fmtEnrolledDate(l.enrolledAt)));
           row.appendChild(td(viaLabel(l.via)));
           row.appendChild(td(statusLabel(l.status)));
@@ -984,14 +1268,32 @@
           btn.setAttribute('data-student-name', name);
           action.appendChild(btn);
           row.appendChild(action);
-          tbody.appendChild(row);
+          if (classId === 'second') {
+            if (tbodySecond) tbodySecond.appendChild(row);
+            pageSecond++;
+          } else {
+            if (tbodyMain) tbodyMain.appendChild(row);
+            pageMain++;
+          }
         });
 
-        const loadMoreContainer = document.getElementById('loadMoreContainer');
+        // Per-class empty rows: a class with no rows after the first
+        // page says so plainly, instead of showing a bare table.
+        if (isFirstPage) {
+          if (pageMain === 0 && tbodyMain) tbodyMain.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:20px;">No students enrolled yet — share your invite link above to add your first student.</td></tr>';
+          if (pageSecond === 0 && tbodySecond) tbodySecond.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:20px;">No students in your Second class yet — set it up above, then share its invite link.</td></tr>';
+        }
+
+        const loadMoreContainerMain = document.getElementById('loadMoreContainerMain');
+        const loadMoreContainerSecond = document.getElementById('loadMoreContainerSecond');
         if (snapshot.docs.length === 20) {
-          loadMoreContainer.innerHTML = `<button class="load-more-btn" onclick="loadStudentsTable()">Load More</button>`;
+          var moreHtml = `<button class="load-more-btn" onclick="loadStudentsTable()">Load More</button>`;
+          if (loadMoreContainerMain) loadMoreContainerMain.innerHTML = moreHtml;
+          if (loadMoreContainerSecond) loadMoreContainerSecond.innerHTML = moreHtml;
         } else {
-          loadMoreContainer.innerHTML = '<p style="text-align:center;color:var(--text-muted);font-size:13px;margin-top:8px;">— All students loaded —</p>';
+          var allHtml = '<p style="text-align:center;color:var(--text-muted);font-size:13px;margin-top:8px;">— All students loaded —</p>';
+          if (loadMoreContainerMain) loadMoreContainerMain.innerHTML = allHtml;
+          if (loadMoreContainerSecond) loadMoreContainerSecond.innerHTML = allHtml;
         }
 
       } catch (err) {
@@ -1020,11 +1322,16 @@
         var iid = (currentUser && currentUser.uid) || null;
         links.releaseEnrollment(iid, studentUid, iid).then(function (r) {
           if (r && r.ok) {
+            var clsName = 'Main class';
+            try {
+              var rowEl = btn ? btn.closest('tr') : null;
+              if (rowEl && rowEl.dataset.classId === 'second') clsName = 'Second class';
+            } catch (e) {}
             var row = btn ? btn.closest('tr') : null;
             if (row) row.remove();
             cdToast(r.reason === 'already-released'
               ? studentName + ' was already removed.'
-              : 'Removed ' + studentName + ' from your class.');
+              : 'Removed ' + studentName + ' from your ' + clsName + '.');
             loadRecentActivity(iid);
             return;
           }
@@ -1036,10 +1343,14 @@
         });
       });
     }
-    document.getElementById('studentsTableBody').addEventListener('click', function (ev) {
-      var btn = ev.target && ev.target.closest ? ev.target.closest('.remove-student-btn') : null;
-      if (!btn) return;
-      removeStudent(btn.getAttribute('data-student-uid'), btn.getAttribute('data-student-name'), btn);
+    ['studentsTableBodyMain', 'studentsTableBodySecond'].forEach(function (tbodyId) {
+      var tb = document.getElementById(tbodyId);
+      if (!tb) return;
+      tb.addEventListener('click', function (ev) {
+        var btn = ev.target && ev.target.closest ? ev.target.closest('.remove-student-btn') : null;
+        if (!btn) return;
+        removeStudent(btn.getAttribute('data-student-uid'), btn.getAttribute('data-student-name'), btn);
+      });
     });
 
     // ================================================================
@@ -1109,16 +1420,41 @@
     window.refreshAllStats = function() {
       if (currentUser && instructorData) {
         loadStats(true, currentUser.uid);
+        loadWeeklyDigest(currentUser.uid);
+        loadEarnings(currentUser.uid);
         loadStudentsTable(true, currentUser.uid);
         loadRecentActivity(currentUser.uid);
       }
     };
 
-    // ===== INVITE LINK (scripts/instructor-links.js) =====
-    // One invite link per instructor (?ref=INS-XXXXXX). Minted on
-    // first load when the instructor has none; Copy / Rotate / Pause
-    // mirror the partner dashboard's join-link controls.
-    let inviteState = { code: null, enabled: true, wired: false };
+    // ===== INVITE LINKS (scripts/instructor-links.js) — 2-CLASS =====
+    // One invite link per class (?ref=INS-XXXXXX). Minted on first load
+    // when the class has none; Copy / Rotate / Pause mirror the partner
+    // dashboard's join-link controls, per class — pausing one class
+    // never blocks the other.
+    const CLASS_IDS = ['main', 'second'];
+    function classIdOf(v) { return v === 'second' ? 'second' : 'main'; }
+    // Element ids per class. The main class keeps the original ids so
+    // the single-class layout keeps working; the second class takes
+    // the same ids with a "2" suffix.
+    function idsFor(classId) {
+      var s = classIdOf(classId) === 'second' ? '2' : '';
+      return {
+        link: 'inviteLink' + s, copy: 'copyInviteBtn' + s,
+        rotate: 'rotateInviteBtn' + s, toggle: 'toggleInviteBtn' + s,
+        room: 'openRoomBtn' + s,
+        endStatus: 'classEndStatus' + s, endDate: 'classEndDate' + s,
+        setEnd: 'setClassEndBtn' + s, endNow: 'endClassNowBtn' + s,
+        clearEnd: 'clearClassEndBtn' + s,
+        name: classIdOf(classId) === 'second' ? 'classSecondName' : 'classMainName',
+        tag: classIdOf(classId) === 'second' ? 'classSecondTag' : 'classMainTag'
+      };
+    }
+    let inviteStates = {
+      main: { code: null, enabled: true, wired: false, name: 'Main class' },
+      second: { code: null, enabled: true, wired: false, name: 'Second class' }
+    };
+    let instructorClasses = null;
     function waitForInstructorLinks(cb) {
       var tries = 0;
       var iv = setInterval(function () {
@@ -1127,78 +1463,190 @@
         else if (tries > 60) { clearInterval(iv); cb(null); }
       }, 100);
     }
-    function renderInviteLink() {
-      var el = document.getElementById('inviteLink');
-      if (el) el.textContent = inviteState.code ? window.CDInstructor.inviteUrl(inviteState.code) : '—';
-      var tgl = document.getElementById('toggleInviteBtn');
-      if (tgl) tgl.textContent = inviteState.enabled ? 'Pause invites' : 'Resume invites';
+    function renderInviteLink(classId) {
+      var st = inviteStates[classIdOf(classId)];
+      var ids = idsFor(classId);
+      var el = document.getElementById(ids.link);
+      if (el) el.textContent = st.code ? window.CDInstructor.inviteUrl(st.code) : '—';
+      var tgl = document.getElementById(ids.toggle);
+      if (tgl) tgl.textContent = st.enabled ? 'Pause invites' : 'Resume invites';
+      var tag = document.getElementById(ids.tag);
+      if (tag) {
+        tag.textContent = st.enabled ? (classIdOf(classId) === 'second' ? 'Second' : 'Main') : 'Paused';
+        tag.classList.toggle('paused', !st.enabled);
+      }
+    }
+    function renderClassTitle(classId) {
+      var st = inviteStates[classIdOf(classId)];
+      var el = document.getElementById(idsFor(classId).name);
+      if (el) el.textContent = st.name || (classIdOf(classId) === 'second' ? 'Second class' : 'Main class');
+    }
+    function showSecondBody(show) {
+      var setup = document.getElementById('secondSetup');
+      var body = document.getElementById('secondBody');
+      if (setup) setup.hidden = show;
+      if (body) body.hidden = !show;
     }
     function initInviteLink(instructorUid) {
       waitForInstructorLinks(function (links) {
         if (!links) return;
         var d = instructorData || {};
-        var existing = d.inviteCode || null;
-        var done = function (code) {
-          if (!code) return;
-          inviteState.code = code;
-          inviteState.enabled = d.inviteEnabled !== false;
-          renderInviteLink();
-          wireInviteButtons(instructorUid);
-        };
-        if (existing && links.isInviteCode(existing)) { done(existing); return; }
-        links.mintInviteCode(instructorUid).then(done).catch(function () {});
+        links.getInstructorClasses(instructorUid).then(function (classes) {
+          instructorClasses = classes || { main: null, second: null };
+          // --- Main class: class doc first, users doc as fallback. ---
+          var main = (classes && classes.main) || null;
+          var mainCode = (main && main.inviteCode) || d.inviteCode || null;
+          var doneMain = function (code) {
+            if (!code) return;
+            inviteStates.main.code = code;
+            inviteStates.main.enabled = main ? main.inviteEnabled !== false : d.inviteEnabled !== false;
+            if (main && main.name) inviteStates.main.name = main.name;
+            renderInviteLink('main');
+            renderClassTitle('main');
+            wireInviteButtons(instructorUid, 'main');
+            // Best-effort: make sure the main class doc exists so the
+            // closer's per-class pass can see this class. Fails soft
+            // (rules unpasted) — the legacy path keeps working.
+            links.ensureInstructorClass(instructorUid, 'main').catch(function () {});
+          };
+          if (mainCode && links.isInviteCode(mainCode)) { doneMain(mainCode); }
+          else { links.mintInviteCode(instructorUid, 'main').then(doneMain).catch(function () {}); }
+          // --- Second class: setup card until it exists. ---
+          var second = (classes && classes.second) || null;
+          if (second && second.inviteCode) {
+            inviteStates.second.code = second.inviteCode;
+            inviteStates.second.enabled = second.inviteEnabled !== false;
+            if (second.name) inviteStates.second.name = second.name;
+            renderInviteLink('second');
+            renderClassTitle('second');
+            wireInviteButtons(instructorUid, 'second');
+            showSecondBody(true);
+          } else {
+            showSecondBody(false);
+          }
+          // --- Per-class controls that read the class docs. These run
+          // HERE, once the docs have loaded — calling them from the
+          // auth flow would read instructorClasses before it exists
+          // and the second class's end date / words would never render.
+          initClassEnd(instructorUid, 'main');
+          initClassWords(instructorUid, 'main');
+          if (second && second.inviteCode) {
+            initCohortRoom(instructorUid, 'second');
+            initClassEnd(instructorUid, 'second');
+            initClassWords(instructorUid, 'second');
+          }
+        }).catch(function () {
+          // Class docs unreadable (rules/offline): single-class path
+          // from the users doc, main class only.
+          var existing = d.inviteCode || null;
+          var done = function (code) {
+            if (!code) return;
+            inviteStates.main.code = code;
+            inviteStates.main.enabled = d.inviteEnabled !== false;
+            renderInviteLink('main');
+            wireInviteButtons(instructorUid, 'main');
+          };
+          if (existing && links.isInviteCode(existing)) { done(existing); return; }
+          links.mintInviteCode(instructorUid, 'main').then(done).catch(function () {});
+          initClassEnd(instructorUid, 'main');
+          initClassWords(instructorUid, 'main');
+        });
       });
     }
-    function wireInviteButtons(instructorUid) {
-      if (inviteState.wired) return;
-      inviteState.wired = true;
-      var copyBtn = document.getElementById('copyInviteBtn');
+    function wireInviteButtons(instructorUid, classId) {
+      var st = inviteStates[classIdOf(classId)];
+      if (st.wired) return;
+      st.wired = true;
+      var ids = idsFor(classId);
+      var copyBtn = document.getElementById(ids.copy);
       if (copyBtn) copyBtn.addEventListener('click', function () {
-        var url = inviteState.code ? window.CDInstructor.inviteUrl(inviteState.code) : '';
+        var url = st.code ? window.CDInstructor.inviteUrl(st.code) : '';
         if (!url) return;
         // Copy a short message, not just the bare URL, so the text
         // thread says who the invite is from. The URL stays intact
         // so it still unfurls a preview in the thread.
         var d = instructorData || {};
         var name = d.displayName || d.username || '';
+        var which = classIdOf(classId) === 'second' ? 'second class' : 'class';
         var msg = name
-          ? 'Join ' + name + '\'s class on Cameras Decoded: ' + url
+          ? 'Join ' + name + '\'s ' + which + ' on Cameras Decoded: ' + url
           : 'Join my class on Cameras Decoded: ' + url;
         navigator.clipboard.writeText(msg).then(function () { cdToast('Invite message copied — paste it in your text.'); })
           .catch(function () { cdToast('Copy failed — long-press the link to copy it.', 'error'); });
       });
-      var rotBtn = document.getElementById('rotateInviteBtn');
+      var rotBtn = document.getElementById(ids.rotate);
       if (rotBtn) rotBtn.addEventListener('click', async function () {
-        if (!inviteState.code) return;
+        if (!st.code) return;
         if (!confirm('Rotate the invite code? The current link stops working immediately.')) return;
         try {
-          var next = await window.CDInstructor.rotateInviteCode(instructorUid, inviteState.code);
+          var next = await window.CDInstructor.rotateInviteCode(instructorUid, st.code, classId);
           if (!next) throw new Error('Rotate failed');
-          inviteState.code = next;
-          renderInviteLink();
+          st.code = next;
+          renderInviteLink(classId);
           cdToast('Invite code rotated. Share the new link.');
         } catch (err) { cdToast('Rotate failed. Try again.', 'error'); }
       });
-      var tglBtn = document.getElementById('toggleInviteBtn');
+      var tglBtn = document.getElementById(ids.toggle);
       if (tglBtn) tglBtn.addEventListener('click', async function () {
-        if (!inviteState.code) return;
-        var next = !inviteState.enabled;
+        if (!st.code) return;
+        var next = !st.enabled;
         try {
-          var ok = await window.CDInstructor.setInviteEnabled(instructorUid, inviteState.code, next);
+          var ok = await window.CDInstructor.setInviteEnabled(instructorUid, st.code, next, classId);
           if (!ok) throw new Error('Update failed');
-          inviteState.enabled = next;
-          renderInviteLink();
+          st.enabled = next;
+          renderInviteLink(classId);
           cdToast(next ? 'Invites resumed.' : 'Invites paused. Your link shows a closed message.');
         } catch (err) { cdToast('Update failed. Try again.', 'error'); }
       });
     }
+    // Second-class setup: creates the class doc + its own INS- code and
+    // room, then wires the second class's controls. One class at a time
+    // per student still applies — setup never moves anyone.
+    function wireSecondSetup(instructorUid) {
+      var btn = document.getElementById('setupSecondBtn');
+      if (!btn || btn.dataset.wired) return;
+      btn.dataset.wired = '1';
+      btn.addEventListener('click', function () {
+        btn.disabled = true;
+        btn.textContent = 'Setting up…';
+        waitForInstructorLinks(function (links) {
+          if (!links) {
+            btn.disabled = false; btn.textContent = 'Set up second class';
+            cdToast('Student tools still loading — try again in a moment.', 'error');
+            return;
+          }
+          links.ensureInstructorClass(instructorUid, 'second').then(function (cls) {
+            if (!cls || !cls.inviteCode) {
+              btn.disabled = false; btn.textContent = 'Set up second class';
+              cdToast('Could not set up the second class. The new access rules may not be live yet — try again after they are pasted.', 'error');
+              return;
+            }
+            inviteStates.second.code = cls.inviteCode;
+            inviteStates.second.enabled = cls.inviteEnabled !== false;
+            inviteStates.second.name = cls.name || 'Second class';
+            renderInviteLink('second');
+            renderClassTitle('second');
+            wireInviteButtons(instructorUid, 'second');
+            showSecondBody(true);
+            initCohortRoom(instructorUid, 'second');
+            initClassEnd(instructorUid, 'second');
+            initClassWords(instructorUid, 'second');
+            cdToast('Second class set up — share its invite link to add students.');
+          }).catch(function () {
+            btn.disabled = false; btn.textContent = 'Set up second class';
+            cdToast('Could not set up the second class. Try again.', 'error');
+          });
+        });
+      });
+    }
 
-    // ===== MY STUDENTS — COLLAPSIBLE SECTION (2026-12-10) =====
+    // ===== MY STUDENTS — COLLAPSIBLE SECTIONS (2026-12-10) =====
     // Header tap toggles the table; default open. The Refresh button
     // inside the header refreshes the table and must NOT toggle.
-    (function initStudentsCollapse() {
-      var section = document.getElementById('studentsSection');
-      var header = document.getElementById('studentsSectionHeader');
+    // One init per class table (Main / Second).
+    function initStudentsCollapse(sectionId, headerId) {
+      var section = document.getElementById(sectionId);
+      var header = document.getElementById(headerId);
       if (!section || !header || header.dataset.collapseBound) return;
       header.dataset.collapseBound = '1';
       var refreshBtn = header.querySelector('.refresh-btn');
@@ -1211,30 +1659,47 @@
       header.addEventListener('keydown', function (ev) {
         if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); toggle(); }
       });
-    })();
+    }
+    initStudentsCollapse('studentsSectionMain', 'studentsSectionHeaderMain');
+    initStudentsCollapse('studentsSectionSecond', 'studentsSectionHeaderSecond');
 
-    // ===== CLASS ROOM (COHORT ROOMS 2026-12-10) =====
-    // One private room per instructor, created on first dashboard
-    // load (ensureCohortGroup mirrors mintInviteCode). The link
-    // points at the deterministic room id, so it is set immediately
-    // and stays right even before the room exists.
-    function initCohortRoom(instructorUid) {
-      var btn = document.getElementById('openRoomBtn');
-      if (btn) btn.href = '/group.html?id=' + encodeURIComponent('cohort_' + instructorUid);
+    // ===== CLASS ROOM (COHORT ROOMS 2026-12-10) — per class =====
+    // One private room per class, created on first dashboard load
+    // (ensureCohortGroup mirrors mintInviteCode). The link points at
+    // the deterministic room id, so it is set immediately and stays
+    // right even before the room exists.
+    function initCohortRoom(instructorUid, classId) {
+      var ids = idsFor(classId);
+      var btn = document.getElementById(ids.room);
+      var roomId = null;
+      if (window.CDInstructor && window.CDInstructor.cohortGroupId) {
+        roomId = window.CDInstructor.cohortGroupId(instructorUid, classId);
+      } else {
+        roomId = classIdOf(classId) === 'second' ? 'cohort_' + instructorUid + '_2' : 'cohort_' + instructorUid;
+      }
+      if (btn) btn.href = '/group.html?id=' + encodeURIComponent(roomId);
       waitForInstructorLinks(function (links) {
         if (!links) return;
-        links.ensureCohortGroup(instructorUid).then(function (gid) {
+        links.ensureCohortGroup(instructorUid, classId).then(function (gid) {
           if (!gid) return;
           if (btn) btn.href = '/group.html?id=' + encodeURIComponent(gid);
         }).catch(function () {});
       });
     }
 
-    // ===== CLASS END (cohort-end enforcement) =====
-    // classEndsAt (Timestamp | null) on the instructor's own users/{uid}
-    // doc. Null = no end scheduled. The nightly sweep removes students
-    // 24h after the end; until then they keep access.
-    let classEndState = { endsAt: null, uid: null, wired: false, saving: false };
+    // ===== CLASS END (cohort-end enforcement) — per class =====
+    // endsAt (Timestamp | null) on the class doc instructorClasses/
+    // {iid}_{classId}; the main class mirrors it on the instructor's
+    // own users/{uid}.classEndsAt so the legacy closer pass still
+    // closes it. Null = no end scheduled. The nightly sweep removes
+    // that class's students 24h after the end; until then they keep
+    // access. The write goes through links.setClassEndsAt, which
+    // keeps both fields in sync and degrades to the legacy write
+    // when the class doc cannot be written yet.
+    let classEndStates = {
+      main: { endsAt: null, uid: null, wired: false, saving: false },
+      second: { endsAt: null, uid: null, wired: false, saving: false }
+    };
     function classEndDateMs(ts) {
       if (!ts) return null;
       if (typeof ts.toDate === 'function') { try { return ts.toDate().getTime(); } catch (e) { return null; } }
@@ -1246,11 +1711,13 @@
     function fmtChicago(ms) {
       return new Date(ms).toLocaleDateString('en-US', { timeZone: 'America/Chicago', year: 'numeric', month: 'long', day: 'numeric' });
     }
-    function renderClassEnd() {
-      var statusEl = document.getElementById('classEndStatus');
-      var clearBtn = document.getElementById('clearClassEndBtn');
-      var dateInput = document.getElementById('classEndDate');
-      var endMs = classEndState.endsAt;
+    function renderClassEnd(classId) {
+      var st = classEndStates[classIdOf(classId)];
+      var ids = idsFor(classId);
+      var statusEl = document.getElementById(ids.endStatus);
+      var clearBtn = document.getElementById(ids.clearEnd);
+      var dateInput = document.getElementById(ids.endDate);
+      var endMs = st.endsAt;
       if (clearBtn) clearBtn.style.display = endMs ? '' : 'none';
       if (dateInput && endMs) {
         // Pre-fill the picker with the current end date (Chicago date).
@@ -1277,71 +1744,401 @@
         statusEl.textContent = 'Class ends ' + endStr + '. Students keep access until ' + graceStr + '.';
       }
     }
-    function setClassEndBusy(busy) {
-      classEndState.saving = busy;
-      ['setClassEndBtn', 'endClassNowBtn', 'clearClassEndBtn'].forEach(function (id) {
+    function setClassEndBusy(classId, busy) {
+      var st = classEndStates[classIdOf(classId)];
+      st.saving = busy;
+      var ids = idsFor(classId);
+      [ids.setEnd, ids.endNow, ids.clearEnd].forEach(function (id) {
         var b = document.getElementById(id);
         if (b) b.disabled = busy;
       });
-      var di = document.getElementById('classEndDate');
+      var di = document.getElementById(ids.endDate);
       if (di) di.disabled = busy;
     }
-    async function saveClassEnd(value, localMs) {
-      if (!classEndState.uid) return false;
-      setClassEndBusy(true);
-      try {
-        await db.collection('users').doc(classEndState.uid).update({
-          classEndsAt: value,
-          updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-        });
-        classEndState.endsAt = localMs;
-        if (instructorData) instructorData.classEndsAt = value;
-        renderClassEnd();
+    function saveClassEnd(classId, value, localMs) {
+      var st = classEndStates[classIdOf(classId)];
+      if (!st.uid) return Promise.resolve(false);
+      var uid = st.uid;
+      setClassEndBusy(classId, true);
+      var done = function (ok) {
+        setClassEndBusy(classId, false);
+        if (!ok) {
+          cdToast('Could not save the class end. The new access rules may not be live yet — try again after they are pasted.', 'error');
+          return false;
+        }
+        st.endsAt = localMs;
+        if (classIdOf(classId) === 'main' && instructorData) instructorData.classEndsAt = value;
+        renderClassEnd(classId);
         return true;
-      } catch (err) {
-        console.error('Class end update failed:', err);
-        cdToast('Could not save the class end. The new access rules may not be live yet — try again after they are pasted.', 'error');
-        return false;
-      } finally {
-        setClassEndBusy(false);
+      };
+      if (window.CDInstructor && typeof window.CDInstructor.setClassEndsAt === 'function') {
+        return window.CDInstructor.setClassEndsAt(uid, classId, value).then(done).catch(function () { return done(false); });
       }
+      // Library still loading: fall back to the legacy users-doc write
+      // for the main class (the pre-2-class behavior).
+      if (classIdOf(classId) !== 'main') return Promise.resolve(done(false));
+      return db.collection('users').doc(uid).update({
+        classEndsAt: value,
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+      }).then(function () { return done(true); }).catch(function () { return done(false); });
     }
-    function initClassEnd(instructorUid) {
-      classEndState.uid = instructorUid;
+    function initClassEnd(instructorUid, classId) {
+      var st = classEndStates[classIdOf(classId)];
+      st.uid = instructorUid;
       var d = instructorData || {};
-      classEndState.endsAt = classEndDateMs(d.classEndsAt);
-      renderClassEnd();
-      if (classEndState.wired) return;
-      classEndState.wired = true;
-      var setBtn = document.getElementById('setClassEndBtn');
+      var cls = (instructorClasses && instructorClasses[classIdOf(classId)]) || null;
+      var rawEnd = cls && cls.endsAt != null ? cls.endsAt : (classIdOf(classId) === 'main' ? d.classEndsAt : null);
+      st.endsAt = classEndDateMs(rawEnd);
+      renderClassEnd(classId);
+      if (st.wired) return;
+      st.wired = true;
+      var ids = idsFor(classId);
+      var setBtn = document.getElementById(ids.setEnd);
       if (setBtn) setBtn.addEventListener('click', async function () {
-        var input = document.getElementById('classEndDate');
+        var input = document.getElementById(ids.endDate);
         var raw = input ? input.value : '';
         if (!raw) { cdToast('Pick a date first.', 'error'); return; }
         var parts = raw.split('-');
         var y = parseInt(parts[0], 10), m = parseInt(parts[1], 10), day = parseInt(parts[2], 10);
         if (!y || !m || !day) { cdToast('Pick a valid date.', 'error'); return; }
         var endMs = new Date(y, m - 1, day, 23, 59, 59).getTime();
-        var ok = await saveClassEnd(firebase.firestore.Timestamp.fromDate(new Date(endMs)), endMs);
+        var ok = await saveClassEnd(classId, firebase.firestore.Timestamp.fromDate(new Date(endMs)), endMs);
         if (ok) {
           cdToast('Class end set for ' + fmtChicago(endMs) + '.');
           // A future end date reopens an archived room for the new
           // class (ensureCohortGroup un-archives on a future end).
-          if (endMs > Date.now()) initCohortRoom(classEndState.uid);
+          if (endMs > Date.now()) initCohortRoom(st.uid, classId);
         }
       });
-      var nowBtn = document.getElementById('endClassNowBtn');
+      var nowBtn = document.getElementById(ids.endNow);
       if (nowBtn) nowBtn.addEventListener('click', async function () {
         if (!confirm('End the class now? Students keep access for 24 hours, then they are removed.')) return;
-        var ok = await saveClassEnd(firebase.firestore.FieldValue.serverTimestamp(), Date.now());
+        var ok = await saveClassEnd(classId, firebase.firestore.FieldValue.serverTimestamp(), Date.now());
         if (ok) cdToast('Class ended. Students keep access for 24 hours.');
       });
-      var clearBtn = document.getElementById('clearClassEndBtn');
+      var clearBtn = document.getElementById(ids.clearEnd);
       if (clearBtn) clearBtn.addEventListener('click', async function () {
         if (!confirm('Clear the class end date? Students stay enrolled until you end the class.')) return;
-        var ok = await saveClassEnd(null, null);
+        var ok = await saveClassEnd(classId, null, null);
         if (ok) cdToast('Class end cleared.');
       });
+    }
+
+    // ===== PUBLIC MIRROR SYNC (Phase A1, PR #1080) =====
+    // After a MAIN-class words save, the public page's class words
+    // stay fresh by re-syncing A1's mirror — the helper reads the
+    // words off the users doc (saveClassWords already wrote them
+    // there). NULL-GUARDED: instructor-public.js does not exist on
+    // main until A1 merges, and the sync fails soft until the owner
+    // pastes A1's rules diff — either way the dashboard keeps working.
+    function syncPublicMirror(uid) {
+      try {
+        var pub = window.CDInstructorPublic;
+        if (!pub || typeof pub.syncInstructorPublic !== 'function') return;
+        var r = pub.syncInstructorPublic(uid);
+        if (r && typeof r.catch === 'function') r.catch(function () {});
+      } catch (e) { /* sync fails soft — never breaks the dashboard */ }
+    }
+
+    // ===== CLASS WORDS (Phase B1) — per class =====
+    // Name / description / welcome message. Primary write: the class
+    // ROOM's group doc (links.saveClassWords). The main class's words
+    // also land on the users doc, from which the public mirror syncs.
+    let classWordsState = {
+      main: { words: null, wired: false },
+      second: { words: null, wired: false }
+    };
+    function wordsEls(classId) {
+      var s = classIdOf(classId) === 'second' ? 'Second' : 'Main';
+      return {
+        current: 'wordsCurrent' + s, editBtn: 'editWords' + s + 'Btn',
+        form: 'wordsForm' + s, name: 'wordsName' + s,
+        desc: 'wordsDesc' + s, welcome: 'wordsWelcome' + s,
+        save: 'saveWords' + s + 'Btn', cancel: 'cancelWords' + s + 'Btn'
+      };
+    }
+    function renderClassWords(classId) {
+      var st = classWordsState[classIdOf(classId)];
+      var els = wordsEls(classId);
+      var el = document.getElementById(els.current);
+      if (!el) return;
+      var w = st.words;
+      el.innerHTML = '';
+      if (!w || !w.name) {
+        el.textContent = 'No class words set yet — students see your name and the default room text.';
+        return;
+      }
+      var name = document.createElement('strong');
+      name.textContent = w.name;
+      el.appendChild(name);
+      if (w.description) el.appendChild(document.createTextNode(' — ' + w.description));
+      if (w.welcomeMessage) {
+        el.appendChild(document.createElement('br'));
+        el.appendChild(document.createTextNode('Welcome: ' + w.welcomeMessage));
+      }
+    }
+    function initClassWords(instructorUid, classId) {
+      var st = classWordsState[classIdOf(classId)];
+      var els = wordsEls(classId);
+      // Prefill from the room's group doc (the words live there).
+      waitForInstructorLinks(function (links) {
+        if (!links || !links.cohortGroupId) return;
+        var roomId = links.cohortGroupId(instructorUid, classId);
+        db.collection('groups').doc(roomId).get().then(function (snap) {
+          if (!snap.exists) {
+            st.words = { name: inviteStates[classIdOf(classId)].name || '', description: '', welcomeMessage: '' };
+          } else {
+            var g = snap.data() || {};
+            st.words = {
+              name: g.name || inviteStates[classIdOf(classId)].name || '',
+              description: g.description || '',
+              welcomeMessage: g.welcomeMessage || ''
+            };
+          }
+          renderClassWords(classId);
+        }).catch(function () {
+          st.words = { name: inviteStates[classIdOf(classId)].name || '', description: '', welcomeMessage: '' };
+          renderClassWords(classId);
+        });
+      });
+      if (st.wired) return;
+      st.wired = true;
+      var editBtn = document.getElementById(els.editBtn);
+      if (editBtn) editBtn.addEventListener('click', function () {
+        var form = document.getElementById(els.form);
+        if (!form) return;
+        var w = st.words || { name: '', description: '', welcomeMessage: '' };
+        var n = document.getElementById(els.name);
+        var d = document.getElementById(els.desc);
+        var wm = document.getElementById(els.welcome);
+        if (n) n.value = w.name || '';
+        if (d) d.value = w.description || '';
+        if (wm) wm.value = w.welcomeMessage || '';
+        form.hidden = false;
+        if (n) n.focus();
+      });
+      var cancelBtn = document.getElementById(els.cancel);
+      if (cancelBtn) cancelBtn.addEventListener('click', function () {
+        var form = document.getElementById(els.form);
+        if (form) form.hidden = true;
+      });
+      var saveBtn = document.getElementById(els.save);
+      if (saveBtn) saveBtn.addEventListener('click', function () {
+        var n = document.getElementById(els.name);
+        var d = document.getElementById(els.desc);
+        var wm = document.getElementById(els.welcome);
+        var words = {
+          name: n ? n.value : '',
+          description: d ? d.value : '',
+          welcomeMessage: wm ? wm.value : ''
+        };
+        saveBtn.disabled = true;
+        saveBtn.textContent = 'Saving…';
+        var finish = function () { saveBtn.disabled = false; saveBtn.textContent = 'Save class words'; };
+        waitForInstructorLinks(function (links) {
+          if (!links || typeof links.saveClassWords !== 'function') {
+            finish();
+            cdToast('Student tools still loading — try again in a moment.', 'error');
+            return;
+          }
+          links.saveClassWords(instructorUid, classId, words).then(function (r) {
+            finish();
+            if (!r || !r.ok) {
+              if (r && r.reason === 'empty-name') cdToast('Give the class a name first.', 'error');
+              else if (r && r.reason === 'too-long') cdToast('Class words are too long — name 80 characters, description and welcome 500 each.', 'error');
+              else cdToast('Could not save class words. The new access rules may not be live yet — try again after they are pasted.', 'error');
+              return;
+            }
+            st.words = { name: words.name.trim(), description: words.description.trim(), welcomeMessage: words.welcomeMessage.trim() };
+            renderClassWords(classId);
+            var form = document.getElementById(els.form);
+            if (form) form.hidden = true;
+            if (classIdOf(classId) === 'main') {
+              inviteStates.main.name = st.words.name;
+              renderClassTitle('main');
+              // Keep A1's public page fresh (null-guarded — no-op
+              // until A1 merges and its rules are pasted).
+              syncPublicMirror(instructorUid);
+            } else {
+              inviteStates.second.name = st.words.name;
+              renderClassTitle('second');
+            }
+            cdToast('Class words saved.');
+          }).catch(function () {
+            finish();
+            cdToast('Could not save class words. Try again.', 'error');
+          });
+        });
+      });
+    }
+
+    // ===== WEEKLY DIGEST (Phase B1) =====
+    // Derived ONLY from the roster summary the nightly sync already
+    // writes (instructorRosters/{uid}): new enrollments (enrolledAt
+    // within 7 days), active this week (lastActive within 7 days),
+    // gone quiet (enrolled >7 days ago, lastActive >7 days ago or
+    // never), top performer (by points, from the roster doc). The
+    // roster is a single snapshot, not a time series — "top mover"
+    // is impossible and is NOT faked; this card shows this week's
+    // counts, never a trend. Counts cover both classes.
+    var WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+    function renderWeeklyDigest() {
+      var body = document.getElementById('digestBody');
+      if (!body) return;
+      var roster = rosterSummary;
+      var note = document.getElementById('digestNote');
+      if (!roster || !Array.isArray(roster.students)) {
+        body.innerHTML = '';
+        var p = document.createElement('p');
+        p.className = 'invite-note';
+        p.textContent = 'No roster summary yet — the nightly sync has not run, or the new access rules are not live yet. This card fills in after the first run.';
+        body.appendChild(p);
+        if (note) note.textContent = 'From your nightly roster summary — new enrollments, who was active, who went quiet, and your top performer.';
+        return;
+      }
+      var now = Date.now();
+      var fresh = 0, active = 0, quiet = 0;
+      roster.students.forEach(function (s) {
+        var enrolled = s.enrolledAtMs || 0;
+        var last = s.lastActiveMs || 0;
+        if (enrolled && now - enrolled <= WEEK_MS) fresh++;
+        if (last && now - last <= WEEK_MS) active++;
+        else if (enrolled && now - enrolled > WEEK_MS) quiet++;
+      });
+      var top = roster.topPerformer || null;
+      body.innerHTML = '';
+      var grid = document.createElement('div');
+      grid.className = 'digest-grid';
+      var items = [
+        { num: String(fresh), label: 'New this week', sub: fresh === 1 ? '1 student joined' : fresh + ' students joined' },
+        { num: String(active), label: 'Active this week', sub: 'seen in the last 7 days' },
+        { num: String(quiet), label: 'Gone quiet', sub: 'enrolled over a week ago, not seen in 7 days' },
+        { num: String(roster.totalStudents || roster.students.length), label: 'Total students', sub: 'across both classes' }
+      ];
+      items.forEach(function (it) {
+        var cell = document.createElement('div');
+        cell.className = 'digest-item';
+        var num = document.createElement('div');
+        num.className = 'digest-num';
+        num.textContent = it.num;
+        var label = document.createElement('div');
+        label.className = 'digest-label';
+        label.textContent = it.label;
+        var sub = document.createElement('div');
+        sub.className = 'digest-sub';
+        sub.textContent = it.sub;
+        cell.appendChild(num);
+        cell.appendChild(label);
+        cell.appendChild(sub);
+        grid.appendChild(cell);
+      });
+      body.appendChild(grid);
+      var topLine = document.createElement('div');
+      topLine.className = 'digest-top';
+      if (top && top.name) {
+        topLine.appendChild(document.createTextNode('Top performer: '));
+        var strong = document.createElement('strong');
+        strong.textContent = top.name + ' — ' + (top.points || 0) + ' pts';
+        topLine.appendChild(strong);
+      } else {
+        topLine.textContent = 'No top performer yet — points land once students start learning.';
+      }
+      body.appendChild(topLine);
+      if (note) {
+        note.textContent = 'From your nightly roster summary' +
+          (roster.generatedAtMs ? ' (updated ' + fmtEnrolledDate(roster.generatedAtMs) + ')' : '') +
+          ' — counts for both classes. The roster is a snapshot, not a history, so this card shows this week’s counts, never a trend.';
+      }
+    }
+    async function loadWeeklyDigest(instructorUid) {
+      try { await loadRosterSummary(instructorUid); } catch (e) {}
+      renderWeeklyDigest();
+    }
+
+    // ===== EARNINGS (Phase B1) =====
+    // The A2 ledger read path (same as scripts/commission-card.js):
+    // totals off the instructor's own users doc
+    // (totalCommissionEarned / totalReferrals) + the last 10
+    // users/{uid}/commissions docs (pro_{buyerUid}: amount, rate 0.40,
+    // status 'pending', buyerUid, proRequestId, createdAt). The ledger
+    // carries no buyer name, so rows say "Pro upgrade" with amount,
+    // date and status — never an invented name. No payout UI: Stripe
+    // Connect is not built yet.
+    function money(v) {
+      var n = Number(v);
+      return '$' + (Number.isFinite(n) ? n.toFixed(2) : '0.00');
+    }
+    async function loadEarnings(instructorUid) {
+      var body = document.getElementById('earningsBody');
+      if (!body || !instructorUid) return;
+      var d = instructorData || {};
+      try {
+        var snap = await db.collection('users').doc(instructorUid).collection('commissions')
+          .orderBy('createdAt', 'desc').limit(10).get();
+        var rows = [];
+        snap.forEach(function (doc) { rows.push(doc.data() || {}); });
+        body.innerHTML = '';
+        var totals = document.createElement('div');
+        totals.className = 'earn-totals';
+        var t1 = document.createElement('div');
+        t1.className = 'earn-total';
+        var n1 = document.createElement('div');
+        n1.className = 'earn-num';
+        n1.textContent = money(d.totalCommissionEarned || 0);
+        var l1 = document.createElement('div');
+        l1.className = 'earn-label';
+        l1.textContent = 'Total earned';
+        t1.appendChild(n1);
+        t1.appendChild(l1);
+        var t2 = document.createElement('div');
+        t2.className = 'earn-total';
+        var n2 = document.createElement('div');
+        n2.className = 'earn-num';
+        n2.textContent = String(d.totalReferrals || 0);
+        var l2 = document.createElement('div');
+        l2.className = 'earn-label';
+        l2.textContent = 'Referrals';
+        t2.appendChild(n2);
+        t2.appendChild(l2);
+        totals.appendChild(t1);
+        totals.appendChild(t2);
+        body.appendChild(totals);
+        if (!rows.length) {
+          var empty = document.createElement('p');
+          empty.className = 'invite-note';
+          empty.textContent = 'No commissions yet — when a linked student upgrades to Pro, 40% of their first payment lands here.';
+          body.appendChild(empty);
+          return;
+        }
+        rows.forEach(function (c) {
+          var row = document.createElement('div');
+          row.className = 'earn-row';
+          var left = document.createElement('div');
+          var what = document.createElement('div');
+          what.className = 'earn-what';
+          what.textContent = 'Pro upgrade';
+          var meta = document.createElement('div');
+          meta.className = 'earn-meta';
+          var when = fmtEnrolledDate(c.createdAt);
+          var status = c.status ? String(c.status).charAt(0).toUpperCase() + String(c.status).slice(1) : 'Pending';
+          meta.textContent = (when !== '—' ? when + ' · ' : '') + status + ' · 40%';
+          left.appendChild(what);
+          left.appendChild(meta);
+          var amt = document.createElement('div');
+          amt.className = 'earn-amt';
+          amt.textContent = '+' + money(c.amount || 0);
+          row.appendChild(left);
+          row.appendChild(amt);
+          body.appendChild(row);
+        });
+      } catch (err) {
+        console.warn('Error loading earnings:', err);
+        body.innerHTML = '';
+        var p = document.createElement('p');
+        p.className = 'invite-note';
+        p.textContent = 'Could not load earnings right now — try Refresh. Your totals are safe on the server.';
+        body.appendChild(p);
+      }
     }
 
     // ================================================================
@@ -1422,16 +2219,23 @@
         // Load stats
         loadStats(false, user.uid);
 
-        // Invite link controls (mint on first load when none exists)
+        // Weekly digest (from the roster summary) + earnings (ledger)
+        loadWeeklyDigest(user.uid);
+        loadEarnings(user.uid);
+
+        // Invite link controls (mint on first load when none exists).
+        // initInviteLink also wires the per-class end-date + words
+        // controls once the class docs have loaded, and the second
+        // class's room when the second class exists.
         initInviteLink(user.uid);
 
-        // Class room (created on first load when none exists)
-        initCohortRoom(user.uid);
+        // Second-class setup button
+        wireSecondSetup(user.uid);
 
-        // Class end controls
-        initClassEnd(user.uid);
+        // Main class room (created on first load when none exists)
+        initCohortRoom(user.uid, 'main');
 
-        // Students table + recent activity load independently from
+        // Students tables + recent activity load independently from
         // the stats fetch (instructorLinks, not the users docs).
         loadStudentsTable(true, user.uid);
         loadRecentActivity(user.uid);
