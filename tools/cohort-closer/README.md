@@ -1,10 +1,17 @@
 # Cohort closer
 
 Nightly sweep for instructor cohorts. Runs via `.github/workflows/cohort-close.yml`
-(once daily, 00:05 CST / 01:05 CDT). An instructor sets `classEndsAt`
-(Firestore Timestamp, or null) on their `users/{uid}` doc from the dashboard;
-24h after that instant the cohort ends and this job enforces it. No Cloud
-Functions (Spark tier).
+(once daily, 00:05 CST / 01:05 CDT). An instructor sets an end date per class
+(`instructorClasses/{iid}_{classId}.endsAt`, Firestore Timestamp or null —
+the main class's end is mirrored on `users/{uid}.classEndsAt`); 24h after that
+instant the class ends and this job enforces it. No Cloud Functions (Spark tier).
+
+Two passes per run (2-CLASS MODEL 2026-12-10): a per-class pass over
+`instructorClasses` (archives that class's room, deletes that class's links —
+links without `classId` count as `main` — clears the class doc's `endsAt`)
+and the legacy pass over `users.classEndsAt` for instructors whose main class
+doc was never created. An instructor whose main class already closed in the
+per-class pass is skipped in the legacy pass, so no link is counted twice.
 
 ## Files
 
@@ -24,23 +31,31 @@ Manual run: Actions → "Cohort closer" → Run workflow.
 
 ## What each run does
 
-1. **Find expired cohorts.** Query `users where classEndsAt <= (now - 24h)`.
-   Nulls never match a `<=` comparison, so instructors with no end scheduled
+1. **Find expired classes.** Query `instructorClasses where endsAt <= (now - 24h)`.
+   Nulls never match a `<=` comparison, so classes with no end scheduled
    are excluded — no composite index needed.
-2. **Per expired instructor:**
-   - Archive the class room first: `groups/cohort_<iid>` gets
-     `archived: true`, `archivedAt: now`, `classEndedAt: <the class end>`.
+2. **Per expired class:**
+   - Archive that class's room first: `groups/cohort_<iid>` (main) or
+     `groups/cohort_<iid>_2` (second) gets `archived: true`,
+     `archivedAt: now`, `classEndedAt: <the class end>`.
      Members keep their member docs, so they can still read the room —
      but no new posts or messages (rules). A room that is already
      archived keeps its original stamp; the purge timer never restarts.
-   - List `instructorLinks where instructorUid == <iid>`; delete each link doc.
+   - List `instructorLinks where instructorUid == <iid>`; delete each link
+     doc **of that class** (a link's `classId`, absent = `main`, decides).
    - For each student, read `users/{sid}` and clear `instructorId` /
      `instructorEnrolledAt` (to null) **only if that doc still points at this
      instructor** — a student who re-enrolled elsewhere is never clobbered.
-   - Set the instructor's `classEndsAt` to null, so a later class can reuse
+   - Set the class doc's `endsAt` to null (and the instructor's
+     `classEndsAt` too, for the main class), so a later class can reuse
      the same invite link.
    - Writes are batched, chunked at 500 (same `chunkedBatch` as the arena closer).
-3. **Purge old archived rooms.** Query `groups where archived == true`
+3. **Legacy pass.** Query `users where classEndsAt <= (now - 24h)` and sweep
+   any instructor whose main class did not already close in step 2 — same
+   archive / delete-links / release-students / clear-end, on the main room
+   and every link. This is the pre-2-class sweep, kept for instructors whose
+   main class doc was never created.
+4. **Purge old archived rooms.** Query `groups where archived == true`
    (single-field, no composite index) and delete any cohort room whose
    30-day timer is up — the timer runs from the `classEndedAt` stamped
    on the group doc at archive time (`archivedAt` as fallback) — with

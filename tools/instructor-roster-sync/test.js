@@ -72,6 +72,21 @@ assert.equal("assignmentsGraded" in entry, false, "assignmentsGraded in entry");
 assert.equal("badgesEarned" in entry, false, "badgesEarned in entry");
 console.log("allow-list: entry carries name/progress/badges/lastActive only; email/phone/tier/aiUsage/unsourced fields dropped — OK");
 
+// 2-CLASS (2026-12-10): the entry carries its link's class — 'main'
+// when the link predates classes, 'second' when the link names it.
+assert.equal(entry.classId, "main", "link without classId defaults to main");
+const secondEntry = L.buildStudentEntry({
+  link: { studentUid: "s2", classId: "second" },
+  user: { displayName: "Bo", totalPoints: 0 },
+});
+assert.equal(secondEntry.classId, "second");
+const bogusEntry = L.buildStudentEntry({
+  link: { studentUid: "s3", classId: "third" },
+  user: { displayName: "Cy", totalPoints: 0 },
+});
+assert.equal(bogusEntry.classId, "main", "unknown classId defaults to main");
+console.log("classId: entry carries the link's class, absent/unknown -> 'main' — OK");
+
 // Missing users doc -> null entry (job skips, never invents a name).
 assert.equal(L.buildStudentEntry({ link: { studentUid: "ghost" }, user: null }), null);
 console.log("missing users doc: null entry (skip) — OK");

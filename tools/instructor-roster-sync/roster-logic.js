@@ -161,6 +161,10 @@ function buildStudentEntry(src) {
 
   return {
     studentUid: String(link.studentUid || ""),
+    // 2-CLASS (2026-12-10): the link's class — 'main' when the link
+    // predates classes. The dashboard groups its per-class student
+    // lists on this field; the digest reads across both classes.
+    classId: link.classId === "second" ? "second" : "main",
     name,
     enrolledAtMs: toMs(link.enrolledAt),
     via: toStr(link.via),
