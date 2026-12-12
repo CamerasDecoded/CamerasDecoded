@@ -49,11 +49,22 @@ border-radius:12px;padding:14px;font-family:var(--font-d);font-size:12px;cursor:
 .archived-banner{background:#1a1408;border:1px solid rgba(224,177,45,.4);border-radius:12px;
 padding:12px 14px;font-size:13px;line-height:1.5;color:#f0d9a0;margin-bottom:16px;display:none}
 .archived-banner.show{display:block}
+/* class room welcome card (Phase B2, 2026-12-10): the group's
+   welcomeMessage, pinned under the hero for members. A card, not a
+   post — never deletable as a post, never cross-posted to the feed.
+   Hidden entirely when the group has no welcomeMessage. */
+.welcome-card{background:var(--surface);border:1px solid var(--green-border);border-radius:16px;
+padding:16px;margin-bottom:16px}
+.welcome-card-label{font-family:var(--font-d);font-size:11px;letter-spacing:.08em;color:var(--green);margin-bottom:6px}
+.welcome-card-text{font-size:14px;line-height:1.5}
 .room-note{font-family:var(--font-d);font-size:11px;color:var(--muted-2);margin-bottom:16px}
 .chat-title{font-family:var(--font-d);font-size:12px;letter-spacing:.08em;color:var(--muted);margin:20px 0 10px}
 .chat-list{margin-bottom:12px}
 .chat-msg{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:10px 12px;margin-bottom:8px}
-.chat-msg-head{display:flex;align-items:baseline;gap:8px;margin-bottom:4px}
+.chat-msg-head{display:flex;align-items:center;gap:8px;margin-bottom:4px}
+.chat-avatar{width:24px;height:24px;border-radius:50%;background:var(--surface-2);border:1px solid var(--border);
+display:flex;align-items:center;justify-content:center;font-family:var(--font-d);font-size:11px;color:var(--green);flex-shrink:0;overflow:hidden}
+.chat-avatar img{width:100%;height:100%;object-fit:cover;display:block}
 .chat-msg-name{font-weight:700;font-size:12px}
 .chat-msg-time{font-family:var(--font-d);font-size:10px;color:var(--muted-2)}
 .chat-msg-text{font-size:14px;line-height:1.5;word-wrap:break-word}
@@ -71,9 +82,9 @@ padding:10px 20px;font-family:var(--font-d);font-size:12px;cursor:pointer}
 border-radius:10px;padding:8px 16px;font-family:var(--font-d);font-size:12px;cursor:pointer}
 .banner-change-btn:disabled{opacity:.5;cursor:default}
 @media(max-width:640px){
-  .club-hero:not(.has-banner),.post,.composer,.chat-msg{background:transparent;border:none;border-radius:0;
+  .club-hero:not(.has-banner),.post,.composer,.chat-msg,.welcome-card{background:transparent;border:none;border-radius:0;
   padding-left:0;padding-right:0}
-  .post,.chat-msg{border-bottom:1px solid var(--border);padding-bottom:14px}
+  .post,.chat-msg,.welcome-card{border-bottom:1px solid var(--border);padding-bottom:14px}
 }
 /* posts */
 .post{background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:16px;
@@ -81,7 +92,8 @@ margin-bottom:12px;animation:fadeUp .4s var(--ease)}
 @keyframes fadeUp{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
 .post-head{display:flex;align-items:center;gap:10px;margin-bottom:8px}
 .post-avatar{width:32px;height:32px;border-radius:50%;background:var(--surface-2);border:1px solid var(--border);
-display:flex;align-items:center;justify-content:center;font-family:var(--font-d);font-size:13px;color:var(--green);flex-shrink:0}
+display:flex;align-items:center;justify-content:center;font-family:var(--font-d);font-size:13px;color:var(--green);flex-shrink:0;overflow:hidden}
+.post-avatar img{width:100%;height:100%;object-fit:cover;display:block}
 .post-name{font-weight:700;font-size:13px}
 .post-time{font-family:var(--font-d);font-size:10px;color:var(--muted-2)}
 .post-text{font-size:14px;line-height:1.5}
@@ -94,6 +106,10 @@ display:flex;align-items:center;justify-content:center;font-family:var(--font-d)
   <div class="wrap">
     <a class="back" id="backLink" href="/groups.html">&larr; All clubs</a>
     <div id="hero"><div class="loading">Loading club…</div></div>
+    <div class="welcome-card" id="welcomeCard" style="display:none">
+      <div class="welcome-card-label">WELCOME</div>
+      <div class="welcome-card-text" id="welcomeCardText"></div>
+    </div>
     <div id="bannerRow" style="display:none;margin-bottom:16px">
       <button class="banner-change-btn" id="btnChangeBanner" type="button">Change banner</button>
       <input type="file" id="bannerInput" accept="image/*" hidden />
@@ -128,17 +144,96 @@ const hero=document.getElementById('hero'), joinRow=document.getElementById('joi
       postList=document.getElementById('postList'),
       btnToggle=document.getElementById('btnPostToggle'), composer=document.getElementById('composer');
 let isMember=false, isOwner=false, isMod=false, isCohort=false, isArchived=false,
-    clubData=null, chatUnsub=null, lastChatSendMs=0;
+    clubData=null, chatUnsub=null, lastChatSendMs=0, myAvatarUrl=null;
 function esc(s){ const d=document.createElement('div'); d.textContent=s||''; return d.innerHTML; }
+
+/* ---- Avatars in posts + chat (Phase B2, 2026-12-10) ----
+   Render: an <img> when the doc carries authorAvatar, else the
+   initial-letter fallback (old docs have no authorAvatar). The img
+   is built with DOM APIs, never string-interpolated into innerHTML,
+   so a hostile URL cannot break out of an attribute; only http(s)
+   URLs render, and a broken image falls back to the initial. */
+function fillAvatar(slot, d){
+  if(!slot) return;
+  slot.textContent='';
+  var url=(d && typeof d.authorAvatar==='string') ? d.authorAvatar : '';
+  if(!/^https?:\/\//i.test(url)){
+    slot.textContent=((d && d.authorName)||'?')[0].toUpperCase();
+    return;
+  }
+  var img=document.createElement('img');
+  img.alt=''; img.loading='lazy'; img.src=url;
+  img.onerror=function(){ slot.textContent=((d && d.authorName)||'?')[0].toUpperCase(); };
+  slot.appendChild(img);
+}
+
+/* Write path: resolve the current user's avatar once at init, then
+   stamp it on every post / chat message they create (only when set —
+   a missing avatar is simply omitted and renders as the initial).
+   Instructor authors prefer the dedicated A1 field
+   users/{uid}.instructorAvatarUrl — SETTLED name from A1 (PR #1080,
+   branch feature/instructor-public-page-a1 @ 738fc2db; unmerged, so
+   the field is absent until A1 lands and this chain degrades to the
+   account photo meanwhile). Read from the author's OWN users doc
+   (self-readable while signed in) — never from the public mirror
+   instructorPublic/{uid} at write time; the mirror is for signed-out
+   readers.
+   Chain: instructorAvatarUrl → publicProfiles avatarUrl → photoURL.
+   Students land on photoURL through the same chain. */
+async function resolveMyAvatar(){
+  const u=firebase.auth().currentUser; if(!u) return;
+  const db=firebase.firestore();
+  try{
+    const ud=await db.collection('users').doc(u.uid).get();
+    if(ud.exists && ud.data() && ud.data().instructorAvatarUrl){
+      myAvatarUrl=ud.data().instructorAvatarUrl; return;
+    }
+  }catch(e){}
+  try{
+    const pd=await db.collection('publicProfiles').doc(u.uid).get();
+    if(pd.exists && pd.data() && pd.data().avatarUrl){
+      myAvatarUrl=pd.data().avatarUrl; return;
+    }
+  }catch(e){}
+  myAvatarUrl=(window.USER && window.USER.avatar) || u.photoURL || null;
+}
+/* The avatar value stamped on a create. Live fallback so a post sent
+   before init finished resolving still carries the account photo. */
+function stampAvatar(u){
+  return myAvatarUrl || (window.USER && window.USER.avatar) || (u && u.photoURL) || null;
+}
 function timeAgo(ts){ if(!ts) return ''; const ms=ts.toMillis?ts.toMillis():(ts.seconds*1000);
   const s=Math.floor((Date.now()-ms)/1000);
   if(s<60) return 'just now'; if(s<3600) return Math.floor(s/60)+'m ago';
   if(s<86400) return Math.floor(s/3600)+'h ago'; return Math.floor(s/86400)+'d ago'; }
 
 function renderHero(){
+  /* Class-words display (Phase B2): the group doc description, written
+     by the dashboard edit UI (B1). A cohort room with no description
+     keeps the generic line — no invented copy. Clubs keep the old
+     behaviour (no line when unset). */
+  var descHtml='';
+  if(clubData.description){ descHtml=`<p>${esc(clubData.description)}</p>`; }
+  else if(isCohort){ descHtml=`<p>Private class room for ${esc(clubData.ownerName||'Operator')}'s students.</p>`; }
   hero.innerHTML=`<div class="club-hero"><div class="club-hero-name">${esc(clubData.name)}</div>`+
-    (clubData.description?`<p>${esc(clubData.description)}</p>`:'')+
+    descHtml+
     `<div class="club-hero-meta"><span>${clubData.memberCount||1} members</span><span>by ${esc(clubData.ownerName||'Operator')}</span></div></div>`;
+}
+
+/* Welcome card (Phase B2): the group doc welcomeMessage, written by
+   the dashboard edit UI (B1). Members (and the owner) see it pinned
+   under the hero; hidden entirely when unset. Plain text only. */
+function renderWelcome(){
+  var card=document.getElementById('welcomeCard');
+  var txt=document.getElementById('welcomeCardText');
+  if(!card||!txt) return;
+  if((isMember||isOwner) && clubData && clubData.welcomeMessage){
+    txt.textContent=clubData.welcomeMessage;
+    card.style.display='block';
+  }else{
+    txt.textContent='';
+    card.style.display='none';
+  }
 }
 
 async function init(){
@@ -192,7 +287,9 @@ async function init(){
       clubData.memberCount=ms.size;
     }catch(e){}
   }
+  if(u) await resolveMyAvatar();
   renderHero();
+  renderWelcome();
   loadPartnerBanner();
   loadRoomBanner();
   renderJoin(); loadPosts(); loadChat();
@@ -344,10 +441,11 @@ async function loadPosts(){
     snap.forEach(doc=>{
       const d=doc.data();
       const el=document.createElement('div'); el.className='post';
-      el.innerHTML=`<div class="post-head"><div class="post-avatar">${esc((d.authorName||'?')[0].toUpperCase())}</div>`+
+      el.innerHTML=`<div class="post-head"><div class="post-avatar"></div>`+
         `<div><div class="post-name">${esc(d.authorName||'Operator')}</div>`+
         `<div class="post-time">${timeAgo(d.createdAt)}</div></div></div>`+
         `<div class="post-text">${esc(d.text||'')}</div>`;
+      fillAvatar(el.querySelector('.post-avatar'), d);
       postList.appendChild(el);
     });
   }catch(e){ postList.innerHTML='<div class="empty">Could not load posts.</div>'; }
@@ -361,10 +459,11 @@ document.getElementById('btnPost').onclick=async()=>{
   const userName=(window.USER&&window.USER.name)||u.displayName||'Operator';
   const db=firebase.firestore();
   try{
-    const ref=await db.collection('groups').doc(gid).collection('posts').add({
-      authorUid:u.uid, authorName:userName, text:text,
-      createdAt:firebase.firestore.FieldValue.serverTimestamp()
-    });
+    const postDoc={ authorUid:u.uid, authorName:userName, text:text,
+      createdAt:firebase.firestore.FieldValue.serverTimestamp() };
+    const av=stampAvatar(u);
+    if(av) postDoc.authorAvatar=av;
+    const ref=await db.collection('groups').doc(gid).collection('posts').add(postDoc);
     /* feed: club post (best-effort) — COHORT ROOMS 2026-12-10: never
        cross-post a cohort post. The feedItems write is public, so
        cross-posting would surface a private class room's activity
@@ -431,10 +530,11 @@ function renderChat(snap){
     const d=doc.data();
     const el=document.createElement('div'); el.className='chat-msg';
     const canDelete=u && (d.authorUid===u.uid || isOwner || isMod);
-    el.innerHTML=`<div class="chat-msg-head"><div class="chat-msg-name">${esc(d.authorName||'Operator')}</div>`+
+    el.innerHTML=`<div class="chat-msg-head"><div class="chat-avatar"></div><div class="chat-msg-name">${esc(d.authorName||'Operator')}</div>`+
       `<div class="chat-msg-time">${timeAgo(d.createdAt)}</div></div>`+
       `<div class="chat-msg-text">${esc(d.text||'')}</div>`+
       (canDelete?`<button class="chat-msg-del" type="button">Delete</button>`:'');
+    fillAvatar(el.querySelector('.chat-avatar'), d);
     if(canDelete){
       el.querySelector('.chat-msg-del').onclick=function(){ deleteChatMessage(doc.id, el); };
     }
@@ -459,10 +559,11 @@ document.getElementById('btnChatSend').onclick=async()=>{
   lastChatSendMs=now;
   const db=firebase.firestore();
   try{
-    await db.collection('groups').doc(gid).collection('messages').add({
-      authorUid:u.uid, authorName:userName, text:text.slice(0,500),
-      createdAt:firebase.firestore.FieldValue.serverTimestamp()
-    });
+    const msgDoc={ authorUid:u.uid, authorName:userName, text:text.slice(0,500),
+      createdAt:firebase.firestore.FieldValue.serverTimestamp() };
+    const av=stampAvatar(u);
+    if(av) msgDoc.authorAvatar=av;
+    await db.collection('groups').doc(gid).collection('messages').add(msgDoc);
     input.value='';
   }catch(e){}
 };
