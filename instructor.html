@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Instructor — Cameras Decoded</title>
+  <meta name="description" content="Learn your camera with a certified Cameras Decoded instructor. Enroll in their class free." />
+  <meta property="og:title" content="Instructor — Cameras Decoded" />
+  <meta property="og:description" content="Learn your camera with a certified Cameras Decoded instructor." />
+  <meta property="og:image" content="https://camerasdecoded.com/og-image.jpg" />
+
+  <!-- ===== MASTER LOADER (injects header HTML + bottom nav container, loads shared CSS & bottom-nav.js) ===== -->
+  <script src="/scripts/master-loader.js?v=20261210a"></script>
+
+  <!-- ===== FIREBASE SDKs ===== -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
+
+  <!-- ===== FIREBASE INIT ===== -->
+  <script src="/scripts/firebase-init.js?v=20261007b"></script>
+
+  <!-- ===== INSTRUCTOR PUBLIC MIRROR (read path for this page; also loaded by join/settings/exam) ===== -->
+  <script src="/scripts/instructor-public.js?v=20261210a"></script>
+
+  <style>
+    /* Body-layout guard: design-system.css (loaded later via master-loader)
+       forces flex centering; this page owns its layout. */
+    body {
+      display: block !important;
+      justify-content: normal !important;
+      align-items: normal !important;
+      padding: calc(max(12px, env(safe-area-inset-top, 0px)) + 80px) 16px 96px !important;
+      background: #08080a;
+      color: #fff;
+      font-family: 'Montserrat', sans-serif;
+    }
+    .inst-wrap { max-width: 560px; margin: 0 auto; }
+    .inst-title-img { display: block; width: 100%; max-width: 320px; min-width: 0; height: auto; margin: 0 auto 8px; }
+    .inst-title-fallback {
+      font-family: 'Space Mono', monospace; font-weight: 700; letter-spacing: .12em;
+      font-size: 34px; text-align: center; color: #8deb00; margin: 0 0 8px;
+    }
+    .inst-card {
+      background: rgba(12, 12, 14, 0.92);
+      border: 1px solid rgba(255,255,255,.08);
+      border-radius: 16px;
+      padding: 28px 22px;
+      text-align: center;
+      margin-top: 18px;
+    }
+    .inst-avatar {
+      width: 120px; height: 120px; border-radius: 50%; object-fit: cover;
+      display: block; margin: 0 auto 16px;
+      border: 2px solid rgba(141,235,0,.45);
+    }
+    .inst-initials {
+      width: 120px; height: 120px; border-radius: 50%;
+      display: none; margin: 0 auto 16px;
+      align-items: center; justify-content: center;
+      background: rgba(141,235,0,.12);
+      border: 2px solid rgba(141,235,0,.45);
+      color: #8deb00; font-size: 44px; font-weight: 800; letter-spacing: .02em;
+    }
+    .inst-name-row {
+      display: flex; align-items: center; justify-content: center;
+      gap: 8px; flex-wrap: wrap;
+    }
+    .inst-name { font-size: 26px; font-weight: 800; line-height: 1.2; margin: 0; }
+    /* Certified check: CSS-drawn SVG (never an emoji/glyph). Shown only
+       when the public mirror says certified — the source is a real exam
+       pass (users.examStatus === 'passed'), never asserted by hand. */
+    .cert-check { display: none; width: 22px; height: 22px; flex: none; }
+    .cert-check svg { display: block; width: 22px; height: 22px; }
+    /* PRO mark: the site convention (profile.html .tag.pro-tag) — the
+       literal bare word PRO beside the name. Free = dimmed grey, Pro =
+       warm reddish-orange glow. */
+    .pro-mark {
+      background: none; border: none; padding: 0; border-radius: 0;
+      box-shadow: none; height: auto;
+      font-size: 13px; font-weight: 700; color: #8a8a8e;
+      font-family: 'Montserrat', sans-serif; letter-spacing: .04em;
+    }
+    .pro-mark.is-pro { color: #ff7b39; text-shadow: 0 0 10px rgba(255,107,53,.55); }
+    .inst-username { font-size: 14px; color: #8a8a8e; margin: 6px 0 0; }
+    .inst-bio { font-size: 15px; line-height: 1.6; color: #d8d8dc; margin: 16px 0 0; text-align: left; }
+    .inst-bio:empty { display: none; }
+    .inst-class { margin-top: 20px; padding-top: 20px; border-top: 1px solid rgba(255,255,255,.08); text-align: left; }
+    .inst-class-label {
+      font-family: 'Space Mono', monospace; font-size: 10px; letter-spacing: .22em;
+      text-transform: uppercase; color: #6f6f76; margin: 0 0 8px;
+    }
+    .inst-class-name { font-size: 19px; font-weight: 700; margin: 0 0 6px; }
+    .inst-class-desc { font-size: 15px; line-height: 1.6; color: #d8d8dc; margin: 0; }
+    .inst-welcome {
+      margin: 14px 0 0; padding: 12px 14px;
+      border-left: 2px solid rgba(141,235,0,.45);
+      background: rgba(141,235,0,.05); border-radius: 0 8px 8px 0;
+      font-size: 14px; line-height: 1.6; color: #d8d8dc; font-style: italic;
+    }
+    .inst-welcome:empty { display: none; }
+    .inst-cta { margin-top: 24px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+    .inst-note { font-size: 14px; line-height: 1.6; color: #b4b4b4; margin: 0; }
+    .inst-share { margin-top: 20px; padding-top: 16px; border-top: 1px solid rgba(255,255,255,.08); }
+    .inst-share-link { font-size: 13px; color: #8deb00; word-break: break-all; text-decoration: none; }
+    .inst-copy {
+      margin-top: 10px; background: none; border: 1px solid rgba(255,255,255,.2);
+      color: #fff; border-radius: 999px; padding: 8px 16px; font-size: 13px;
+      font-family: 'Montserrat', sans-serif; cursor: pointer;
+    }
+    .inst-copy:hover { border-color: rgba(141,235,0,.6); }
+    .inst-status { font-size: 15px; line-height: 1.6; color: #b4b4b4; margin: 0; }
+    .inst-status a { color: #8deb00; text-decoration: none; }
+
+    /* ===== Signature button (canonical .sg, in-app size — copied from join.html) =====
+       Chase border lives on the single primary CTA only. */
+    @property --sg-angle { syntax: '<angle>'; initial-value: 0deg; inherits: false; }
+    @keyframes sgSpin { to { --sg-angle: 360deg; } }
+    .sg {
+      position: relative;
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 100%; max-width: 340px; height: 92px;
+      border-radius: 24px;
+      border: 1px solid transparent;
+      text-decoration: none; cursor: pointer;
+      background:
+        linear-gradient(120deg, rgba(255,255,255,.10), rgba(255,255,255,0) 42%),
+        linear-gradient(165deg, rgba(141,235,0,.20) 0%, rgba(141,235,0,.07) 60%, rgba(141,235,0,.13) 100%);
+      box-shadow:
+        inset 0 1px 0 rgba(255,255,255,.09),
+        0 6px 22px rgba(141,235,0,.10);
+    }
+    .sg::before {
+      content: ''; position: absolute; inset: -0.5px; border-radius: inherit;
+      padding: 1.5px; opacity: .4; pointer-events: none;
+      background: conic-gradient(from var(--sg-angle,120deg),
+        transparent 20%, #8deb00 40%, transparent 60%, #8deb00 80%, transparent 100%);
+      -webkit-mask: linear-gradient(#000,#000) content-box, linear-gradient(#000,#000);
+      -webkit-mask-composite: xor;
+              mask: linear-gradient(#000,#000) content-box, linear-gradient(#000,#000);
+              mask-composite: exclude;
+    }
+    .sg span {
+      font-weight: 800; font-size: 22px; letter-spacing: .14em;
+      color: #8deb00; text-transform: uppercase;
+      text-shadow: 0 0 18px rgba(141,235,0,.45);
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    }
+    .sg-animated::before { animation: sgSpin 6s linear infinite; }
+    .sg-real { height: 46px; border-radius: 10px; }
+    .sg-real span { font-size: 12px; letter-spacing: .06em; }
+    @media (prefers-reduced-motion: reduce) {
+      .sg-animated::before { animation: none; }
+    }
+
+    /* Flat-mobile rule: sections go transparent at phone widths. */
+    @media (max-width: 640px) {
+      .inst-card { background: transparent; border: none; border-radius: 0; padding: 18px 2px; }
+      .inst-title-img { max-width: 260px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="inst-wrap">
+    <h1><img class="inst-title-img" src="/custom-site-titles/instructor.png?v=20261210a" alt="Instructor" onerror="this.style.display='none';document.getElementById('instTitleFb').style.display='block'"><span id="instTitleFb" class="inst-title-fallback" style="display:none">INSTRUCTOR</span></h1>
+
+    <div class="inst-card" id="instCard">
+      <p class="inst-status" id="instStatus">Loading this instructor&hellip;</p>
+      <div id="instBody" style="display:none">
+        <img class="inst-avatar" id="instAvatar" alt="" style="display:none" />
+        <div class="inst-initials" id="instInitials" aria-hidden="true"></div>
+        <div class="inst-name-row">
+          <h2 class="inst-name" id="instName"></h2>
+          <span class="cert-check" id="instCert" title="Certified instructor" role="img" aria-label="Certified instructor"><svg viewBox="0 0 24 24" fill="none" stroke="#8deb00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" stroke-opacity="0.45" /><path d="M8 12.5l2.5 2.5L16 9.5" /></svg></span>
+          <span class="pro-mark" id="instPro">PRO</span>
+        </div>
+        <p class="inst-username" id="instUsername" style="display:none"></p>
+        <p class="inst-bio" id="instBio"></p>
+        <div class="inst-class">
+          <p class="inst-class-label">The class</p>
+          <h3 class="inst-class-name" id="instClassName"></h3>
+          <p class="inst-class-desc" id="instClassDesc"></p>
+          <p class="inst-welcome" id="instWelcome"></p>
+        </div>
+        <div class="inst-cta" id="instCta"></div>
+        <div class="inst-share" id="instShare" style="display:none">
+          <a class="inst-share-link" id="instShareLink" href="#"></a><br />
+          <button class="inst-copy" id="instCopyBtn" type="button">Copy share link</button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    // Public instructor page (?u=<uid>). Reads ONLY the public mirror
+    // (instructorPublic/{uid}) — signed-out safe. Never reads the
+    // private users doc. If the mirror is missing (rules not pasted
+    // yet, or no such instructor), the page says so honestly instead
+    // of inventing a profile.
+    (function () {
+      'use strict';
+      function setText(id, value) {
+        var el = document.getElementById(id);
+        if (el) el.textContent = value;
+      }
+      function getParam(name) {
+        try { return new URLSearchParams(window.location.search).get(name) || ''; } catch (e) { return ''; }
+      }
+      function showStatus(html) {
+        var s = document.getElementById('instStatus');
+        if (s) { s.innerHTML = html; s.style.display = ''; }
+        var b = document.getElementById('instBody');
+        if (b) b.style.display = 'none';
+      }
+      function showNotLive() {
+        showStatus('This instructor&rsquo;s public page isn&rsquo;t live yet. ' +
+          '<a href="/signup.html">Join Cameras Decoded free</a> or come back soon.');
+      }
+      function waitForPublic(cb) {
+        var tries = 0;
+        var iv = setInterval(function () {
+          tries++;
+          if (window.CDInstructorPublic) { clearInterval(iv); cb(window.CDInstructorPublic); }
+          else if (tries > 60) { clearInterval(iv); cb(null); }
+        }, 100);
+      }
+
+      var uid = getParam('u');
+      if (!uid) { showNotLive(); return; }
+
+      waitForPublic(function (pub) {
+        if (!pub) { showNotLive(); return; }
+        pub.getInstructorPublic(uid).then(function (m) {
+          if (!m || !m.displayName) { showNotLive(); return; }
+          render(m, pub);
+          // Self-view heal: the signed-in owner opening their own page
+          // refreshes the mirror (covers the admin-side Pro flip,
+          // which has no other client call point). Best-effort, then
+          // re-render from the refreshed mirror.
+          var auth = window.auth || (typeof firebase !== 'undefined' ? firebase.auth() : null);
+          if (!auth) return;
+          auth.onAuthStateChanged(function (user) {
+            if (!user || user.uid !== uid) return;
+            pub.syncInstructorPublicThrottled(uid).then(function (r) {
+              if (r.ok) pub.getInstructorPublic(uid).then(function (m2) { if (m2) render(m2, pub); });
+            });
+          });
+        }).catch(function () { showNotLive(); });
+      });
+
+      function render(m, pub) {
+        var name = m.displayName || 'Instructor';
+        var first = name.split(/\s+/)[0] || name;
+        document.title = name + ' — Cameras Decoded instructor';
+
+        var avatarUrl = pub.publicAvatarUrl(m);
+        var av = document.getElementById('instAvatar');
+        var ini = document.getElementById('instInitials');
+        if (avatarUrl && av) {
+          av.src = avatarUrl;
+          av.alt = name;
+          av.style.display = 'block';
+          av.onerror = function () {
+            av.style.display = 'none';
+            if (ini) { ini.textContent = pub.initialsFor(name); ini.style.display = 'flex'; }
+          };
+          if (ini) ini.style.display = 'none';
+        } else if (ini) {
+          ini.textContent = pub.initialsFor(name);
+          ini.style.display = 'flex';
+          if (av) av.style.display = 'none';
+        }
+
+        setText('instName', name);
+        var cert = document.getElementById('instCert');
+        if (cert) cert.style.display = m.certified ? 'inline-block' : 'none';
+        var pro = document.getElementById('instPro');
+        if (pro) pro.classList.toggle('is-pro', m.isPro === true);
+
+        var un = document.getElementById('instUsername');
+        if (un && m.username) { un.textContent = '@' + m.username; un.style.display = ''; }
+        else if (un) { un.style.display = 'none'; }
+
+        setText('instBio', m.bio || '');
+
+        // Class words: real values from the mirror when set; a real
+        // fallback line using the instructor's name when not — never
+        // generic placeholder copy.
+        setText('instClassName', m.className || (first + '\u2019s class'));
+        setText('instClassDesc', m.classDescription ||
+          (name + '\u2019s class on Cameras Decoded. Learn your camera, prove it in the nightly Arena.'));
+        setText('instWelcome', m.welcomeMessage || '');
+
+        var cta = document.getElementById('instCta');
+        if (cta) {
+          if (m.inviteCode && m.inviteEnabled !== false) {
+            cta.innerHTML = '<a class="sg sg-real sg-animated" href="/join.html?ref=' +
+              encodeURIComponent(m.inviteCode) + '"><span>Enroll in the class</span></a>' +
+              '<p class="inst-note">Free to join. Create your account and your enrollment is claimed automatically.</p>';
+          } else {
+            cta.innerHTML = '<p class="inst-note">' + name +
+              ' isn\u2019t taking new enrollments through this page right now.</p>';
+          }
+        }
+
+        var share = document.getElementById('instShare');
+        var slug = pub.slugFor(m.username);
+        if (share && slug) {
+          var url = 'https://camerasdecoded.com/i/' + slug + '/';
+          var link = document.getElementById('instShareLink');
+          if (link) { link.textContent = url; link.href = url; }
+          share.style.display = '';
+          var copy = document.getElementById('instCopyBtn');
+          if (copy) {
+            copy.onclick = function () {
+              function done(ok) { copy.textContent = ok ? 'Copied' : 'Copy the link above'; setTimeout(function () { copy.textContent = 'Copy share link'; }, 2000); }
+              if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(url).then(function () { done(true); }, function () { done(false); });
+              } else { done(false); }
+            };
+          }
+        } else if (share) {
+          share.style.display = 'none';
+        }
+
+        var s = document.getElementById('instStatus');
+        if (s) s.style.display = 'none';
+        var b = document.getElementById('instBody');
+        if (b) b.style.display = '';
+      }
+    })();
+  </script>
+  <script src="/scripts/ptr.js?v=20261001a"></script>
+</body>
+</html>

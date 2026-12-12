@@ -26,6 +26,9 @@
   <!-- ===== INSTRUCTOR LINKS (invite enrollment; also loaded by master-loader, deduped there) ===== -->
   <script src="/scripts/instructor-links.js?v=20261210a"></script>
 
+  <!-- ===== INSTRUCTOR PUBLIC MIRROR (avatar + certified + PRO for the instructor flow) ===== -->
+  <script src="/scripts/instructor-public.js?v=20261210a"></script>
+
   <style>
     /* Body-layout guard: design-system.css (loaded later via master-loader)
        forces flex centering; this page owns its layout. */
@@ -58,6 +61,41 @@
       font-size: 26px; font-weight: 800; line-height: 1.2; margin: 0 0 6px;
       color: var(--partner-name-ink, #ffffff);
     }
+    /* Instructor identity (Phase A1): the instructor's photo above the
+       name, a certified check + PRO mark beside it — all read from the
+       SAME public mirror as instructor.html. Partner flow never shows
+       these (they stay display:none there). */
+    .join-inst-avatar {
+      width: 72px; height: 72px; border-radius: 50%; object-fit: cover;
+      display: block; margin: 0 auto 12px;
+      border: 2px solid rgba(141,235,0,.45);
+    }
+    .join-inst-initials {
+      width: 72px; height: 72px; border-radius: 50%;
+      display: none; margin: 0 auto 12px;
+      align-items: center; justify-content: center;
+      background: rgba(141,235,0,.12);
+      border: 2px solid rgba(141,235,0,.45);
+      color: #8deb00; font-size: 26px; font-weight: 800;
+    }
+    .join-name-row {
+      display: flex; align-items: center; justify-content: center;
+      gap: 8px; flex-wrap: wrap; margin: 0 0 6px;
+    }
+    .join-name-row .join-partner-name { margin: 0; }
+    /* Certified check: CSS-drawn SVG (never an emoji/glyph). Shown only
+       when the mirror says certified — a real exam pass, never asserted. */
+    .join-cert-check { display: none; width: 20px; height: 20px; flex: none; }
+    .join-cert-check svg { display: block; width: 20px; height: 20px; }
+    /* PRO mark: the site convention (profile.html .tag.pro-tag) — the
+       literal bare word PRO. Free = dimmed grey, Pro = orange glow. */
+    .join-pro-mark {
+      background: none; border: none; padding: 0; border-radius: 0;
+      box-shadow: none; height: auto;
+      font-size: 13px; font-weight: 700; color: #8a8a8e;
+      font-family: 'Montserrat', sans-serif; letter-spacing: .04em;
+    }
+    .join-pro-mark.is-pro { color: #ff7b39; text-shadow: 0 0 10px rgba(255,107,53,.55); }
     .join-tagline { font-size: 15px; color: #b4b4b4; margin: 0 0 4px; }
     .join-powered {
       font-family: 'Space Mono', monospace; font-size: 10px; letter-spacing: .22em;
@@ -131,7 +169,13 @@
     <div class="join-card" id="joinCard">
       <img class="join-banner" id="joinBanner" alt="" />
       <img class="join-logo" id="joinLogo" alt="" />
-      <p class="join-partner-name" id="joinName">Cameras Decoded</p>
+      <img class="join-inst-avatar" id="joinInstAvatar" alt="" style="display:none" />
+      <div class="join-inst-initials" id="joinInstInitials" style="display:none" aria-hidden="true"></div>
+      <div class="join-name-row">
+        <p class="join-partner-name" id="joinName">Cameras Decoded</p>
+        <span class="join-cert-check" id="joinCert" title="Certified instructor" role="img" aria-label="Certified instructor"><svg viewBox="0 0 24 24" fill="none" stroke="#8deb00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" stroke-opacity="0.45" /><path d="M8 12.5l2.5 2.5L16 9.5" /></svg></span>
+        <span class="join-pro-mark" id="joinPro" style="display:none">PRO</span>
+      </div>
       <p class="join-tagline" id="joinTagline">Learn your camera. Prove it nightly.</p>
       <p class="join-powered">Powered by Cameras Decoded</p>
       <div><span class="join-seats" id="joinSeats" style="display:none"></span></div>
@@ -280,6 +324,48 @@
           else if (tries > 60) { clearInterval(iv); cb(null); }
         }, 100);
       }
+      function waitForInstructorPublic(cb) {
+        var tries = 0;
+        var iv = setInterval(function () {
+          tries++;
+          if (window.CDInstructorPublic) { clearInterval(iv); cb(window.CDInstructorPublic); }
+          else if (tries > 60) { clearInterval(iv); cb(null); }
+        }, 100);
+      }
+      // Instructor identity (Phase A1): avatar + certified check + PRO
+      // mark, all from the SAME public mirror instructor.html reads.
+      // Fallbacks: no avatar set -> initials circle (the room's style);
+      // not certified -> no mark; mirror unreadable -> no marks at all
+      // (the tier is unknown, so no PRO claim either way).
+      function paintInstructorIdentity(pub, mirror, name) {
+        var av = document.getElementById('joinInstAvatar');
+        var ini = document.getElementById('joinInstInitials');
+        var cert = document.getElementById('joinCert');
+        var pro = document.getElementById('joinPro');
+        var avatarUrl = mirror ? pub.publicAvatarUrl(mirror) : null;
+        if (avatarUrl && av) {
+          av.src = avatarUrl;
+          av.alt = name;
+          av.style.display = 'block';
+          av.onerror = function () {
+            av.style.display = 'none';
+            if (ini) { ini.textContent = pub.initialsFor(name); ini.style.display = 'flex'; }
+          };
+          if (ini) ini.style.display = 'none';
+        } else if (ini) {
+          ini.textContent = pub.initialsFor(name);
+          ini.style.display = 'flex';
+          if (av) av.style.display = 'none';
+        }
+        if (cert) cert.style.display = (mirror && mirror.certified) ? 'inline-block' : 'none';
+        if (pro) {
+          if (!mirror) { pro.style.display = 'none'; }
+          else {
+            pro.style.display = '';
+            pro.classList.toggle('is-pro', mirror.isPro === true);
+          }
+        }
+      }
       function instructorName(pub) {
         return (pub && (pub.displayName || (pub.instructor && pub.instructor.displayName))) || 'your instructor';
       }
@@ -328,6 +414,12 @@
             if (!pub || !pub.instructorUid) { showInvalid(); return; }
             setText('joinName', instructorName(pub));
             setText('joinTagline', 'Your instructor\u2019s class on Cameras Decoded.');
+            waitForInstructorPublic(function (ipub) {
+              if (!ipub) return;
+              ipub.getInstructorPublic(pub.instructorUid).then(function (mirror) {
+                paintInstructorIdentity(ipub, mirror, instructorName(pub));
+              });
+            });
             if (pub.inviteEnabled === false) { showInstructorClosed(pub); return; }
             var auth = window.auth || (typeof firebase !== 'undefined' ? firebase.auth() : null);
             if (!auth) { showInstructorWelcome(pub); return; }

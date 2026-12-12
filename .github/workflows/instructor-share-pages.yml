@@ -1,0 +1,58 @@
+name: Generate instructor share pages
+
+# Per-instructor link previews: chat apps read the static HTML they fetch,
+# so instructor.html?u=<uid> previews as one bare generic card for every
+# instructor. tools/instructor-share/generate.py writes i/<username>/
+# index.html for each instructor, carrying that instructor's own Open
+# Graph tags (name, bio, avatar, certified) and a JS-only redirect to
+# the live page. Same shape as generate-profile-share-pages.yml, except
+# the slug is the username and the uid is resolved server-side (Admin
+# SDK — certified / Pro live on the private users doc). Hourly keeps the
+# cards fresh as instructors change; the generator writes only files
+# whose content changed, so quiet hours commit nothing.
+
+on:
+  schedule:
+    # Hourly, offset from the top of the hour (profile-share runs :23).
+    - cron: '37 * * * *'
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: instructor-share-pages
+  cancel-in-progress: false
+
+jobs:
+  generate-share-pages:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install firebase-admin
+        run: pip install firebase-admin
+
+      - name: Generate share pages
+        run: python3 tools/instructor-share/generate.py
+        env:
+          SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+
+      - name: Commit updated pages
+        run: |
+          git config user.name "cynetis-7"
+          git config user.email "cynetis-7@users.noreply.github.com"
+          git add -A i/
+          if git diff --cached --quiet; then
+            echo "Share pages unchanged, nothing to commit."
+          else
+            git commit -m "Auto-refresh instructor share pages"
+            git push
+          fi
