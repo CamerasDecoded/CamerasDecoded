@@ -1176,10 +1176,26 @@ async function generateContract() {
 
     // Show share link for client signature (marks contract SENT)
     if (saved && saved.id) {
+      var sentAt = firebase.firestore.FieldValue.serverTimestamp();
+      var privateRef = window.db.collection('users').doc(saved.uid).collection('contracts').doc(saved.id);
       try {
-        await window.db.collection('users').doc(saved.uid).collection('contracts').doc(saved.id)
-          .update({ status: 'sent', sentAt: firebase.firestore.FieldValue.serverTimestamp() });
-      } catch (e) { console.warn('Could not mark contract sent:', e); }
+        var batch = window.db.batch();
+        batch.update(privateRef, { status: 'sent', sentAt: sentAt });
+        var shareData = Object.assign({}, saved.payload, { status: 'sent', sentAt: sentAt });
+        batch.set(
+          window.db.collection('users').doc(saved.uid).collection('contractShares').doc(saved.token),
+          contractSharePayload(saved.id, shareData)
+        );
+        await batch.commit();
+      } catch (e) {
+        // Transition only: before the capability rules are pasted the
+        // share collection is denied. Keep the legacy sent flow; the
+        // migration creates the share doc before the rules paste.
+        console.warn('Contract share doc deferred to migration:', e);
+        try {
+          await privateRef.update({ status: 'sent', sentAt: firebase.firestore.FieldValue.serverTimestamp() });
+        } catch (e2) { console.warn('Could not mark contract sent:', e2); }
+      }
       document.getElementById('shareBox').classList.remove('hidden');
       document.getElementById('shareLink').value =
         'https://camerasdecoded.com/contract-sign.html?u=' + saved.uid +
@@ -1195,18 +1211,39 @@ async function generateContract() {
 }
 
 /* ================= FIRESTORE ================= */
-// Random token for the client signing link (checked client-side against the doc)
+// Capability token for the client signing link. It becomes the
+// contractShares doc ID; the private contract record stays owner-only.
 function genSignToken() {
-  var chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-  var t = '';
-  try {
-    var a = new Uint32Array(32);
-    (window.crypto || window.msCrypto).getRandomValues(a);
-    for (var i = 0; i < 32; i++) t += chars[a[i] % chars.length];
-  } catch (e) {
-    for (var j = 0; j < 32; j++) t += chars[Math.floor(Math.random() * chars.length)];
-  }
-  return t;
+  var cryptoObj = window.crypto || window.msCrypto;
+  if (!cryptoObj || !cryptoObj.getRandomValues) throw new Error('Secure random unavailable');
+  var a = new Uint8Array(32);
+  cryptoObj.getRandomValues(a);
+  var bin = '';
+  for (var i = 0; i < a.length; i++) bin += String.fromCharCode(a[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function contractSharePayload(contractId, d) {
+  return {
+    contractId: contractId,
+    template: d.template || null,
+    templateName: d.templateName || null,
+    fileName: d.fileName || null,
+    business: d.business || {},
+    businessLogo: d.businessLogo || null,
+    client: d.client || {},
+    job: d.job || {},
+    clauses: d.clauses || [],
+    status: d.status || 'sent',
+    operatorSigned: !!d.operatorSigned,
+    operatorSignature: d.operatorSignature || null,
+    operatorSignedAt: d.operatorSignedAt || null,
+    sentAt: d.sentAt || null,
+    clientSigned: !!d.clientSigned,
+    clientSignature: d.clientSignature || null,
+    clientSignedAt: d.clientSignedAt || null,
+    createdAt: d.createdAt || firebase.firestore.FieldValue.serverTimestamp(),
+    updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+  };
 }
 
 async function saveContractRecord(t, fname) {
@@ -1221,7 +1258,7 @@ async function saveContractRecord(t, fname) {
     // object so the doc stays lean.
     var biz = { name: CB.business.name, owner: CB.business.owner, email: CB.business.email,
       phone: CB.business.phone, addr: CB.business.addr };
-    await ref.set({
+    var payload = {
       template: CB.template,
       templateName: t.name,
       fileName: fname,
@@ -1240,18 +1277,28 @@ async function saveContractRecord(t, fname) {
       clientSignedAt: null,
       sentAt: null,
       createdAt: firebase.firestore.FieldValue.serverTimestamp()
-    });
+    };
+    await ref.set(payload);
     CB.contractId = ref.id;
     CB.signToken = token;
-    return { id: ref.id, token: token, uid: uid };
+    return { id: ref.id, token: token, uid: uid, payload: payload };
   } catch (e) { console.warn('Contract save failed:', e); return null; }
 }
 
-function loadMyContracts() {
+async function loadMyContracts() {
   try {
     if (!window.db || !window.auth || !window.auth.currentUser) return;
     var uid = window.auth.currentUser.uid;
-    window.db.collection('users').doc(uid).collection('contracts')
+    var userRef = window.db.collection('users').doc(uid);
+    var shareByContract = {};
+    try {
+      var shareSnap = await userRef.collection('contractShares').get();
+      shareSnap.forEach(function (shareDoc) {
+        var sd = shareDoc.data() || {};
+        if (sd.contractId) shareByContract[sd.contractId] = sd;
+      });
+    } catch (shareErr) { /* pre-rules transition */ }
+    userRef.collection('contracts')
       .orderBy('createdAt', 'desc').limit(20).get().then(function (snap) {
         var box = document.getElementById('contractList');
         if (snap.empty) {
@@ -1262,6 +1309,21 @@ function loadMyContracts() {
         box.innerHTML = '';
         snap.forEach(function (doc) {
           var d = doc.data();
+          var share = shareByContract[doc.id];
+          if (share && (share.status === 'signed' || share.clientSigned)) {
+            d.status = 'signed';
+            d.clientSigned = true;
+            d.clientSignature = share.clientSignature || d.clientSignature;
+            d.clientSignedAt = share.clientSignedAt || d.clientSignedAt;
+            if ((doc.data() || {}).status !== 'signed') {
+              doc.ref.update({
+                status: 'signed',
+                clientSigned: true,
+                clientSignature: d.clientSignature || null,
+                clientSignedAt: d.clientSignedAt || null
+              }).catch(function () {});
+            }
+          }
           var el = document.createElement('div');
           el.className = 'cb-contract';
           var st = d.clientSigned ? 'signed' : (d.status === 'sent' ? 'sent' : 'draft');

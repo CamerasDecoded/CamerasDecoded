@@ -4444,15 +4444,37 @@ window.addEventListener('error', function(e) {
       if (!blob) throw new Error('encode failed');
       const up = await window.CDUpload.upload(blob, 'cd-deliver-edit.jpg');
       if (!up || !up.url) throw new Error('upload failed');
-      const gref = db.collection('users').doc(user.uid).collection('galleries').doc(req.galleryId);
+      const userRef = db.collection('users').doc(user.uid);
+      const gref = userRef.collection('galleries').doc(req.galleryId);
       const snap = await gref.get();
       const data = snap.exists ? (snap.data() || {}) : {};
       const images = Array.isArray(data.images) ? data.images.slice() : [];
       if (req.photoIndex < 0 || req.photoIndex >= images.length) throw new Error('photo index out of range');
       images[req.photoIndex] = up.url;
-      await gref.update({ images: images });
-      if (req.annotationId) {
-        await gref.collection('annotations').doc(req.annotationId).update({ resolved: true });
+      const shareRef = data.token ? userRef.collection('galleryShares').doc(data.token) : null;
+      const mirrorRef = userRef.collection('showcaseGalleries').doc(req.galleryId);
+      let mirrorExists = false;
+      try { mirrorExists = (await mirrorRef.get()).exists; } catch (e) {}
+      try {
+        const batch = db.batch();
+        batch.update(gref, { images: images });
+        if (shareRef) batch.update(shareRef, { images: images });
+        if (mirrorExists) batch.update(mirrorRef, { images: images });
+        if (req.annotationId) {
+          batch.update(gref.collection('annotations').doc(req.annotationId), { resolved: true });
+          if (shareRef) {
+            batch.update(shareRef.collection('annotations').doc(req.annotationId), { resolved: true });
+          }
+        }
+        await batch.commit();
+      } catch (batchErr) {
+        // Transition only: share/mirror collections are denied until
+        // the capability rules are pasted. The migration syncs the
+        // private record into the share doc before that paste.
+        await gref.update({ images: images });
+        if (req.annotationId) {
+          await gref.collection('annotations').doc(req.annotationId).update({ resolved: true });
+        }
       }
       exitGalleryMode();
       galleryStatus('Sent back \u2014 your client sees the updated photo in the same gallery.');

@@ -3814,15 +3814,33 @@ var _pfProCache = null;
     }
     async function swLoad(uid) {
       if (!window.db) return [];
-      try {
-        var snap = await window.db.collection('users').doc(uid).collection('galleries')
-          .where('showcase', '==', true).orderBy('showcaseAt', 'desc').limit(6).get();
+      var userRef = window.db.collection('users').doc(uid);
+      function collect(snap) {
         var out = [];
         snap.forEach(function (doc) {
           var d = doc.data() || {};
           if (!swIsExpired(d) && (d.images || []).length) out.push(doc);
         });
         return out;
+      }
+      try {
+        // No orderBy here: a new collection would need a composite
+        // index for showcase+showcaseAt. Max six mirrors by product
+        // rule; sort the handful client-side instead.
+        var mirrorSnap = await userRef.collection('showcaseGalleries')
+          .where('showcase', '==', true).limit(20).get();
+        var mirrored = collect(mirrorSnap);
+        mirrored.sort(function (a, b) {
+          var at = a.data().showcaseAt && a.data().showcaseAt.toMillis ? a.data().showcaseAt.toMillis() : 0;
+          var bt = b.data().showcaseAt && b.data().showcaseAt.toMillis ? b.data().showcaseAt.toMillis() : 0;
+          return bt - at;
+        });
+        if (mirrored.length) return mirrored.slice(0, 6);
+      } catch (mirrorErr) { /* transition fallback below */ }
+      try {
+        var snap = await userRef.collection('galleries')
+          .where('showcase', '==', true).orderBy('showcaseAt', 'desc').limit(6).get();
+        return collect(snap);
       } catch (e) {
         console.warn('Selected Work load failed:', e);
         return [];

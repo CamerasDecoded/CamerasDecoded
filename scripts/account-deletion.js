@@ -174,18 +174,23 @@
         run: function (ctx) {
           var ref = d().collection('users').doc(ctx.uid);
           var chain = Promise.resolve();
-          ['portfolio', 'contracts', 'developPresets', 'learningProgress',
+          ['portfolio', 'contracts', 'contractShares', 'showcaseGalleries',
+           'developPresets', 'learningProgress',
            'completedNodes', 'commissions'].forEach(function (sub) {
             chain = chain.then(function () { return deleteSubcollection(ref, sub); });
           });
-          /* Galleries carry an annotations subcollection per gallery. */
-          chain = chain.then(function () {
-            return ref.collection('galleries').get().then(function (snap) {
-              var c = Promise.resolve();
-              snap.forEach(function (g) {
-                c = c.then(function () { return deleteDocTree(g.ref, ['annotations']); });
+          /* Galleries and their capability shares carry annotation
+             subcollections; delete both trees so no client link or
+             client note survives account deletion. */
+          ['galleries', 'galleryShares'].forEach(function (sub) {
+            chain = chain.then(function () {
+              return ref.collection(sub).get().then(function (snap) {
+                var c = Promise.resolve();
+                snap.forEach(function (g) {
+                  c = c.then(function () { return deleteDocTree(g.ref, ['annotations']); });
+                });
+                return c;
               });
-              return c;
             });
           });
           return chain;

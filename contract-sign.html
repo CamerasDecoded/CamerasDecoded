@@ -38,6 +38,7 @@
     padding-top: calc(env(safe-area-inset-top, 0px) + 20px) !important;
     padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 40px) !important;
     display: block !important;
+    overflow-x: clip !important;
   }
   .hidden { display: none !important; }
   button { font-family: inherit; cursor: pointer; }
@@ -112,13 +113,14 @@
   }
   .doc .row { display: flex; gap: 10px; font-size: 14px; padding: 5px 0; line-height: 1.5; }
   .doc .row .k { color: var(--muted); min-width: 150px; flex-shrink: 0; }
-  .doc .row .v { color: var(--ink); font-weight: 600; }
+  .doc .row .v { color: var(--ink); font-weight: 600; min-width: 0; overflow-wrap: break-word; }
   .clause { margin-bottom: 16px; }
   .clause .ct { font-size: 14px; font-weight: 700; margin-bottom: 4px; }
   .clause .cb { font-size: 13.5px; color: var(--ink-soft); line-height: 1.65; }
   .agree { font-size: 13.5px; color: var(--ink-soft); line-height: 1.65; margin: 26px 0 8px; }
 
   .siggrid { display: grid; grid-template-columns: 1fr; gap: 22px; margin-top: 18px; }
+  .sigblock { min-width: 0; }
   @media (min-width: 560px) { .siggrid { grid-template-columns: 1fr 1fr; } }
   .sigblock .sl { font-size: 11px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
   .sigblock .simg {
@@ -232,13 +234,12 @@
 /* ================================================================
    CONTRACT SIGNING (client-facing)
    Link format: contract-sign.html?u={operatorUid}&c={contractId}&t={token}
-   The token is validated in JS against the doc's signToken field.
-   Firestore rules (see firestore-rules-CANONICAL.txt) scope public
-   access narrowly: GET only while status=='sent'/'signed', and UPDATE
-   only for the client-signature fields on the sent -> signed transition.
-   Doc IDs are unguessable auto-IDs; the token is the real gate.
+   The token is the contractShares doc ID — the capability itself.
+   The private contract record is owner-only, so knowing u+c alone
+   grants nothing. A legacy private-doc fallback remains only for
+   the merge -> migration -> rules-paste transition.
    ================================================================ */
-var CS = { uid: null, cid: null, token: null, data: null, ref: null };
+var CS = { uid: null, cid: null, token: null, data: null, ref: null, source: null };
 
 var FIELD_LABELS = {
   clientName: 'Client Full Name', modelName: 'Model Full Name',
@@ -292,12 +293,26 @@ document.addEventListener('DOMContentLoaded', function () {
 async function loadContract() {
   try {
     if (!window.db) throw new Error('no-db');
-    CS.ref = window.db.collection('users').doc(CS.uid).collection('contracts').doc(CS.cid);
-    var snap = await CS.ref.get();
-    if (!snap.exists) { show('viewInvalid'); return; }
-    var d = snap.data();
-    // Token gate: the link token must match the doc's signToken
-    if (!d.signToken || d.signToken !== CS.token) { show('viewInvalid'); return; }
+    var userRef = window.db.collection('users').doc(CS.uid);
+    var d = null;
+    try {
+      var shareRef = userRef.collection('contractShares').doc(CS.token);
+      var shareSnap = await shareRef.get();
+      if (shareSnap.exists) {
+        d = shareSnap.data() || {};
+        if (d.contractId !== CS.cid) { show('viewInvalid'); return; }
+        CS.ref = shareRef;
+        CS.source = 'share';
+      }
+    } catch (shareErr) { /* transition fallback below */ }
+    if (!d) {
+      CS.ref = userRef.collection('contracts').doc(CS.cid);
+      var snap = await CS.ref.get();
+      if (!snap.exists) { show('viewInvalid'); return; }
+      d = snap.data() || {};
+      if (!d.signToken || d.signToken !== CS.token) { show('viewInvalid'); return; }
+      CS.source = 'legacy';
+    }
     // Only sent (or already-signed) contracts are reviewable
     if (d.status !== 'sent' && d.status !== 'signed') { show('viewInvalid'); return; }
     CS.data = d;
