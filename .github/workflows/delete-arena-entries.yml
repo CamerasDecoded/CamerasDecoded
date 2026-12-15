@@ -2,6 +2,12 @@ name: Delete Arena entries
 
 # Deletes specific entries from an Arena round. Used for swapping out
 # test entries or removing invalid submissions.
+#
+# Blind model: entry ids are random, so the script resolves
+# author -> entryId via the entrants/{uid} marker (fallbacks: _private
+# authorUid lookup, legacy entries/{uid}) and deletes entry +
+# _private + votes + marker. Deleting the marker lets the author
+# enter the round again.
 
 on:
   workflow_dispatch:
@@ -13,6 +19,9 @@ on:
         description: 'Base64 of JSON.stringify({ usernames: [...] })'
         required: true
 
+permissions:
+  contents: read
+
 jobs:
   delete:
     runs-on: ubuntu-latest
@@ -22,35 +31,11 @@ jobs:
         with:
           node-version: '20'
       - name: Install firebase-admin
-        run: npm install firebase-admin
+        run: npm install
+        working-directory: tools/arena-entry-deleter
       - name: Delete entries
-        run: |
-          node -e "
-          const { initializeApp, cert } = require('firebase-admin/app');
-          const { getFirestore } = require('firebase-admin/firestore');
-          const sa = JSON.parse(process.env.SERVICE_ACCOUNT_JSON);
-          initializeApp({ credential: cert(sa) });
-          const db = getFirestore();
-          const roundId = process.env.ROUND_ID;
-          const { usernames } = JSON.parse(Buffer.from(process.env.USERNAMES_B64, 'base64').toString());
-          (async () => {
-            // Find UIDs by username
-            const usersSnap = await db.collection('users').get();
-            const uidByUsername = {};
-            usersSnap.forEach(doc => {
-              const d = doc.data() || {};
-              if (d.username && usernames.includes(d.username)) uidByUsername[d.username] = doc.id;
-              if (d.displayName && usernames.includes(d.displayName)) uidByUsername[d.displayName] = doc.id;
-            });
-            for (const username of usernames) {
-              const uid = uidByUsername[username];
-              if (!uid) { console.log('No UID for ' + username); continue; }
-              await db.collection('arenaRounds').doc(roundId).collection('entries').doc(uid).delete();
-              console.log('Deleted entry for ' + username);
-            }
-            console.log('Done');
-          })();
-          "
+        run: node delete.js
+        working-directory: tools/arena-entry-deleter
         env:
           SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           ROUND_ID: ${{ inputs.round_id }}

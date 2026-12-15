@@ -374,7 +374,7 @@
             DOORS);
           return;
         }
-        if (!round.winnerUid) {
+        if (!round.winnerEntryId) {
           if (round.state !== 'closed') {
             status('Results are being tallied',
               'The round has closed and the votes are being counted. The crown lands here shortly — check back in a few minutes.',
@@ -394,13 +394,15 @@
           round.lane === 'mission'
             ? db.collection('arenaHallOfFame').doc(roundId).get().catch(function () { return null; })
             : Promise.resolve(null),
-          db.collection('publicProfiles').doc(round.winnerUid).get().catch(function () { return null; })
+          round.winnerUid
+            ? db.collection('publicProfiles').doc(round.winnerUid).get().catch(function () { return null; })
+            : Promise.resolve(null)
         ];
         Promise.all(jobs).then(function (res) {
           var entries = [];
           res[0].forEach(function (d) {
             var data = d.data() || {};
-            entries.push({ uid: d.id, imgUrl: data.imgUrl || null, authorName: data.authorName || null, submittedMs: ts(data.submittedAt) || 0 });
+            entries.push({ id: d.id, imgUrl: data.imgUrl || null, authorName: data.authorName || null, submittedMs: ts(data.submittedAt) || 0 });
           });
           var feedItem = null;
           if (res[1]) {
@@ -412,7 +414,7 @@
           var hof = res[2] && res[2].exists ? (res[2].data() || {}) : null;
           var biz = res[3] && res[3].exists ? (res[3].data() || {}) : null;
           var winner = null;
-          entries.forEach(function (e) { if (e.uid === winnerEntryId) winner = e; });
+          entries.forEach(function (e) { if (e.id === winnerEntryId) winner = e; });
           var name = (winner && winner.authorName) || (feedItem && feedItem.actorName) || (hof && hof.authorName) || 'An operator';
           var username = (feedItem && feedItem.actorUsername) || null;
           var avatar = (feedItem && feedItem.actorAvatar) || null;
@@ -420,7 +422,7 @@
           var votes = null;
           if (feedItem && typeof feedItem.votes === 'number') votes = feedItem.votes;
           else if (hof && typeof hof.votes === 'number') votes = hof.votes;
-          var field = entries.filter(function (e) { return e.uid !== winnerEntryId; });
+          var field = entries.filter(function (e) { return e.id !== winnerEntryId; });
           field.sort(function (a, b) { return a.submittedMs - b.submittedMs; });
 
           var html = '';

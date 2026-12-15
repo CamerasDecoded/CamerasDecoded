@@ -167,11 +167,13 @@
         }
         h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
         h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-        return (h2 >>> 0) * 4294967296 + (h1 >>> 0);
+        /* 32-bit fold: the 64-bit product loses low bits in a double,
+           which zeroed the alias's last hex digits. */
+        return ((h2 >>> 0) ^ (h1 >>> 0)) >>> 0;
       }
-      function aliasOf(uid) {
-        if (!uid) return 'Operator #––––';
-        var h = cyrb53('arena:' + uid).toString(16).toUpperCase();
+      function aliasOf(entryId) {
+        if (!entryId) return 'Operator #––––';
+        var h = cyrb53('arena:' + entryId).toString(16).toUpperCase();
         while (h.length < 4) h = '0' + h;
         return 'Operator #' + h.slice(-4);
       }
@@ -191,7 +193,7 @@
       var pill = document.getElementById('alPill');
       var count = document.getElementById('alCount');
       var roundId = new URLSearchParams(window.location.search).get('round') || todayRoundId();
-      var state = { round: null, phase: 'open', nextAt: null, nextLabel: '', user: null, myVotes: {}, weight: 1, memberReady: false, entries: [], wallDoor: false };
+      var state = { round: null, phase: 'open', nextAt: null, nextLabel: '', user: null, myVotes: {}, myEntryId: null, weight: 1, memberReady: false, entries: [], wallDoor: false };
 
       function doors() {
         if (state.phase === 'voting') {
@@ -210,8 +212,8 @@
         body.innerHTML = '<div class="al-status"><span class="big">' + esc(big) + '</span><p>' + esc(text) + '</p></div>' + doors();
       }
       /* Signed-out wall door. While a round is live, entries are readable
-         by signed-in members only (blind judging: entry doc IDs are author
-         uids), so a signed-out read is permission-denied by design. That
+         by signed-in members only (blind judging), so a signed-out read
+         is permission-denied by design. That
          is not an error — it is the front door: what CD is, tonight's
          prompt, one action. Closed rounds stay public, never land here. */
       function renderSignInDoor() {
@@ -281,7 +283,7 @@
           html += '<div class="al-grid">';
           state.entries.forEach(function (e) {
             html += '<div class="al-shot"><span class="al-media" data-url="' + esc(e.imgUrl || '') + '"></span>' +
-              '<span class="nm">' + esc(aliasOf(e.uid)) + '</span>' +
+              '<span class="nm">' + esc(aliasOf(e.id)) + '</span>' +
               (phase === 'voting' ? voteControl(e) : '') + '</div>';
           });
           html += '</div>';
@@ -313,30 +315,30 @@
       /* The vote control for one shot. Members go straight to the Arena
          lightbox for that shot (their weight and seal live there); signed-out
          visitors get the account sheet — the vote lands right after. */
-      function deepLink(entryUid) {
-        return '/missions.html?round=' + encodeURIComponent(roundId) + '&entry=' + encodeURIComponent(entryUid);
+      function deepLink(entryId) {
+        return '/missions.html?round=' + encodeURIComponent(roundId) + '&entry=' + encodeURIComponent(entryId);
       }
       function voteControl(e) {
         if (!state.user) {
-          return '<button type="button" class="vote" data-vote-for="' + esc(e.uid) + '">Vote for this shot</button>';
+          return '<button type="button" class="vote" data-vote-for="' + esc(e.id) + '">Vote for this shot</button>';
         }
         if (!state.memberReady) {
           return '<span class="vote off">One moment…</span>';
         }
-        if (state.user.uid === e.uid) return '<span class="vote off">Your shot</span>';
-        if (state.myVotes[e.uid]) return '<span class="vote off">Vote counted</span>';
-        return '<a class="vote" href="' + esc(deepLink(e.uid)) + '">Upvote · ' + state.weight + '&times; weight</a>';
+        if (state.myEntryId === e.id || state.user.uid === e.id) return '<span class="vote off">Your shot</span>';
+        if (state.myVotes[e.id]) return '<span class="vote off">Vote counted</span>';
+        return '<a class="vote" href="' + esc(deepLink(e.id)) + '">Upvote · ' + state.weight + '&times; weight</a>';
       }
-      function openVoteSheet(entryUid) {
-        var link = deepLink(entryUid);
+      function openVoteSheet(entryId) {
+        var link = deepLink(entryId);
         try {
-          localStorage.setItem('cd_pending_vote', JSON.stringify({ round: roundId, entry: entryUid, at: Date.now() }));
+          localStorage.setItem('cd_pending_vote', JSON.stringify({ round: roundId, entry: entryId, at: Date.now() }));
           sessionStorage.setItem('cd_post_login_redirect', link);
         } catch (e) {}
         var slot = document.getElementById('alSheetSlot');
         slot.innerHTML = '<div class="al-sheet-veil" id="alVeil"><div class="al-sheet" role="dialog" aria-modal="true" aria-labelledby="alSheetTitle">' +
           '<h3 id="alSheetTitle">That vote needs a free account</h3>' +
-          '<p>It takes a few seconds — and your vote lands on ' + esc(aliasOf(entryUid)) + '&rsquo;s shot the moment you are in. One person, one vote is what keeps the crown honest.</p>' +
+          '<p>It takes a few seconds — and your vote lands on ' + esc(aliasOf(entryId)) + '&rsquo;s shot the moment you are in. One person, one vote is what keeps the crown honest.</p>' +
           '<div class="row">' +
           '<a class="btn-solid" href="/signup.html?next=' + encodeURIComponent(link) + '">Create free account</a>' +
           '<a class="btn-ghost" href="/login.html">I have an account</a>' +
@@ -357,10 +359,16 @@
             var score = Number(d.score) || 0;
             state.weight = score >= 500 ? 3 : score >= 100 ? 2 : 1;
           }).catch(function () {})];
+        /* Own entry via the private entrants marker (legacy rounds:
+           entry id == uid, checked in voteControl). */
+        jobs.push(db.collection('arenaRounds').doc(roundId).collection('entrants').doc(state.user.uid).get()
+          .then(function (snap) {
+            state.myEntryId = snap.exists ? ((snap.data() || {}).entryId || null) : null;
+          }).catch(function () {}));
         state.entries.forEach(function (e) {
-          jobs.push(db.collection('arenaRounds').doc(roundId).collection('entries').doc(e.uid)
+          jobs.push(db.collection('arenaRounds').doc(roundId).collection('entries').doc(e.id)
             .collection('votes').doc(state.user.uid).get()
-            .then(function (d) { if (d.exists) state.myVotes[e.uid] = true; })
+            .then(function (d) { if (d.exists) state.myVotes[e.id] = true; })
             .catch(function () {}));
         });
         Promise.all(jobs).then(function () {
@@ -399,9 +407,16 @@
             var list = [];
             esnap.forEach(function (d) {
               var data = d.data() || {};
-              list.push({ uid: d.id, imgUrl: data.imgUrl || null, submittedMs: ts(data.submittedAt) || 0 });
+              list.push({ id: d.id, imgUrl: data.imgUrl || null });
             });
-            list.sort(function (a, b) { return a.submittedMs - b.submittedMs; });
+            /* Blind shuffle, same per-viewer key as the Arena page:
+               submission order would correlate the wall with the feed's
+               named entry announcements. */
+            var viewer = state.user ? state.user.uid : 'anon';
+            list.sort(function (a, b) {
+              return cyrb53('view:' + viewer + ':' + roundId + ':' + a.id) -
+                     cyrb53('view:' + viewer + ':' + roundId + ':' + b.id);
+            });
             state.entries = list;
             refreshing = false;
             render();
@@ -436,7 +451,7 @@
             var was = state.user;
             state.user = u || null;
             state.memberReady = false;
-            state.myVotes = {};
+            state.myVotes = {}; state.myEntryId = null;
             if (!authSeen) { authSeen = true; refresh(); return; }
             if ((was && was.uid) !== (u && u.uid)) { refresh(); return; }
             if (u) loadMember();

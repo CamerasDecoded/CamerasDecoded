@@ -373,6 +373,7 @@ button{font-family:inherit;cursor:pointer}
 .am-feed-filter.active{color:#8deb00;border-color:#8deb00;background:rgba(141,235,0,.08)}
 .am-feed-filter .dot{width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.5}
 .am-feed-filter.active .dot{opacity:1;box-shadow:0 0 8px #8deb00}
+.am-feed-filter.blind{opacity:.45;cursor:default}
 .am-grid{display:flex;gap:10px;align-items:flex-start;padding-bottom:calc(146px + env(safe-area-inset-bottom, 0px))}
 .am-feed-head[hidden],.am-grid[hidden]{display:none}
 /* Scroll clearance: the fixed CTA covers the bottom 140px, so the last
@@ -855,7 +856,7 @@ button{font-family:inherit;cursor:pointer}
       <div class="am-submit" id="amSubmitDaily"></div>
       <div class="am-feed-head" id="amFeedHeadDaily">
         <h3>Today's shots</h3>
-        <button type="button" class="am-feed-filter" id="amFilterDaily" aria-pressed="false"><span class="dot"></span>Signals</button>
+        <button type="button" class="am-feed-filter" id="amFilterDaily" aria-pressed="false"><span class="dot"></span><span class="am-filter-label">Signals</span></button>
         <span class="cnt" id="amCntDaily"></span>
       </div>
       <div class="am-grid" id="amGridDaily"></div>
@@ -882,7 +883,7 @@ button{font-family:inherit;cursor:pointer}
       <div class="am-submit" id="amSubmitMission"></div>
       <div class="am-feed-head" id="amFeedHeadMission">
         <h3>This week's shots</h3>
-        <button type="button" class="am-feed-filter" id="amFilterMission" aria-pressed="false"><span class="dot"></span>Signals</button>
+        <button type="button" class="am-feed-filter" id="amFilterMission" aria-pressed="false"><span class="dot"></span><span class="am-filter-label">Signals</span></button>
         <span class="cnt" id="amCntMission"></span>
       </div>
       <div class="am-grid" id="amGridMission"></div>
@@ -972,7 +973,10 @@ button{font-family:inherit;cursor:pointer}
   /* ============================================================
      MISSIONS ARENA — social arena UI (missions.html rebuild, v1)
      Tabs: Daily lane | Mission lane | Trophy case.
-     Entry docs are blind; _private/data is create-only for authors.
+     Entry docs are blind: random entry ids, author only in
+     _private/data (create-only), entrants/{uid} is the private
+     one-entry marker. Nothing on this page maps an entry to a person
+     before the round closes.
      Scores are written by the closer workflow — this page only reads.
      ============================================================ */
   (function () {
@@ -989,7 +993,7 @@ button{font-family:inherit;cursor:pointer}
         .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
-    /* short stable hash of a uid -> 4 hex chars ("Operator #A3F9") */
+    /* short stable hash of an entry id -> 4 hex chars ("Operator #A3F9") */
     function cyrb53(str, seed) {
       var h1 = 0xdeadbeef ^ (seed || 0), h2 = 0x41c6ce57 ^ (seed || 0);
       for (var i = 0; i < str.length; i++) {
@@ -999,17 +1003,19 @@ button{font-family:inherit;cursor:pointer}
       }
       h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
       h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-      return (h2 >>> 0) * 4294967296 + (h1 >>> 0);
+      /* 32-bit fold: the 64-bit product loses low bits in a double,
+         which zeroed the alias's last hex digits. */
+      return ((h2 >>> 0) ^ (h1 >>> 0)) >>> 0;
     }
-    function aliasOf(uid) {
-      if (!uid) return 'Operator #––––';
-      var h = cyrb53('arena:' + uid).toString(16).toUpperCase();
+    function aliasOf(entryId) {
+      if (!entryId) return 'Operator #––––';
+      var h = cyrb53('arena:' + entryId).toString(16).toUpperCase();
       while (h.length < 4) h = '0' + h;
       return 'Operator #' + h.slice(-4);
     }
     /* deterministic per-viewer shuffle key (position confers no advantage) */
-    function shuffleKey(viewerUid, entryUid, roundId) {
-      return cyrb53('view:' + (viewerUid || 'anon') + ':' + roundId + ':' + entryUid);
+    function shuffleKey(viewerUid, entryId, roundId) {
+      return cyrb53('view:' + (viewerUid || 'anon') + ':' + roundId + ':' + entryId);
     }
 
     var toastTimer = null;
@@ -1055,8 +1061,8 @@ button{font-family:inherit;cursor:pointer}
     var user = null;
     var myScore = { score: 0, tier: 0 };
     var lanes = {
-      mission: { lane: 'mission', round: null, phase: 'open', entries: [], myEntry: null, myVotes: {}, tallies: {}, talliesState: 'pending', tallyRetry: 0, fallback: false, empty: false, wallDoor: false, followingOnly: false, followingUids: null, feedByUid: {}, winnerFeedId: null, signalLinksReady: false, pendingEntry: null, deepOpened: false },
-      daily:   { lane: 'daily',   round: null, phase: 'open', entries: [], myEntry: null, myVotes: {}, tallies: {}, talliesState: 'pending', tallyRetry: 0, fallback: false, empty: false, wallDoor: false, followingOnly: false, followingUids: null, feedByUid: {}, winnerFeedId: null, signalLinksReady: false, pendingEntry: null, deepOpened: false }
+      mission: { lane: 'mission', round: null, phase: 'open', entries: [], myEntry: null, myVotes: {}, tallies: {}, talliesState: 'pending', tallyRetry: 0, fallback: false, empty: false, wallDoor: false, followingOnly: false, followingUids: null, feedByAuthorUid: {}, winnerFeedId: null, signalLinksReady: false, pendingEntry: null, deepOpened: false },
+      daily:   { lane: 'daily',   round: null, phase: 'open', entries: [], myEntry: null, myVotes: {}, tallies: {}, talliesState: 'pending', tallyRetry: 0, fallback: false, empty: false, wallDoor: false, followingOnly: false, followingUids: null, feedByAuthorUid: {}, winnerFeedId: null, signalLinksReady: false, pendingEntry: null, deepOpened: false }
     };
     var activeTab = 'daily';
     /* ---------- fixed CTA (one-screen reformat): one button, docked above
@@ -1070,7 +1076,7 @@ button{font-family:inherit;cursor:pointer}
       check: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>',
       crown: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8l4 4 5-6 5 6 4-4-1.5 9h-15L3 8z"/></svg>'
     };
-    /* ---------- deep link: ?round=<roundId>&entry=<entryUid> ----------
+    /* ---------- deep link: ?round=<roundId>&entry=<entryId> ----------
        Feed links land here: ?round= picks the round (daily c-YYYY-MM-DD
        or mission m-YYYY-Www), ?entry= opens that entry's lightbox once
        the wall loads. Both values are strict allowlists — anything else
@@ -1365,14 +1371,14 @@ button{font-family:inherit;cursor:pointer}
     }
 
     /* ---------- lightbox ---------- */
-    var lbCtx = null; /* {laneKey, entryUid} */
-    function openLightbox(laneKey, entryUid) {
+    var lbCtx = null; /* {laneKey, entryId} */
+    function openLightbox(laneKey, entryId) {
       var st = lanes[laneKey];
       var e = null;
-      for (var i = 0; i < st.entries.length; i++) if (st.entries[i].uid === entryUid) e = st.entries[i];
+      for (var i = 0; i < st.entries.length; i++) if (st.entries[i].id === entryId) e = st.entries[i];
       if (!e) return;
-      lbCtx = { laneKey: laneKey, entryUid: entryUid };
-      setText('amLbAlias', st.phase === 'closed' ? (e.authorName || aliasOf(entryUid)) : aliasOf(entryUid));
+      lbCtx = { laneKey: laneKey, entryId: entryId };
+      setText('amLbAlias', st.phase === 'closed' ? (e.authorName || aliasOf(entryId)) : aliasOf(entryId));
       var img = el('amLbImg');
       if (img) { img.removeAttribute('src'); if (e.imgUrl) img.src = e.imgUrl; }
       renderLbBody(st, e);
@@ -1385,10 +1391,10 @@ button{font-family:inherit;cursor:pointer}
       meta.innerHTML = ''; vote.innerHTML = '';
       var phase = st.phase;
       if (phase === 'closed') {
-        var t = st.tallies[e.uid] || { weighted: 0 };
+        var t = st.tallies[e.id] || { weighted: 0 };
         var rank = e.rank || 0;
         var who = document.createElement('span'); who.className = 'who';
-        who.textContent = e.authorName || aliasOf(e.uid);
+        who.textContent = e.authorName || aliasOf(e.id);
         var rv = document.createElement('span');
         if (st.talliesState !== 'ok') {
           rv.className = 'votes';
@@ -1401,14 +1407,14 @@ button{font-family:inherit;cursor:pointer}
         /* Signal door — closed rounds only. The feed item names the
            author, so this link must never appear while the round is
            blind. No feed item on record means no link at all. */
-        var fid = st.feedByUid && st.feedByUid[e.uid];
+        var fid = e.authorUid && st.feedByAuthorUid && st.feedByAuthorUid[e.authorUid];
         if (fid) {
           var sl = document.createElement('a'); sl.className = 'am-lb-signal';
           sl.href = '/feed.html#' + fid; sl.textContent = 'View it in the Signal';
           vote.appendChild(sl);
         }
       } else if (phase === 'voting') {
-        var mine = st.myEntry && st.myEntry.uid === e.uid;
+        var mine = st.myEntry && st.myEntry.id === e.id;
         if (mine) {
           var note = document.createElement('div'); note.className = 'am-lb-voted';
           note.textContent = 'Your entry — voting is open';
@@ -1417,7 +1423,7 @@ button{font-family:inherit;cursor:pointer}
           var si = document.createElement('a'); si.className = 'am-btn ghost am-lb-vote';
           si.href = 'login.html'; si.textContent = 'Sign in to vote';
           vote.appendChild(si);
-        } else if (st.myVotes[e.uid]) {
+        } else if (st.myVotes[e.id]) {
           var done = document.createElement('div'); done.className = 'am-lb-voted';
           done.textContent = 'Vote counted';
           vote.appendChild(done);
@@ -1566,6 +1572,7 @@ button{font-family:inherit;cursor:pointer}
       if (roundEl) roundEl.classList.toggle('is-closed', phase === 'closed');
       var declass = el('amDeclass' + L);
       if (declass) { declass.hidden = phase !== 'closed'; renderWinnerLink(laneKey); }
+      syncFilterBtn(laneKey);
       if (laneKey === 'daily') amRefreshArenaEdge();
       updateAgenda(laneKey, phase);
     }
@@ -1992,7 +1999,11 @@ button{font-family:inherit;cursor:pointer}
       });
     }
 
-    /* ---------- submit: cloudinary -> entry doc -> _private/data (create-only) -> XP ---------- */
+    /* ---------- submit: cloudinary -> ONE batch (entrants marker +
+       entry with a random id + _private/data) -> XP. Atomic: the old
+       sequential writes could land an entry with no _private (no author
+       on record, votes rule-denied); the batch cannot half-land, and the
+       rules tie all three docs together. ---------- */
     function submitEntry(laneKey, blob, done) {
       var st = lanes[laneKey];
       var finish = function () { if (done) done(); };
@@ -2008,23 +2019,35 @@ button{font-family:inherit;cursor:pointer}
           var roundId = st.round._id;
           var uid = user.uid;
           var authorName = (window.USER && window.USER.name) || user.displayName || 'Operator';
-          var entryRef = db.collection('arenaRounds').doc(roundId).collection('entries').doc(uid);
-          /* create-only: a second submit fails closed */
-          return entryRef.set({
+          var roundRef = db.collection('arenaRounds').doc(roundId);
+          /* Random entry id — the wall never receives the author's uid. */
+          var entryRef = roundRef.collection('entries').doc();
+          var entryId = entryRef.id;
+          var batch = db.batch();
+          batch.set(roundRef.collection('entrants').doc(uid), {
+            entryId: entryId,
+            createdAt: firebase.firestore.FieldValue.serverTimestamp()
+          });
+          batch.set(entryRef, {
             imgUrl: imgUrl,
             submittedAt: firebase.firestore.FieldValue.serverTimestamp(),
             roundId: roundId,
             lane: st.lane,
             swept: false
-          }).then(function () {
-            /* _private/data is create-only for the author — single write, no update path */
-            return entryRef.collection('_private').doc('data').set({
-              authorUid: uid,
-              authorName: authorName,
-              publicId: publicId
-            });
-          }).then(function () {
-            /* feed: announce the entry (best-effort, never blocks) */
+          });
+          /* _private/data is create-only for the author — single write, no update path */
+          batch.set(entryRef.collection('_private').doc('data'), {
+            authorUid: uid,
+            authorName: authorName,
+            /* rules require a string; a missing publicId must not sink
+               the whole batch (the sweep just has no handle to burn) */
+            publicId: publicId || ''
+          });
+          return batch.commit().then(function () {
+            /* feed: announce the entry (best-effort, never blocks). The
+               feed item names the author by owner decision, but it must
+               NEVER carry the entryId — that would re-link name to shot
+               on the blind wall. */
             try {
               db.collection('feedItems').add({
                 type: 'arena_entry',
@@ -2039,12 +2062,12 @@ button{font-family:inherit;cursor:pointer}
                 visibility: 'public'
               });
             } catch (e) {}
-            return { imgUrl: imgUrl };
+            return { imgUrl: imgUrl, entryId: entryId };
           });
         })
         .then(function (r) {
-          st.myEntry = { uid: user.uid, imgUrl: r.imgUrl, submittedAt: Date.now() };
-          /* +30 XP, once per round per lane: the entry doc is create-only, so this
+          st.myEntry = { id: r.entryId, imgUrl: r.imgUrl, submittedAt: Date.now() };
+          /* +30 XP, once per round per lane: the marker is create-only, so this
              success path runs exactly once per round per lane; localStorage guards retries */
           try {
             var mark = 'arena-xp-' + user.uid + '-' + st.round._id;
@@ -2061,13 +2084,33 @@ button{font-family:inherit;cursor:pointer}
           try { if (window.CDGear) window.CDGear.award(user.uid, 'glass-body', db); } catch (e) {}
           renderSubmit(laneKey);
           loadFeed(laneKey);
-          toast('You\u2019re in. Good luck, ' + aliasOf(user.uid) + '. Voting opens 7 PM CST \u00b7 winner named 11 PM CST.');
+          toast('You\u2019re in. Good luck, ' + aliasOf(r.entryId) + '. Voting opens 7 PM CST \u00b7 winner named 11 PM CST.');
         })
         .catch(function (err) {
           var msg = 'Your entry could not be submitted. Check your connection and tap Submit again \u2014 your photo is still selected.';
           if (err && err.code === 'already-exists') msg = 'You already have an entry in this round — one shot per round.';
-          else if (err && err.code === 'permission-denied') msg = 'This round is not accepting your entry \u2014 it may have just closed. Check the round state, then try again.';
           else if (err && err.message && err.message.indexOf('could not be uploaded') !== -1) msg = err.message + ' Your photo is still selected \u2014 tap Submit again.';
+          else if (err && err.code === 'permission-denied') {
+            /* A second submit is permission-denied now (the marker is
+               create-only, so the batch fails as an update) — the same
+               code a just-closed round returns. Ask the marker which
+               one it was instead of guessing. */
+            msg = 'This round is not accepting your entry \u2014 it may have just closed. Check the round state, then try again.';
+            if (user && st.round && st.round._id) {
+              db.collection('arenaRounds').doc(st.round._id).collection('entrants').doc(user.uid).get()
+                .then(function (snap) {
+                  if (snap.exists) { toast('You already have an entry in this round — one shot per round.'); loadFeed(laneKey); }
+                  else toast(msg);
+                })
+                .catch(function () { toast(msg); });
+              var prev0 = el('amPrev' + cap(laneKey));
+              if (prev0) {
+                var btns0 = prev0.querySelectorAll('button');
+                for (var j = 0; j < btns0.length; j++) btns0[j].disabled = false;
+              }
+              return;
+            }
+          }
           toast(msg);
           var prev = el('amPrev' + cap(laneKey));
           if (prev) {
@@ -2086,12 +2129,14 @@ button{font-family:inherit;cursor:pointer}
        means no link: never link to an id that was not read back. */
     function loadSignalLinks(laneKey) {
       var st = lanes[laneKey];
-      st.feedByUid = {}; st.winnerFeedId = null; st.signalLinksReady = false;
-      if (!hasFirebase || !st.round || !st.round._id) return;
+      st.feedByAuthorUid = {}; st.winnerFeedId = null; st.signalLinksReady = false;
+      /* Post-close only: the feed items name authors, so the map is not
+         even loaded while the round is blind. */
+      if (!hasFirebase || !st.round || !st.round._id || st.phase !== 'closed') return;
       var rid = st.round._id;
       db.collection('feedItems').where('targetId', '==', rid).where('type', '==', 'arena_entry').get()
         .then(function (snap) {
-          snap.forEach(function (d) { var v = d.data() || {}; if (v.actorUid) st.feedByUid[v.actorUid] = d.id; });
+          snap.forEach(function (d) { var v = d.data() || {}; if (v.actorUid) st.feedByAuthorUid[v.actorUid] = d.id; });
           st.signalLinksReady = true;
           refreshLbSignalLink(laneKey);
         })
@@ -2110,7 +2155,7 @@ button{font-family:inherit;cursor:pointer}
       var st = lanes[laneKey];
       if (st.phase !== 'closed') return;
       var e = null;
-      for (var i = 0; i < st.entries.length; i++) if (st.entries[i].uid === lbCtx.entryUid) e = st.entries[i];
+      for (var i = 0; i < st.entries.length; i++) if (st.entries[i].id === lbCtx.entryId) e = st.entries[i];
       if (e) renderLbBody(st, e);
     }
     function renderWinnerLink(laneKey) {
@@ -2130,14 +2175,14 @@ button{font-family:inherit;cursor:pointer}
       var st = lanes[laneKey];
       if (!st.pendingEntry || st.deepOpened) return;
       var found = null;
-      for (var i = 0; i < st.entries.length; i++) if (st.entries[i].uid === st.pendingEntry) found = st.entries[i];
+      for (var i = 0; i < st.entries.length; i++) if (st.entries[i].id === st.pendingEntry) found = st.entries[i];
       if (!found) { if (!st.followingOnly) st.pendingEntry = null; return; }
       st.deepOpened = true;
       st.pendingEntry = null;
-      setTimeout(function () { openLightbox(laneKey, found.uid); }, 60);
+      setTimeout(function () { openLightbox(laneKey, found.id); }, 60);
     }
     /* Signed-out wall door. While a round is live, entries are readable by
-       signed-in members only (blind judging: entry doc IDs are author uids),
+       signed-in members only (blind judging),
        so a signed-out read is permission-denied by design. That is not an
        error state — it is the front door. Stranger-first copy: what CD is,
        tonight's prompt, one action. Closed rounds stay public and never
@@ -2187,17 +2232,44 @@ button{font-family:inherit;cursor:pointer}
         return;
       }
       var roundId = st.round._id;
-      db.collection('arenaRounds').doc(roundId).collection('entries').get()
-        .then(function (snap) {
+      var roundRef = db.collection('arenaRounds').doc(roundId);
+      /* Own entry comes from the private entrants marker (only the
+         author can read it), with the legacy id == uid shape as the
+         fallback for rounds entered before the blind fix. */
+      var markerJob = user
+        ? roundRef.collection('entrants').doc(user.uid).get().catch(function () { return null; })
+        : Promise.resolve(null);
+      Promise.all([roundRef.collection('entries').get(), markerJob])
+        .then(function (res) {
+          var snap = res[0], markerSnap = res[1];
+          var closed = st.phase === 'closed';
           var list = [];
           snap.forEach(function (d) {
             var data = d.data() || {};
-            list.push({ uid: d.id, imgUrl: data.imgUrl || null, submittedAt: data.submittedAt, authorName: data.authorName || null, swept: !!data.swept });
+            list.push({
+              id: d.id,
+              imgUrl: data.imgUrl || null,
+              submittedAt: data.submittedAt,
+              /* Identity fields exist only after the closer reveals them
+                 at close; strip anything present earlier, and never
+                 derive an author from the id while blind. Post-close, a
+                 legacy entry (id == uid, closed before authorUid
+                 stamping) may still name its author by id — the reveal
+                 is already public then. */
+              authorName: closed ? (data.authorName || null) : null,
+              authorUid: closed ? (data.authorUid || (d.id.length > 20 ? d.id : null)) : null,
+              example: data.example === true,
+              swept: !!data.swept
+            });
           });
           st.entries = list;
           st.myEntry = null;
           if (user) {
-            for (var i = 0; i < list.length; i++) if (list[i].uid === user.uid) st.myEntry = list[i];
+            var myId = (markerSnap && markerSnap.exists) ? ((markerSnap.data() || {}).entryId || null) : null;
+            for (var i = 0; i < list.length; i++) {
+              if ((myId && list[i].id === myId) || list[i].id === user.uid) st.myEntry = list[i];
+            }
+            if (!st.myEntry && myId) st.myEntry = { id: myId, imgUrl: null, submittedAt: null };
           }
           /* Signal links for this round: which feed item each entry maps
              to, and the winner announcement. Fire-and-forget — the wall
@@ -2226,9 +2298,9 @@ button{font-family:inherit;cursor:pointer}
       st.myVotes = {};
       if (!user) return Promise.resolve();
       var jobs = st.entries.map(function (e) {
-        return db.collection('arenaRounds').doc(st.round._id).collection('entries').doc(e.uid)
+        return db.collection('arenaRounds').doc(st.round._id).collection('entries').doc(e.id)
           .collection('votes').doc(user.uid).get()
-          .then(function (d) { if (d.exists) st.myVotes[e.uid] = true; })
+          .then(function (d) { if (d.exists) st.myVotes[e.id] = true; })
           .catch(function () {});
       });
       return Promise.all(jobs);
@@ -2243,7 +2315,7 @@ button{font-family:inherit;cursor:pointer}
       st.tallies = {};
       var failed = 0;
       var jobs = st.entries.map(function (e) {
-        return db.collection('arenaRounds').doc(st.round._id).collection('entries').doc(e.uid)
+        return db.collection('arenaRounds').doc(st.round._id).collection('entries').doc(e.id)
           .collection('votes').get()
           .then(function (snap) {
             var w = 0, n = 0;
@@ -2252,9 +2324,9 @@ button{font-family:inherit;cursor:pointer}
               w += (v.voterWeight === 2 || v.voterWeight === 3) ? v.voterWeight : 1;
               n++;
             });
-            st.tallies[e.uid] = { weighted: w, count: n };
+            st.tallies[e.id] = { weighted: w, count: n };
           })
-          .catch(function () { failed++; st.tallies[e.uid] = { weighted: 0, count: 0 }; });
+          .catch(function () { failed++; st.tallies[e.id] = { weighted: 0, count: 0 }; });
       });
       return Promise.all(jobs).then(function () {
         st.talliesState = (!st.entries.length || !failed) ? 'ok'
@@ -2314,13 +2386,39 @@ button{font-family:inherit;cursor:pointer}
     }
 
     /* ---------- following filter ---------- */
-    // Toggles the "Following" feed filter for a lane. Loads the viewer's
-    // following list on first activation, then re-renders. Signed-out users
-    // are sent to login — the filter needs an account.
+    // The "Signals" filter shows only followed photographers' entries —
+    // which means knowing whose shot is whose. That is exactly what
+    // blind judging hides, so the filter is off until the round closes
+    // and authors are revealed; the button says so instead of pretending.
+    function syncFilterBtn(laneKey) {
+      var st = lanes[laneKey];
+      var btn = el('amFilter' + cap(laneKey));
+      if (!st || !btn) return;
+      var blind = st.phase !== 'closed';
+      if (blind && st.followingOnly) {
+        st.followingOnly = false;
+        btn.classList.remove('active');
+        btn.setAttribute('aria-pressed', 'false');
+      }
+      btn.classList.toggle('blind', blind);
+      btn.setAttribute('aria-disabled', blind ? 'true' : 'false');
+      var label = btn.querySelector('.am-filter-label');
+      if (label) label.textContent = blind ? 'Blind' : 'Signals';
+      btn.setAttribute('aria-label', blind
+        ? 'Signals filter — entries stay blind until the crown'
+        : 'Signals filter — followed photographers only');
+    }
+    // Toggles the filter for a lane (closed rounds only). Loads the
+    // viewer's following list on first activation, then re-renders.
+    // Signed-out users are sent to login — the filter needs an account.
     function toggleFollowingFilter(laneKey) {
       var st = lanes[laneKey];
       var btn = el('amFilter' + cap(laneKey));
       if (!st || !btn) return;
+      if (st.phase !== 'closed') {
+        toast('Entries stay blind until the crown — Signals unlocks when the round closes.');
+        return;
+      }
       if (!user) { window.location.href = 'login.html'; return; }
       if (st.followingOnly) {
         st.followingOnly = false;
@@ -2407,14 +2505,17 @@ button{font-family:inherit;cursor:pointer}
       if (revealObsByGrid[gid]) revealObsByGrid[gid].disconnect();
       var obs = (!reduced && typeof IntersectionObserver !== 'undefined') ? makeRevealObs() : null;
       revealObsByGrid[gid] = obs;
+      syncFilterBtn(laneKey);
       var list = st.entries.slice();
-      /* Following filter: show only entries from followed users. */
-      if (st.followingOnly && st.followingUids) {
+      /* Following filter (closed rounds only — authors are revealed by
+         then): show only entries from followed users, matched on the
+         authorUid the closer stamps at close. */
+      if (st.phase === 'closed' && st.followingOnly && st.followingUids) {
         var allowed = {};
         for (var fi = 0; fi < st.followingUids.length; fi++) allowed[st.followingUids[fi]] = true;
-        // Always include the viewer's own entry.
-        if (user) allowed[user.uid] = true;
-        list = list.filter(function (e) { return !!allowed[e.uid]; });
+        list = list.filter(function (e) {
+          return !!allowed[e.authorUid] || (st.myEntry && e.id === st.myEntry.id);
+        });
       }
       /* Open round, no entries, no filter: the wall hides entirely — the
          card's "No entries yet" line is the empty state. Every other empty
@@ -2440,8 +2541,8 @@ button{font-family:inherit;cursor:pointer}
       if (st.phase === 'closed' && st.talliesState === 'ok') {
         /* ranked: weighted votes desc, ties break to earliest submission */
         list.sort(function (a, b) {
-          var wa = (st.tallies[a.uid] || { weighted: 0 }).weighted;
-          var wb = (st.tallies[b.uid] || { weighted: 0 }).weighted;
+          var wa = (st.tallies[a.id] || { weighted: 0 }).weighted;
+          var wb = (st.tallies[b.id] || { weighted: 0 }).weighted;
           if (wb !== wa) return wb - wa;
           var ta = a.submittedAt && a.submittedAt.toMillis ? a.submittedAt.toMillis() : 0;
           var tb = b.submittedAt && b.submittedAt.toMillis ? b.submittedAt.toMillis() : 0;
@@ -2461,7 +2562,7 @@ button{font-family:inherit;cursor:pointer}
       } else {
         /* blind, shuffled per viewer */
         var viewer = user ? user.uid : 'anon';
-        list.sort(function (a, b) { return shuffleKey(viewer, a.uid, st.round._id) - shuffleKey(viewer, b.uid, st.round._id); });
+        list.sort(function (a, b) { return shuffleKey(viewer, a.id, st.round._id) - shuffleKey(viewer, b.id, st.round._id); });
       }
       /* vault masonry: explicit columns (no multicol reflow), round-robin */
       var ncols = 2;
@@ -2477,14 +2578,14 @@ button{font-family:inherit;cursor:pointer}
         wrap.className = 'am-cardwrap';
         var card = document.createElement('button');
         card.type = 'button'; card.className = 'am-card';
-        card.setAttribute('aria-label', (st.phase === 'closed' ? (e.authorName || aliasOf(e.uid)) : aliasOf(e.uid)) + ' entry');
+        card.setAttribute('aria-label', (st.phase === 'closed' ? (e.authorName || aliasOf(e.id)) : aliasOf(e.id)) + ' entry');
         var img = document.createElement('img');
         img.alt = ''; img.loading = 'lazy'; img.decoding = 'async';
         if (e.imgUrl) img.src = e.imgUrl;
         card.appendChild(img);
-        // Example entries (seeded demos) get an EXAMPLE chip — not competition
-        var EXAMPLE_UIDS = ['3oq1fkRM9BWgmKKnbJpUVO9Ulde2', 'bdrgSEPrRnOGBfaQezHKfUC0qp82', 'ZmYKuRuteeMUml3U9epHABw30ll1'];
-        if (EXAMPLE_UIDS.indexOf(e.uid) !== -1) {
+        // Example entries (seeded demos, stamped example:true by the
+        // seeding tools) get an EXAMPLE chip — not competition.
+        if (e.example === true) {
           var ex = document.createElement('span'); ex.className = 'entry-chip example-chip';
           ex.setAttribute('aria-hidden', 'true'); ex.textContent = 'EXAMPLE';
           card.appendChild(ex);
@@ -2503,12 +2604,12 @@ button{font-family:inherit;cursor:pointer}
           chip.textContent = 'ENTRY ' + (i < 9 ? '0' + (i + 1) : String(i + 1));
           card.appendChild(chip);
         }
-        if (st.phase === 'voting' && st.myVotes[e.uid]) {
+        if (st.phase === 'voting' && st.myVotes[e.id]) {
           var vd = document.createElement('span'); vd.className = 'voted'; vd.setAttribute('aria-hidden', 'true');
           vd.textContent = 'MARKED';
           card.appendChild(vd);
         }
-        if (st.phase === 'voting' && user && !st.myVotes[e.uid] && !(st.myEntry && st.myEntry.uid === e.uid)) {
+        if (st.phase === 'voting' && user && !st.myVotes[e.id] && !(st.myEntry && st.myEntry.id === e.id)) {
           var vh = document.createElement('span'); vh.className = 'votehint'; vh.textContent = 'Tap to vote';
           card.appendChild(vh);
         }
@@ -2518,15 +2619,15 @@ button{font-family:inherit;cursor:pointer}
         }
         var meta = document.createElement('span'); meta.className = 'meta';
         var al = document.createElement('span'); al.className = 'alias';
-        al.textContent = st.phase === 'closed' ? (e.authorName || aliasOf(e.uid)) : aliasOf(e.uid);
+        al.textContent = st.phase === 'closed' ? (e.authorName || aliasOf(e.id)) : aliasOf(e.id);
         meta.appendChild(al);
         if (st.phase === 'closed' && st.talliesState === 'ok') {
           var vc = document.createElement('span'); vc.className = 'votecount';
-          vc.textContent = String((st.tallies[e.uid] || { weighted: 0 }).weighted);
+          vc.textContent = String((st.tallies[e.id] || { weighted: 0 }).weighted);
           meta.appendChild(vc);
         }
         card.appendChild(meta);
-        card.addEventListener('click', function () { openLightbox(laneKey, e.uid); });
+        card.addEventListener('click', function () { openLightbox(laneKey, e.id); });
         wrap.appendChild(card);
         /* Share this entry: the shot itself goes to the share sheet. The
            link is the page's own deep link (?round=&entry=), so the
@@ -2543,7 +2644,7 @@ button{font-family:inherit;cursor:pointer}
         share.addEventListener('click', function () {
           var name = splitRoundTitle(st.round || {}).name || 'Untitled round';
           var link = 'https://camerasdecoded.com/missions.html?round=' +
-            encodeURIComponent(st.round._id) + '&entry=' + encodeURIComponent(e.uid);
+            encodeURIComponent(st.round._id) + '&entry=' + encodeURIComponent(e.id);
           var where = laneKey === 'mission' ? 'Arena Mission' : 'Arena';
           var text = st.phase === 'closed'
             ? 'This shot entered the ' + where + ': "' + name + '" — judged blind. See the results on Cameras Decoded.'
@@ -2554,7 +2655,7 @@ button{font-family:inherit;cursor:pointer}
         actions.appendChild(share);
         wrap.appendChild(actions);
         cols[i % ncols].appendChild(wrap);
-        armReveal(wrap, laneKey + ':' + e.uid, obs);
+        armReveal(wrap, laneKey + ':' + e.id, obs);
       });
       var vb = el('amVotebar' + cap(laneKey));
       if (vb) {
@@ -2582,14 +2683,14 @@ button{font-family:inherit;cursor:pointer}
         btn.innerHTML = '<span class="am-spin" aria-hidden="true"></span><span>Sealing your vote…</span>';
       }
       var w = tierOf(myScore.score).weight;
-      db.collection('arenaRounds').doc(st.round._id).collection('entries').doc(e.uid)
+      db.collection('arenaRounds').doc(st.round._id).collection('entries').doc(e.id)
         .collection('votes').doc(user.uid).set({
           voterUid: user.uid,
           voterWeight: w,
           createdAt: firebase.firestore.FieldValue.serverTimestamp()
         })
         .then(function () {
-          st.myVotes[e.uid] = true;
+          st.myVotes[e.id] = true;
           // Cynetis-7: subtle happy pulse on vote (transient, graceful)
           if (window.CDCompanion) { try { window.CDCompanion.voteSealed(); } catch (err) {} }
           var laneName = st.lane === 'mission' ? 'mission' : 'daily';
@@ -2618,7 +2719,7 @@ button{font-family:inherit;cursor:pointer}
             if (btnOrig !== null) btn.innerHTML = btnOrig;
           }
           var msg = 'Your vote could not be counted. Check your connection and tap Vote again.';
-          if (err && err.code === 'already-exists') { st.myVotes[e.uid] = true; renderLbBody(st, e); msg = 'You already voted for this one.'; }
+          if (err && err.code === 'already-exists') { st.myVotes[e.id] = true; renderLbBody(st, e); msg = 'You already voted for this one.'; }
           else if (err && err.code === 'permission-denied') msg = 'Voting is not open for this entry right now. Refresh the round and try again.';
           toast(msg);
         });

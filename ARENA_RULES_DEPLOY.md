@@ -2,31 +2,38 @@
 
 ## Where rules live
 
-There is **no** `firestore.rules` / `firebase.json` in the
-`CamerasDecoded/CamerasDecoded` repo — a repo-wide search and the full git
-history (`git log --all -- '*rule*'`) found nothing. Firestore security rules
-are managed **only in the Firebase console** (the last published rules set was
-noted 2026-09-24). So this arena change ships as a console paste, not a PR.
+Firestore security rules are managed in the Firebase console. The
+**source of truth is `~/workspace/your_files/firestore-rules-CANONICAL.txt`**
+(the whole ruleset, owner-pasted). `firestore-arena.rules` in this repo
+is a reference mirror of the Arena blocks from canonical — never paste
+from it alone, and if it disagrees with canonical, canonical wins.
 
-## Deploy path
+## Blind-judging deploy sequence (2026-12-15)
 
-1. Firebase console → **Firestore Database** → **Rules** tab.
-2. Copy the entire contents of `firestore-arena.rules` (the repo root) and
-   paste the `match /arena…` blocks **inside** the existing
-   `match /databases/{database}/documents { … }` block.
-3. Leave every existing rule exactly as-is (the snippet only *adds* matches —
-   nothing renames, widens, or narrows existing collections).
-4. **Publish** and verify in the console's rules playground:
-   - `get /arenaRounds/2026-10-05-challenge/arenaRounds-doc` → allowed (public read)
-   - `create /arenaRounds/…/entries/<own-uid>` with a valid payload while the
-     round is `open` → allowed
-   - `update /arenaScores/<uid>` as the user → denied
+The rules dual-accept the legacy entry shape (entry id == author uid)
+and the blind shape (random entry id + `entrants/{uid}` marker +
+`_private/data`, one batch), so nothing breaks on either side:
 
-## Repo placement (for the coordinator's PR)
+1. **Paste the updated canonical rules first** (Firebase console →
+   Firestore Database → Rules → paste the whole canonical file →
+   Publish). Old clients keep entering via the legacy path; the new
+   `entrants` / `arenaHistory` matches are inert until the client ships.
+2. **Merge the blind-entries PR** (new client + closer + tools).
+   Entries from then on are blind: random ids, author only in
+   `_private`.
+3. **Dispatch the history backfill** (`arena-history-backfill.yml`,
+   dry_run=true first, then dry_run=false) so the profile teaser shows
+   revealed history for rounds that closed before the closer wrote
+   `users/{uid}/arenaHistory` docs.
+4. **Later, optional tightening paste:** once the new client is live
+   and no legacy round is open, delete the legacy branches in the
+   entries/_private create rules (and the marker's legacy guard) from
+   canonical and paste again. The rules comments mark the exact spots.
 
-The repo has no rules-file convention to match, so keep `firestore-arena.rules`
-alongside this note in the PR as a **reference artifact** (e.g. under
-`docs/` or `~/workspace/arena-build/rules/`); the deploy itself is the manual
-console paste above. If the project later moves rules into the repo (Firebase
-CLI `firebase init firestore`), the canonical filename would be
-`firestore.rules` at the repo root.
+## Verify after the paste
+
+- A signed-in entry submit lands marker + entry + `_private` in one
+  batch; a second submit in the same round is denied.
+- `entrants` list as any client → denied; own marker get → allowed.
+- Voting on your own entry → denied (rule-time `_private` check).
+- `users/{uid}/arenaHistory` read signed-out → allowed; write → denied.
