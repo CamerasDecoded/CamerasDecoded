@@ -270,8 +270,11 @@ def action_arena_submit(page, collector, account):
     """Submit one seed entry to the current daily Arena round.
 
     Skips if: no live round, round not open, or account already entered.
-    Uses the page's own Firebase (window.db) and imgbb key so no
-    secrets are hardcoded.
+    Uses the page's own Firebase (window.db) and CDUpload (Cloudinary)
+    so no secrets are hardcoded. Blind model (2026-12-15): one batch —
+    entrants marker + random-id entry + _private. The EXAMPLE chip
+    cannot be stamped from a client (rules allow only the five entry
+    keys); seed entries render as ordinary blind entries.
     """
     username = account["username"]
     page_name = "arena_submit"
@@ -302,16 +305,21 @@ def action_arena_submit(page, collector, account):
                     if (rd.state !== 'open') {
                         return { ok: false, reason: 'round not open: ' + rd.state };
                     }
-                    var entrySnap = await window.db.collection('arenaRounds')
-                        .doc(roundId).collection('entries').doc(user.uid).get();
-                    if (entrySnap.exists) {
-                        // Replace existing seed entry instead of skipping
-                        try {
-                            await window.db.collection('arenaRounds').doc(roundId).collection('entries').doc(user.uid).delete();
-                            await window.db.collection('entries').doc(user.uid).collection('_private').doc('data').delete();
-                        } catch(delErr) {}
+                    // Already entered? Marker first, legacy uid doc as
+                    // fallback. Entries are create-only by rules — there
+                    // is no replace path, so skip instead of deleting.
+                    var roundRef = window.db.collection('arenaRounds').doc(roundId);
+                    var markerSnap = await roundRef.collection('entrants').doc(user.uid).get();
+                    if (markerSnap.exists) {
+                        return { ok: false, reason: 'already entered' };
                     }
-                    var lane = rd.lane || 'daily';
+                    var legacySnap = await roundRef.collection('entries').doc(user.uid).get();
+                    if (legacySnap.exists) {
+                        return { ok: false, reason: 'already entered (legacy)' };
+                    }
+                    // Entry lane vocabulary is daily|mission; the round
+                    // doc says challenge|mission.
+                    var lane = rd.lane === 'mission' ? 'mission' : 'daily';
                     var prompt = rd.brief || rd.text || rd.title || '';
                     return { ok: true, uid: user.uid,
                              name: (window.USER && window.USER.name) || 'Operator',
@@ -335,53 +343,47 @@ def action_arena_submit(page, collector, account):
         log(f"{username}: arena_submit theme={theme}")
         img_b64, _, _ = _make_seed_image(username, theme)
 
-        # Upload to imgbb via the page (uses its configured API key),
-        # then write the entry docs via window.db — mirroring submitEntry().
+        # Upload via the page's CDUpload (Cloudinary — the rules only
+        # accept res.cloudinary.com entry images), then write the blind
+        # batch via window.db — mirroring missions.html submitEntry().
         result = page.evaluate("""async (args) => {
             var roundId = args.roundId, uid = args.uid,
                 lane = args.lane, authorName = args.authorName,
                 imgB64 = args.imgB64;
             try {
-                var IMGBB_API_KEY = (function() {
-                    try { if (typeof window.IMGBB_API_KEY !== 'undefined' && window.IMGBB_API_KEY.indexOf('__IMGBB') !== 0) return window.IMGBB_API_KEY; } catch(e) {}
-                    try { var m = document.documentElement.innerHTML.match(/IMGBB_API_KEY\s*=\s*["']([^"']+)["']/); if (m && m[1] && m[1].indexOf('__IMGBB') !== 0) return m[1]; } catch(e) {}
-                    return null;
-                })();
-                if (!IMGBB_API_KEY) {
-                    return { ok: false, reason: 'imgbb not configured' };
+                if (!window.CDUpload || !window.CDUpload.upload) {
+                    return { ok: false, reason: 'CDUpload not available' };
                 }
                 // base64 -> Blob
                 var bin = atob(imgB64);
                 var arr = new Uint8Array(bin.length);
                 for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
                 var blob = new Blob([arr], { type: 'image/jpeg' });
-                var form = new FormData();
-                form.append('image', blob, 'arena-entry.jpg');
-                var up = await fetch(
-                    'https://api.imgbb.com/1/upload?key=' +
-                    encodeURIComponent(IMGBB_API_KEY),
-                    { method: 'POST', body: form });
-                var json = await up.json();
-                if (!json || !json.success || !json.data || !json.data.url) {
-                    return { ok: false, reason: 'imgbb upload failed' };
+                var up = await window.CDUpload.upload(blob, 'arena-entry.jpg');
+                if (!up || !up.url) {
+                    return { ok: false, reason: 'cloudinary upload failed' };
                 }
-                var imgUrl = json.data.url;
-                var deleteUrl = json.data.delete_url || '';
-                var entryRef = window.db.collection('arenaRounds')
-                    .doc(roundId).collection('entries').doc(uid);
-                await entryRef.set({
-                    imgUrl: imgUrl,
+                var roundRef = window.db.collection('arenaRounds').doc(roundId);
+                var entryRef = roundRef.collection('entries').doc();
+                var batch = window.db.batch();
+                batch.set(roundRef.collection('entrants').doc(uid), {
+                    entryId: entryRef.id,
+                    createdAt: firebase.firestore.FieldValue.serverTimestamp()
+                });
+                batch.set(entryRef, {
+                    imgUrl: up.url,
                     submittedAt: firebase.firestore.FieldValue.serverTimestamp(),
                     roundId: roundId,
                     lane: lane,
                     swept: false
                 });
-                await entryRef.collection('_private').doc('data').set({
+                batch.set(entryRef.collection('_private').doc('data'), {
                     authorUid: uid,
                     authorName: authorName,
-                    deleteUrl: deleteUrl
+                    publicId: up.publicId || ''
                 });
-                return { ok: true, imgUrl: imgUrl };
+                await batch.commit();
+                return { ok: true, imgUrl: up.url, entryId: entryRef.id };
             } catch (e) {
                 return { ok: false,
                          reason: 'submit failed: ' + (e.message || e) };
@@ -393,7 +395,7 @@ def action_arena_submit(page, collector, account):
             log(f"{username}: arena_submit OK — seed entry in {round_id}")
         else:
             # Don't file high-severity for expected skips; medium for real failures
-            sev = "low" if "imgbb not configured" in str(result.get("reason")) else "medium"
+            sev = "low" if "CDUpload not available" in str(result.get("reason")) else "medium"
             collector.add(sev, username, page_name,
                           f"Seed entry failed: {result.get('reason')}")
     except Exception as e:

@@ -3061,8 +3061,10 @@ var _pfProCache = null;
       } catch (e) { pfItems = []; }
     }
 
-    /* Portfolio teaser: user's own Arena entries as a preview.
-       Entries live at arenaRounds/{roundId}/entries/{uid} (doc ID = uid). */
+    /* Portfolio teaser: the operator's revealed Arena entries as a
+       preview. The closer writes users/{uid}/arenaHistory/{roundId} at
+       close (public read); blind live entries are never reachable from
+       a profile — their ids are random and carry no author. */
     var pfTeaserUrls = [];
     var PF_TEASER_FALLBACK = [
       "https://images.pexels.com/photos/10029667/pexels-photo-10029667.jpeg?w=600",
@@ -3074,21 +3076,12 @@ var _pfProCache = null;
     async function pfLoadTeaserEntries(uid) {
       pfTeaserUrls = [];
       try {
-        var roundsSnap = await db.collection('arenaRounds')
-          .orderBy(firebase.firestore.FieldPath.documentId(), 'desc').limit(12).get();
-        var checks = [];
-        roundsSnap.forEach(function (rd) {
-          checks.push(
-            rd.ref.collection('entries').doc(uid).get().then(function (es) {
-              if (es.exists) {
-                var v = es.data() || {};
-                if (v.imgUrl) pfTeaserUrls.push(v.imgUrl);
-              }
-            }).catch(function () {})
-          );
+        var snap = await db.collection('users').doc(uid).collection('arenaHistory')
+          .orderBy('submittedAt', 'desc').limit(6).get();
+        snap.forEach(function (d) {
+          var v = d.data() || {};
+          if (v.imgUrl) pfTeaserUrls.push(v.imgUrl);
         });
-        await Promise.all(checks);
-        pfTeaserUrls = pfTeaserUrls.slice(0, 6);
       } catch (e) { pfTeaserUrls = []; }
       if (!pfTeaserUrls.length) pfTeaserUrls = PF_TEASER_FALLBACK.slice();
     }
@@ -3835,14 +3828,12 @@ var _pfProCache = null;
           var bt = b.data().showcaseAt && b.data().showcaseAt.toMillis ? b.data().showcaseAt.toMillis() : 0;
           return bt - at;
         });
-        if (mirrored.length) return mirrored.slice(0, 6);
-      } catch (mirrorErr) { /* transition fallback below */ }
-      try {
-        var snap = await userRef.collection('galleries')
-          .where('showcase', '==', true).orderBy('showcaseAt', 'desc').limit(6).get();
-        return collect(snap);
-      } catch (e) {
-        console.warn('Selected Work load failed:', e);
+        return mirrored.slice(0, 6);
+      } catch (mirrorErr) {
+        /* The mirrored showcase is the only public source. The old
+           fallback queried the private galleries collection, which is
+           owner-only by rules — guaranteed-denied for every non-owner
+           and signed-out viewer, so it only ever logged noise. */
         return [];
       }
     }

@@ -1,50 +1,155 @@
-// Missions Arena — Firestore security rules (standalone snippet)
-// Source of truth: ~/workspace/your_files/missions-arena-spec/SPEC.md sections 6 & 7
-// (2026-10-01). Rules live in the Firebase console — see DEPLOY_NOTE.md.
+// Missions Arena — Firestore security rules (reference snippet)
 //
-// Paste the "match" blocks below INSIDE your existing:
+// SOURCE OF TRUTH: ~/workspace/your_files/firestore-rules-CANONICAL.txt
+// (the whole ruleset the owner pastes into the Firebase console).
+// This file mirrors only the Arena blocks from canonical so the repo
+// never carries a stale second version. If this file and canonical
+// disagree, canonical wins — re-mirror from it, never paste from here
+// alone. Blind model + dual-accept sequence: see the comments in the
+// arenaRounds block and ARENA_RULES_DEPLOY.md.
+//
+// Paste target (inside the canonical file):
 //   match /databases/{database}/documents { ... }
-// Do NOT touch the existing rules. Admin SDK (closer workflow) bypasses
-// rules entirely, so "allow write: if false" still lets the closer write.
+
+// Arena history (2026-12-15, blind-judging fix): revealed past
+// entries for the profile teaser, written only by the Arena closer
+// (Admin SDK) at close and by the one-time history backfill. Public
+// read is safe: a doc exists only after its round closed and the
+// author was revealed. No client write path at all.
+match /users/{userId}/arenaHistory/{roundId} {
+  allow read: if true;
+  allow write: if false;
+}
 
 match /arenaRounds/{roundId} {
   allow read: if true;
   allow write: if false;                      // closer workflow (Admin SDK) only
 
-  match /entries/{uid} {
-    allow read: if true;                      // blind: no author fields on this doc
+  // BLIND JUDGING, COMPLETED 2026-12-15. New entries carry a random
+  // 20-char entry id; the author lives only in entries/{entryId}/_private
+  // (unreadable), and entrants/{uid} is the private one-entry-per-user
+  // marker tying the author to their entry id. A signed-in voter reading
+  // the wall now receives ids that map to nobody.
+  //
+  // DUAL-ACCEPT: the legacy path (entry id == author uid) stays accepted
+  // so this ruleset can be pasted BEFORE the new client merges — old
+  // clients keep entering, new clients enter blind, and the cross-checks
+  // below stop anyone entering twice across the two paths (including in
+  // one mixed batch: existsAfter sees the post-batch state). Follow-up
+  // tightening paste, once the new client is live and no legacy round is
+  // open: delete the legacy branches in entries/_private create and the
+  // !existsAfter(entries/{uid}) guard in entrants create.
+  match /entrants/{uid} {
+    // Own marker only, get only: list would hand out every entrant uid.
+    allow get: if request.auth != null && request.auth.uid == uid;
+    allow list: if false;
+    // Create only as part of the submit batch (marker + entry + _private):
+    // getAfter ties the marker to a _private doc naming the caller as
+    // author, so a marker alone — or one pointing at someone else's
+    // entry — can never land.
     allow create: if request.auth != null
       && request.auth.uid == uid
-      && get(/databases/$(database)/documents/arenaRounds/$(roundId)).data.state == 'open'
-      && request.resource.data.imgUrl.matches('^https://i\\.ibb\\.co/.*$')
-      && request.resource.data.keys().hasOnly(['imgUrl','submittedAt','roundId','lane','swept']);
+      && request.resource.data.keys().hasOnly(['entryId','createdAt'])
+      && request.resource.data.entryId is string
+      && request.resource.data.entryId.matches('^[A-Za-z0-9]{20}$')
+      && request.resource.data.entryId != request.auth.uid
+      && request.resource.data.createdAt == request.time
+      && (get(/databases/$(database)/documents/arenaRounds/$(roundId)).data.state == 'open'
+          || (get(/databases/$(database)/documents/arenaRounds/$(roundId)).data.state != 'closed'
+              && 'votingAt' in get(/databases/$(database)/documents/arenaRounds/$(roundId)).data
+              && request.time < get(/databases/$(database)/documents/arenaRounds/$(roundId)).data.votingAt))
+      && !existsAfter(/databases/$(database)/documents/arenaRounds/$(roundId)/entries/$(request.auth.uid))
+      && getAfter(/databases/$(database)/documents/arenaRounds/$(roundId)/entries/$(request.resource.data.entryId)/_private/data).data.authorUid == request.auth.uid;
+    allow update, delete: if false;
+  }
+
+  match /entries/{entryId} {
+    // Read (tightened 2026-12-14, completed 2026-12-15): signed-in
+    // members, or anyone once the round has closed (state, or the
+    // round's own closesAt clock — the same clock rule as votes below).
+    // New entry ids are random and the doc carries no author fields
+    // before close, so this read no longer unblinds anyone; legacy
+    // entries (id == uid) remain readable the same way until the
+    // tightening paste removes that path.
+    allow read: if request.auth != null
+      || get(/databases/$(database)/documents/arenaRounds/$(roundId)).data.state == 'closed'
+      || ('closesAt' in get(/databases/$(database)/documents/arenaRounds/$(roundId)).data
+          && request.time >= get(/databases/$(database)/documents/arenaRounds/$(roundId)).data.closesAt);
+    // The round's clock is authoritative (2026-11-11): entries stay open
+    // until votingAt even when the closer has not advanced `state` yet —
+    // a late state write must never close submissions early or hold them
+    // open past 7 PM. The state check remains as the legacy path.
+    // Two create paths (dual-accept, see above): legacy id == uid with
+    // no marker after the write, or a random id tied to the caller's
+    // marker. Legacy branch first so its clean false never lets the
+    // getAfter on a missing marker error the whole expression.
+    allow create: if request.auth != null
+      && (get(/databases/$(database)/documents/arenaRounds/$(roundId)).data.state == 'open'
+          || (get(/databases/$(database)/documents/arenaRounds/$(roundId)).data.state != 'closed'
+              && 'votingAt' in get(/databases/$(database)/documents/arenaRounds/$(roundId)).data
+              && request.time < get(/databases/$(database)/documents/arenaRounds/$(roundId)).data.votingAt))
+      && request.resource.data.imgUrl is string
+      && request.resource.data.imgUrl.matches('^https://res\\.cloudinary\\.com/.*$')
+      && request.resource.data.keys().hasOnly(['imgUrl','submittedAt','roundId','lane','swept'])
+      && request.resource.data.swept == false
+      && request.resource.data.roundId == roundId
+      && request.resource.data.lane in ['daily','mission']
+      && request.resource.data.submittedAt == request.time
+      && ((entryId == request.auth.uid
+            && !existsAfter(/databases/$(database)/documents/arenaRounds/$(roundId)/entrants/$(request.auth.uid)))
+          || (entryId.matches('^[A-Za-z0-9]{20}$')
+            && entryId != request.auth.uid
+            && getAfter(/databases/$(database)/documents/arenaRounds/$(roundId)/entrants/$(request.auth.uid)).data.entryId == entryId));
     allow update, delete: if false;
 
     match /_private/{doc} {
-      // Create-only at submit time: lets the author stash the imgbb delete_url
-      // for the 24h sweep in a single write. No reads, no updates, no deletes.
-      // The closer (Admin SDK) reads/deletes freely. Entries stay blind.
+      // Create-only at submit time: the author identity + the cloudinary
+      // publicId for the 24h sweep, in the same batch as marker + entry
+      // (new path) or right after the legacy entry (legacy path). No
+      // reads, no updates, no deletes. The closer (Admin SDK) reads and
+      // deletes freely. Entries stay blind.
       allow read: if false;
       allow create: if request.auth != null
-        && request.auth.uid == uid
-        && exists(/databases/$(database)/documents/arenaRounds/$(roundId)/entries/$(uid))
-        && request.resource.data.keys().hasOnly(['authorUid','authorName','deleteUrl'])
+        && doc == 'data'
+        && request.resource.data.keys().hasOnly(['authorUid','authorName','publicId'])
         && request.resource.data.authorUid == request.auth.uid
         && request.resource.data.authorName is string
-        && request.resource.data.deleteUrl is string;
+        && request.resource.data.publicId is string
+        && ((entryId == request.auth.uid
+              && exists(/databases/$(database)/documents/arenaRounds/$(roundId)/entries/$(entryId))
+              && !existsAfter(/databases/$(database)/documents/arenaRounds/$(roundId)/entrants/$(request.auth.uid)))
+            || (getAfter(/databases/$(database)/documents/arenaRounds/$(roundId)/entrants/$(request.auth.uid)).data.entryId == entryId
+              && !exists(/databases/$(database)/documents/arenaRounds/$(roundId)/entries/$(entryId))
+              && existsAfter(/databases/$(database)/documents/arenaRounds/$(roundId)/entries/$(entryId))));
       allow update, delete: if false;
     }
     match /votes/{voterUid} {
-      // reads: own votes anytime; all votes after close
+      // reads: own votes anytime; all votes after close. The clock counts
+      // too (2026-11-11): once closesAt has passed, votes are readable for
+      // results even if the closer has not stamped state == 'closed' yet.
       allow read: if request.auth != null && (
         request.auth.uid == voterUid ||
         get(/databases/$(database)/documents/arenaRounds/$(roundId)).data.state == 'closed'
+        || ('closesAt' in get(/databases/$(database)/documents/arenaRounds/$(roundId)).data
+            && request.time >= get(/databases/$(database)/documents/arenaRounds/$(roundId)).data.closesAt)
       );
+      // creates: the voting window is votingAt..closesAt on the round's own
+      // clock (2026-11-11) — a round stuck in state 'open' at 7 PM still
+      // takes votes; a round past closesAt never does. No self-votes: the
+      // rule-time _private read names the author even though no client
+      // can read that doc.
       allow create: if request.auth != null
         && request.auth.uid == voterUid
-        && get(/databases/$(database)/documents/arenaRounds/$(roundId)).data.state == 'voting'
+        && (get(/databases/$(database)/documents/arenaRounds/$(roundId)).data.state == 'voting'
+            || (get(/databases/$(database)/documents/arenaRounds/$(roundId)).data.state != 'closed'
+                && 'votingAt' in get(/databases/$(database)/documents/arenaRounds/$(roundId)).data
+                && 'closesAt' in get(/databases/$(database)/documents/arenaRounds/$(roundId)).data
+                && request.time >= get(/databases/$(database)/documents/arenaRounds/$(roundId)).data.votingAt
+                && request.time < get(/databases/$(database)/documents/arenaRounds/$(roundId)).data.closesAt))
+        && request.resource.data.keys().hasOnly(['voterUid','voterWeight','createdAt'])
+        && request.resource.data.voterUid == request.auth.uid
         && request.resource.data.voterWeight in [1,2,3]
-        && get(/databases/$(database)/documents/arenaRounds/$(roundId)/entries/$(uid)/_private/data).data.authorUid != request.auth.uid;
+        && get(/databases/$(database)/documents/arenaRounds/$(roundId)/entries/$(entryId)/_private/data).data.authorUid != request.auth.uid;
       allow update, delete: if false;
     }
   }
@@ -63,9 +168,4 @@ match /arenaHallOfFame/{roundId} {
 match /arenaPrompts/{id} {
   allow read: if true;
   allow write: if false;    // seeded weekly by the agent / closer
-}
-
-match /arenaBriefQueue/{id} {
-  allow read: if false;     // agent/closer only
-  allow write: if false;
 }

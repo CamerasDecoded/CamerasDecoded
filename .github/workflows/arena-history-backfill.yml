@@ -1,0 +1,46 @@
+name: Arena history backfill
+
+# One-time (idempotent) creation of users/{uid}/arenaHistory/{roundId}
+# docs for past CLOSED Arena rounds, so the profile teaser shows
+# revealed history for rounds that closed before the closer started
+# writing history docs (blind-judging fix).
+#
+# Sequence: paste the dual-accept rules -> merge the blind-entries PR
+# -> dispatch dry_run=true -> dispatch dry_run=false.
+# Logs counts only. Dispatch-only; dry_run defaults true.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run (log counts, write nothing)"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: arena-history-backfill
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install firebase-admin
+        run: npm install --prefix /tmp/ahb firebase-admin@^12.7.0 --no-audit --no-fund
+      - name: Run backfill planner tests
+        working-directory: tools/arena-history-backfill
+        run: node test.js
+      - name: Backfill Arena history
+        working-directory: tools/arena-history-backfill
+        run: NODE_PATH=/tmp/ahb/node_modules node backfill.js
+        env:
+          SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          DRY_RUN: ${{ inputs.dry_run }}

@@ -1,14 +1,20 @@
 /* Arena entry submitter — GitHub Actions version.
  *
  * Triggered by workflow_dispatch. Reads:
- *   ENTRIES_B64           — base64 of JSON.stringify({ roundId, entries: [{ username, displayName, imgUrl }] })
+ *   ENTRIES_B64           — base64 of JSON.stringify({ roundId, entries: [{ username, displayName, imgUrl, example? }] })
  *   SERVICE_ACCOUNT_JSON  — repo secret (Firebase service account JSON)
  *
  * For each entry:
  *   1. Looks up the UID by querying users collection for username/displayName
- *   2. Checks if entry already exists (skips if so)
- *   3. Creates arenaRounds/{roundId}/entries/{uid} = { imgUrl, submittedAt, roundId, lane, swept, sweepFailed, sweepError }
- *   4. Creates _private/data = { authorUid, authorName, deleteUrl: null }
+ *   2. Checks the entrants/{uid} marker (and the legacy entries/{uid}
+ *      doc) — skips if the author already entered this round
+ *   3. One batch, blind model (2026-12-15): entrants/{uid} marker +
+ *      entries/{randomId} = { imgUrl, submittedAt, roundId, lane, swept,
+ *      sweepFailed, sweepError, example? } + _private/data =
+ *      { authorUid, authorName, publicId: null, deleteUrl: null }.
+ *      The entry id is random so the wall never maps shot -> author.
+ *      `example: true` in the input stamps the EXAMPLE chip field —
+ *      Admin-only; clients cannot write that key under the rules.
  *
  * Note: deleteUrl is null because images are hosted on GitHub (not imgbb),
  * and there is no Cloudinary publicId either — these entries have NO delete
@@ -104,36 +110,50 @@ async function main() {
         continue;
       }
 
-      // Check if entry already exists
-      const entryRef = db.collection("arenaRounds").doc(roundId)
-        .collection("entries").doc(uid);
-      const existing = await entryRef.get();
-      if (existing.exists) {
+      // Already entered? Marker first, legacy uid doc as fallback.
+      const roundRef = db.collection("arenaRounds").doc(roundId);
+      const markerRef = roundRef.collection("entrants").doc(uid);
+      const markerSnap = await markerRef.get();
+      const legacySnap = markerSnap.exists
+        ? null
+        : await roundRef.collection("entries").doc(uid).get();
+      if (markerSnap.exists || (legacySnap && legacySnap.exists)) {
         console.log(`Entry already exists for ${username}, skipping`);
         results.push({ username, uid, status: "skipped", reason: "already_exists" });
         continue;
       }
 
-      // Create entry
-      await entryRef.set({
+      // One batch: marker + random-id entry + _private.
+      const entryRef = roundRef.collection("entries").doc();
+      const lane = entry.lane === "mission" || entry.lane === "daily"
+        ? entry.lane
+        : (roundId.startsWith("m-") ? "mission" : "daily");
+      const entryDoc = {
         imgUrl: imgUrl,
         submittedAt: FieldValue.serverTimestamp(),
         roundId: roundId,
-        lane: "daily",
+        lane: lane,
         swept: false,
         sweepFailed: true, // no delete handle exists for repo-hosted seed images — see header
         sweepError: "seed entry (arena entry submitter): image is repo-hosted on GitHub — no Cloudinary publicId or imgbb deleteUrl exists; nothing for the sweep to burn",
+      };
+      if (entry.example === true) entryDoc.example = true;
+      const batch = db.batch();
+      batch.set(markerRef, {
+        entryId: entryRef.id,
+        createdAt: FieldValue.serverTimestamp(),
       });
-
-      // Create _private/data
-      await entryRef.collection("_private").doc("data").set({
+      batch.set(entryRef, entryDoc);
+      batch.set(entryRef.collection("_private").doc("data"), {
         authorUid: uid,
         authorName: authorName,
-        deleteUrl: null, // GitHub-hosted: no delete URL, no Cloudinary publicId
+        publicId: null, // GitHub-hosted: no Cloudinary publicId
+        deleteUrl: null, // ...and no imgbb delete URL either
       });
+      await batch.commit();
 
-      console.log(`Created entry for ${username} (${uid})`);
-      results.push({ username, uid, status: "success" });
+      console.log(`Created entry for ${username} (${uid}) as ${entryRef.id}`);
+      results.push({ username, uid, entryId: entryRef.id, status: "success" });
     } catch (e) {
       console.error(`Failed for ${username}: ${e.message}`);
       results.push({ username, status: "failed", reason: e.message });

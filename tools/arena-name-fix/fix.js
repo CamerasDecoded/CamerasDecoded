@@ -8,7 +8,7 @@
  * account doc's legacy `name` field (signup era), while Settings saved name
  * changes to `displayName` only. Entries submitted in that window carry the
  * stale name in two places:
- *   1. arenaRounds/{roundId}/entries/{uid}/_private/data.authorName
+ *   1. arenaRounds/{roundId}/entries/{entryId}/_private/data.authorName
  *      (create-only for clients — no client-side repair path exists)
  *   2. the feedItems announce doc (type 'arena_entry', targetId = roundId):
  *      actorName + text
@@ -60,7 +60,12 @@ async function main() {
       continue;
     }
     const priv = privSnap.data();
-    const authorUid = priv.authorUid || entryDoc.id;
+    // Blind model: the entry id is random, never an identity fallback.
+    const authorUid = priv.authorUid;
+    if (!authorUid) {
+      console.log("  entry " + entryDoc.id + ": _private has no authorUid, skipped");
+      continue;
+    }
 
     const userSnap = await db.collection("users").doc(authorUid).get();
     if (!userSnap.exists) {
@@ -96,17 +101,20 @@ async function main() {
   }
 
   // Read-back verification
-  let verified = 0;
+  let verified = 0, verifiable = 0;
   const entries2 = await roundRef.collection("entries").get();
   for (const entryDoc of entries2.docs) {
     const privSnap = await entryDoc.ref.collection("_private").doc("data").get();
     if (!privSnap.exists) continue;
-    const u = await db.collection("users").doc(privSnap.data().authorUid || entryDoc.id).get();
+    if (!privSnap.data().authorUid) continue;
+    const u = await db.collection("users").doc(privSnap.data().authorUid).get();
     const want = u.exists ? (u.data().displayName || u.data().name) : null;
-    if (want && privSnap.data().authorName === want) verified++;
+    if (!want) continue;
+    verifiable++;
+    if (privSnap.data().authorName === want) verified++;
   }
-  console.log("Repaired: " + repaired + " | verified current: " + verified + "/" + entries2.size);
-  if (verified !== entries2.size) {
+  console.log("Repaired: " + repaired + " | verified current: " + verified + "/" + verifiable);
+  if (verified !== verifiable) {
     console.error("Verification mismatch — not every entry carries its account's current name.");
     process.exit(1);
   }

@@ -23,6 +23,13 @@
  *      (Cloudinary destroy for current entries; imgbb delete URL for legacy).
  *
  * Firestore names per spec §6 (+ hofExpiresAt on hall-of-fame docs).
+ *
+ * Blind judging (2026-12-15): entry ids are random; the author lives
+ * only in entries/{entryId}/_private/data. This closer is the one place
+ * identity is read back: scores, crew tallies, and the crown key off
+ * _private.authorUid — never the entry id. At close it reveals each
+ * entry (authorUid + authorName stamps) and writes the author's
+ * users/{uid}/arenaHistory/{roundId} doc for the profile teaser.
  */
 "use strict";
 
@@ -149,8 +156,11 @@ async function advancePhases(db, nowMs) {
       }
       if (closesMs <= nowMs) continue; // handled by the close step (may jump straight to closed)
       if (votingMs <= nowMs) {
-        await d.ref.update({ state: "voting" });
-        log(`round ${d.id}: open -> voting`);
+        // Stamp the real entry count at the flip: the feed drop card
+        // reads round.entryCount, which otherwise sits at 0 all round.
+        const entriesSnap = await d.ref.collection("entries").get();
+        await d.ref.update({ state: "voting", entryCount: entriesSnap.size });
+        log(`round ${d.id}: open -> voting (${entriesSnap.size} entries)`);
         if (lane === "mission") {
           await broadcast(db, {
             title: "Mission voting is open",
@@ -178,6 +188,8 @@ async function loadRoundDetail(db, roundRef) {
       entryId: e.id,
       ref: e.ref,
       submittedAtMs: ed.submittedAt && ed.submittedAt.toMillis ? ed.submittedAt.toMillis() : 0,
+      submittedAt: ed.submittedAt || null,
+      lane: ed.lane || null,
       imgUrl: ed.imgUrl || null,
       voteObjs: votes,
     });
@@ -198,15 +210,23 @@ async function closeRound(db, roundRef, round) {
   // Demo/mock rounds close without crowning a winner — the entries are
   // examples, not competition.
   if (round.demo === true) {
-    await roundRef.update({ state: "closed", winnerEntryId: null, winnerUid: null });
+    await roundRef.update({ state: "closed", winnerEntryId: null, winnerUid: null, entryCount: entries.length });
     log(`round ${roundId}: demo round closed with no winner`);
     return;
   }
 
   if (!entries.length) {
-    await roundRef.update({ state: "closed", winnerEntryId: null, winnerUid: null });
+    await roundRef.update({ state: "closed", winnerEntryId: null, winnerUid: null, entryCount: 0 });
     log(`round ${roundId}: closed with no entries (no winner, no scores, no broadcast)`);
     return;
+  }
+
+  // Author identity for every entry, read once. _private is the ONLY
+  // source: an entry without it has no author on record (no score doc,
+  // no history doc, and if it wins, no winnerUid — never the entry id).
+  const privByEntryId = {};
+  for (const entry of entries) {
+    privByEntryId[entry.entryId] = await privateData(db, roundRef, entry.entryId);
   }
 
   const tallies = logic.tallyWeightedVotes(
@@ -216,10 +236,12 @@ async function closeRound(db, roundRef, round) {
   const winnerEntryId = logic.pickWinner(tallies);
   const winnerTally = tallies.find((t) => t.entryId === winnerEntryId);
 
-  // author identity lives in _private (client writes it at submit time; only Admin SDK reads it)
-  const winnerPrivate = await privateData(db, roundRef, winnerEntryId);
-  const winnerUid = (winnerPrivate && winnerPrivate.authorUid) || winnerEntryId;
+  const winnerPrivate = privByEntryId[winnerEntryId];
+  const winnerUid = (winnerPrivate && winnerPrivate.authorUid) || null;
   const winnerName = (winnerPrivate && winnerPrivate.authorName) || operatorAlias(winnerEntryId);
+  if (!winnerUid) {
+    loud(`round ${roundId}: winner entry ${winnerEntryId} has no _private author — crowned under alias ${winnerName}, winnerUid null, no win counted`);
+  }
 
   const closedAt = Timestamp.fromDate(new Date());
   const batch = db.batch();
@@ -240,30 +262,54 @@ async function closeRound(db, roundRef, round) {
     });
   }
 
-  // scores for every participant (single writer — batched, no races)
+  // Scores for every participant, keyed by the AUTHOR uid from
+  // _private (single writer — batched, no races). No _private means no
+  // identity on record: no score doc is written for that entry.
   for (const entry of entries) {
     const tally = tallies.find((t) => t.entryId === entry.entryId);
-    const delta = logic.scoreDelta({
-      votesReceivedWeighted: tally.weightedTotal,
-      voteCount: tally.voteCount,
-      isWinner: entry.entryId === winnerEntryId,
-      lane,
-    });
-    const scoreRef = db.collection("arenaScores").doc(entry.entryId);
-    const prev = await scoreRef.get();
-    const next = logic.applyScoreDelta(prev.exists ? prev.data() : null, delta);
-    batch.set(scoreRef, { ...next, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-    // reveal: stamp the author's name onto the entry doc (Admin SDK bypasses
-    // the client no-update rule). The UI reads entry.authorName after close.
-    const priv = await privateData(db, roundRef, entry.entryId);
+    const priv = privByEntryId[entry.entryId];
+    const authorUid = (priv && priv.authorUid) || null;
     const name = (priv && priv.authorName) || operatorAlias(entry.entryId);
-    batch.set(entry.ref, { authorName: name }, { merge: true });
+    if (authorUid) {
+      const delta = logic.scoreDelta({
+        votesReceivedWeighted: tally.weightedTotal,
+        voteCount: tally.voteCount,
+        isWinner: entry.entryId === winnerEntryId,
+        lane,
+      });
+      const scoreRef = db.collection("arenaScores").doc(authorUid);
+      const prev = await scoreRef.get();
+      const next = logic.applyScoreDelta(prev.exists ? prev.data() : null, delta);
+      batch.set(scoreRef, { ...next, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      // Revealed history for the profile teaser. Merge-set on a
+      // deterministic id: a re-close rewrites the same doc and counts
+      // nothing twice (wins ride the winsCounted guard below).
+      batch.set(db.collection("users").doc(authorUid).collection("arenaHistory").doc(roundId), {
+        imgUrl: entry.imgUrl || null,
+        roundId,
+        lane: entry.lane || (lane === "challenge" ? "daily" : lane),
+        submittedAt: entry.submittedAt || closedAt,
+        winner: entry.entryId === winnerEntryId,
+        closedAt,
+      }, { merge: true });
+    } else {
+      loud(`round ${roundId}: entry ${entry.entryId} has no _private author — no score/history written`);
+    }
+    // Reveal: stamp author identity onto the entry doc (Admin SDK
+    // bypasses the client no-update rule). The UI reads authorName /
+    // authorUid only after close; authorUid is stamped only when
+    // _private actually names one.
+    const reveal = { authorName: name };
+    if (authorUid) reveal.authorUid = authorUid;
+    batch.set(entry.ref, reveal, { merge: true });
   }
 
   // feed: announce the winner (best-effort)
   try {
     const winnerEntry = entries.find((e) => e.entryId === winnerEntryId);
-    const winnerUser = await db.collection("users").doc(winnerUid).get().catch(() => null);
+    const winnerUser = winnerUid
+      ? await db.collection("users").doc(winnerUid).get().catch(() => null)
+      : null;
     const winnerAvatar = winnerUser && winnerUser.exists ? (winnerUser.data() || {}).photoURL || null : null;
     // Username for the public front door: the landing carousel shows
     // @username, never a real name. Same user-doc read as the avatar.
@@ -288,8 +334,16 @@ async function closeRound(db, roundRef, round) {
     });
   } catch (e) {}
 
-  // crew battles: aggregate member scores by crew (best-effort)
+  // crew battles: aggregate member scores by crew (best-effort).
+  // Members are uids; tallies are per entry — map through _private.
   try {
+    const tallyByAuthorUid = {};
+    for (const entry of entries) {
+      const priv = privByEntryId[entry.entryId];
+      if (priv && priv.authorUid) {
+        tallyByAuthorUid[priv.authorUid] = tallies.find((t) => t.entryId === entry.entryId);
+      }
+    }
     const crewsSnap = await db.collection("groups").where("type", "==", "crew").get();
     let topCrew = null;
     for (const crewDoc of crewsSnap.docs) {
@@ -297,7 +351,7 @@ async function closeRound(db, roundRef, round) {
       const membersSnap = await crewDoc.ref.collection("members").get();
       let crewTotal = 0, crewVotes = 0;
       for (const m of membersSnap.docs) {
-        const tally = tallies.find((t) => t.entryId === m.id);
+        const tally = tallyByAuthorUid[m.id];
         if (tally) { crewTotal += tally.weightedTotal; crewVotes += tally.voteCount; }
       }
       if (membersSnap.size >= 3 && (!topCrew || crewTotal > topCrew.total)) {
@@ -330,16 +384,18 @@ async function closeRound(db, roundRef, round) {
   // crown without the count). winsCounted stamps the round in the same
   // batch: a re-run or repair re-close never counts a crown twice.
   // Counts start at zero and grow from the next crown — no backfill.
-  const countWin = logic.shouldCountWin(round);
+  const countWin = !!winnerUid && logic.shouldCountWin(round);
   if (countWin) {
     batch.set(db.collection("users").doc(winnerUid),
       { arenaWins: FieldValue.increment(1) }, { merge: true });
     batch.set(db.collection("publicProfiles").doc(winnerUid),
       { arenaWins: FieldValue.increment(1) }, { merge: true });
-    batch.update(roundRef, { state: "closed", winnerEntryId, winnerUid, winsCounted: true });
+    batch.update(roundRef, { state: "closed", winnerEntryId, winnerUid, entryCount: entries.length, winsCounted: true });
   } else {
-    loud(`round ${roundId}: winsCounted already set — crown NOT counted again (winner ${winnerUid})`);
-    batch.update(roundRef, { state: "closed", winnerEntryId, winnerUid });
+    if (winnerUid) {
+      loud(`round ${roundId}: winsCounted already set — crown NOT counted again (winner ${winnerUid})`);
+    }
+    batch.update(roundRef, { state: "closed", winnerEntryId, winnerUid, entryCount: entries.length });
   }
   await batch.commit();
   log(
@@ -640,7 +696,12 @@ async function main() {
   log("arena closer run complete");
 }
 
-main().catch((e) => {
-  console.error("CLOSER ERROR:", (e && e.stack) || e);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((e) => {
+    console.error("CLOSER ERROR:", (e && e.stack) || e);
+    process.exit(1);
+  });
+}
+
+// Exported for the offline harness (fake Firestore, no credentials).
+module.exports = { advancePhases, closeRound, closeRounds, openNextRounds, sweep, operatorAlias };
