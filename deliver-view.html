@@ -456,12 +456,12 @@
 /* ============================================================
    Deliver view (client side, public — no account needed)
    Link format: deliver-view.html?u={uid}&g={galleryId}&t={token}
-   The token is validated in JS against the doc's token field.
-   Firestore rules can't see URL query params, so public GET is
-   allowed on gallery docs (unguessable auto-IDs; the token is
-   the real gate). Expiry is enforced in JS for the right UX.
+   The token is the galleryShares doc ID — the capability itself.
+   The private gallery record is owner-only, so knowing u+g alone
+   grants nothing. A legacy private-doc fallback remains only for
+   the merge -> migration -> rules-paste transition.
    ============================================================ */
-var DV = { uid: null, gid: null, token: null, data: null, idx: 0 };
+var DV = { uid: null, gid: null, token: null, data: null, idx: 0, source: null };
 
 function $(id) { return document.getElementById(id); }
 function toast(msg) {
@@ -506,15 +506,40 @@ async function boot() {
   if (!window.db) { show('viewInvalid'); return; }
 
   try {
-    var snap = await window.db.collection('users').doc(DV.uid).collection('galleries').doc(DV.gid).get();
-    if (!snap.exists) { show('viewInvalid'); return; }
-    var d = snap.data() || {};
+    var userRef = window.db.collection('users').doc(DV.uid);
+    var d = null;
     if (DV.showcaseMode) {
-      // Public showcase: must be explicitly marked, not expired. No token needed.
-      if (!d.showcase) { show('viewInvalid'); return; }
+      try {
+        var mirrorSnap = await userRef.collection('showcaseGalleries').doc(DV.gid).get();
+        if (mirrorSnap.exists) {
+          d = mirrorSnap.data() || {};
+          if (!d.showcase || (d.galleryId && d.galleryId !== DV.gid)) { show('viewInvalid'); return; }
+          DV.source = 'showcase';
+        }
+      } catch (mirrorErr) { /* transition fallback below */ }
+      if (!d) {
+        var legacyShowcaseSnap = await userRef.collection('galleries').doc(DV.gid).get();
+        if (!legacyShowcaseSnap.exists) { show('viewInvalid'); return; }
+        d = legacyShowcaseSnap.data() || {};
+        if (!d.showcase) { show('viewInvalid'); return; }
+        DV.source = 'legacy-showcase';
+      }
     } else {
-      // Token gate
-      if (!d.token || d.token !== DV.token) { show('viewInvalid'); return; }
+      try {
+        var shareSnap = await userRef.collection('galleryShares').doc(DV.token).get();
+        if (shareSnap.exists) {
+          d = shareSnap.data() || {};
+          if (d.galleryId !== DV.gid) { show('viewInvalid'); return; }
+          DV.source = 'share';
+        }
+      } catch (shareErr) { /* transition fallback below */ }
+      if (!d) {
+        var legacySnap = await userRef.collection('galleries').doc(DV.gid).get();
+        if (!legacySnap.exists) { show('viewInvalid'); return; }
+        d = legacySnap.data() || {};
+        if (!d.token || d.token !== DV.token) { show('viewInvalid'); return; }
+        DV.source = 'legacy';
+      }
     }
     // Expiry gate
     if (d.expiresAt && d.expiresAt.toDate && d.expiresAt.toDate() < new Date()) { show('viewExpired'); return; }
@@ -612,12 +637,14 @@ function renderGallery() {
   if (DV.showcaseMode) meta += ' · Showcase';
   $('gMeta').textContent = meta;
 
-  // Showcase mode: view-only, no downloads
+  // Showcase mode: view-only, no downloads and no client annotations.
   if (DV.showcaseMode) {
     var dlBar = document.querySelector('.dl-bar');
     if (dlBar) dlBar.style.display = 'none';
     var lbDl = $('lbDl');
     if (lbDl) lbDl.style.display = 'none';
+    var lbAnno = $('lbAnno');
+    if (lbAnno) lbAnno.style.display = 'none';
   }
 
   var grid = $('grid');
@@ -651,7 +678,10 @@ function bumpViews() {
     if (sessionStorage.getItem(key)) return;
     sessionStorage.setItem(key, '1');
   } catch (e) {}
-  var ref = window.db.collection('users').doc(DV.uid).collection('galleries').doc(DV.gid);
+  var userRef = window.db.collection('users').doc(DV.uid);
+  var ref = DV.source === 'share'
+    ? userRef.collection('galleryShares').doc(DV.token)
+    : userRef.collection('galleries').doc(DV.gid);
   ref.get().then(function (s) {
     if (!s.exists) return;
     var cur = (s.data() || {}).viewCount || 0;
@@ -719,10 +749,41 @@ try {
     }
   });
 } catch (e) {}
+function annotationCollection() {
+  var userRef = window.db.collection('users').doc(DV.uid);
+  if (DV.source === 'share') {
+    return userRef.collection('galleryShares').doc(DV.token).collection('annotations');
+  }
+  return userRef.collection('galleries').doc(DV.gid).collection('annotations');
+}
+function privateAnnotationCollection() {
+  return window.db.collection('users').doc(DV.uid).collection('galleries').doc(DV.gid)
+    .collection('annotations');
+}
+function createAnnotation(payload) {
+  if (DV.source !== 'share') return annotationCollection().add(payload);
+  // Client-visible copy under the capability share; owner-queue copy
+  // under the private gallery so builder badges/notifications keep
+  // their existing read path. Same ID in both places.
+  var ref = annotationCollection().doc();
+  var batch = window.db.batch();
+  batch.set(ref, payload);
+  batch.set(privateAnnotationCollection().doc(ref.id), payload);
+  return batch.commit();
+}
 function toggleResolved(noteId, current) {
   if (!DV.isOwner || !window.db) return;
-  window.db.collection('users').doc(DV.uid).collection('galleries').doc(DV.gid)
-    .collection('annotations').doc(noteId).update({ resolved: !current })
+  var update = { resolved: !current };
+  var write;
+  if (DV.source === 'share') {
+    var batch = window.db.batch();
+    batch.update(annotationCollection().doc(noteId), update);
+    batch.update(privateAnnotationCollection().doc(noteId), update);
+    write = batch.commit();
+  } else {
+    write = annotationCollection().doc(noteId).update(update);
+  }
+  write
     .then(function(){ loadAnnotations(); })
     .catch(function(){ toast('Could not update the note.'); });
 }
@@ -803,8 +864,7 @@ $('annoSend').onclick = function () {
   if (draft.kind === 'edit') payload.kind = 'edit';
   var kind = draft.kind;
   closeAnnoSheet();
-  window.db.collection('users').doc(DV.uid).collection('galleries').doc(DV.gid)
-    .collection('annotations').add(payload)
+  createAnnotation(payload)
     .then(function () {
       loadAnnotations();
       toast(kind === 'edit' ? 'Edit requested — your photographer will see it.' : 'Note added.');
@@ -825,9 +885,7 @@ function addTimeNote() {
   var text = prompt('Note at ' + fmtTC(t) + ' \u2014 what should the photographer change?');
   if (!text || !text.trim()) return;
   if (!window.db) return;
-  var ref = window.db.collection('users').doc(DV.uid).collection('galleries').doc(DV.gid)
-    .collection('annotations');
-  ref.add({
+  createAnnotation({
     photoIndex: DV.idx, tSec: t,
     text: text.trim().substring(0, 300),
     authorName: 'Client', resolved: false,
@@ -839,9 +897,8 @@ function loadAnnotations(){
   document.querySelectorAll('.anno-pin,.anno-tip').forEach(function(el){ el.remove(); });
   var tcBox = $('tcNotes');
   tcBox.innerHTML = ''; tcBox.hidden = true;
-  if(!window.db) return;
-  window.db.collection('users').doc(DV.uid).collection('galleries').doc(DV.gid)
-    .collection('annotations').where('photoIndex','==',DV.idx).get()
+  if(!window.db || DV.showcaseMode) return;
+  annotationCollection().where('photoIndex','==',DV.idx).get()
     .then(function(snap){
       var stage = document.querySelector('.lb-stage');
       var n = 0;

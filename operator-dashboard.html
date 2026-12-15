@@ -580,10 +580,22 @@
         var uid = window.USER && window.USER.uid;
         if (!uid || !window.db) return;
         try {
-          var snap = await window.db.collection('users').doc(uid).collection('contracts')
+          var userRef = window.db.collection('users').doc(uid);
+          var snap = await userRef.collection('contracts')
             .where('status', 'in', ['draft', 'sent']).get();
+          var signedIds = {};
+          try {
+            var shareSnap = await userRef.collection('contractShares')
+              .where('status', '==', 'signed').get();
+            shareSnap.forEach(function (shareDoc) {
+              var sd = shareDoc.data() || {};
+              if (sd.contractId) signedIds[sd.contractId] = true;
+            });
+          } catch (shareErr) { /* pre-rules transition */ }
+          var active = 0;
+          snap.forEach(function (doc) { if (!signedIds[doc.id]) active++; });
           var cEl = document.getElementById('bizHubContractCount');
-          if (cEl) cEl.textContent = snap.size + ' active';
+          if (cEl) cEl.textContent = active + ' active';
         } catch (e) {}
         try {
           var gsnap = await window.db.collection('users').doc(uid).collection('galleries').get();

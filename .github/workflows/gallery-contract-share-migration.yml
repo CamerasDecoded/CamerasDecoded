@@ -1,0 +1,54 @@
+name: Gallery/contract capability-share migration
+
+# One-time (idempotent) creation of galleryShares / showcaseGalleries /
+# contractShares capability docs from the legacy private gallery and
+# contract records. The token already in every sent client link becomes
+# the share doc ID, so existing links keep working after the owner
+# pastes the capability Firestore rules that close the legacy public
+# reads on users/{uid}/galleries and users/{uid}/contracts.
+#
+# Sequence: merge the dual-read code PR -> dispatch dry_run=true ->
+# dispatch dry_run=false -> immediately paste the capability rules.
+# Do not create/delete galleries or send contracts between the live
+# run and the rules paste; re-run live first if any were (idempotent).
+#
+# The script logs counts only: no uids, doc IDs, tokens, or payloads.
+# A non-zero blocker count fails the run: do not paste the rules until
+# it is resolved. Service-account pattern mirrors
+# public-profile-backfill.yml; dispatch-only, dry_run defaults true.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run (log counts, write nothing)"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gallery-contract-share-migration
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install firebase-admin
+        run: npm install --prefix /tmp/gcsm firebase-admin@^12.7.0 --no-audit --no-fund
+      - name: Run migration tests
+        working-directory: tools/gallery-contract-share-migration
+        run: node test.js
+      - name: Migrate gallery/contract shares
+        working-directory: tools/gallery-contract-share-migration
+        run: NODE_PATH=/tmp/gcsm/node_modules node migrate.js
+        env:
+          SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          DRY_RUN: ${{ inputs.dry_run }}

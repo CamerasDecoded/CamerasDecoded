@@ -304,11 +304,11 @@
 <script>
 /* ============================================================
    Deliver builder (operator side, Pro-gated)
-   Uploads images to Cloudinary, saves gallery docs to
-   users/{uid}/galleries/{galleryId}.
-   Share link: deliver-view.html?u={uid}&g={galleryId}&t={token}
-   Token validated in page JS on the view side (rules can't see
-   URL params; doc IDs are unguessable auto-IDs).
+   Uploads images to Cloudinary, saves the private gallery record to
+   users/{uid}/galleries/{galleryId} and the client payload to
+   users/{uid}/galleryShares/{token}. The token is the share doc ID:
+   knowing the private gallery ID alone grants nothing. Existing
+   links keep the same u/g/t shape; t now names the capability doc.
    ============================================================ */
 var MAX_IMAGES = 50;
 var MAX_MB = 10;
@@ -332,16 +332,62 @@ function esc(s) {
 }
 
 function genToken() {
-  var chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-  var t = '';
-  try {
-    var a = new Uint32Array(32);
-    (window.crypto || window.msCrypto).getRandomValues(a);
-    for (var i = 0; i < 32; i++) t += chars[a[i] % chars.length];
-  } catch (e) {
-    for (var j = 0; j < 32; j++) t += chars[Math.floor(Math.random() * chars.length)];
+  var cryptoObj = window.crypto || window.msCrypto;
+  if (!cryptoObj || !cryptoObj.getRandomValues) throw new Error('Secure random unavailable');
+  var a = new Uint8Array(32);
+  cryptoObj.getRandomValues(a);
+  var bin = '';
+  for (var i = 0; i < a.length; i++) bin += String.fromCharCode(a[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function gallerySharePayload(gid, d) {
+  return {
+    galleryId: gid,
+    title: d.title || null,
+    clientName: d.clientName || null,
+    images: d.images || [],
+    photographerName: d.photographerName || null,
+    businessLogo: d.businessLogo || null,
+    expiresAt: d.expiresAt || null,
+    viewCount: d.viewCount || 0,
+    createdAt: d.createdAt || firebase.firestore.FieldValue.serverTimestamp(),
+    updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+  };
+}
+function showcasePayload(gid, d) {
+  return {
+    galleryId: gid,
+    title: d.title || null,
+    images: d.images || [],
+    photographerName: d.photographerName || null,
+    businessLogo: d.businessLogo || null,
+    createdAt: d.createdAt || firebase.firestore.FieldValue.serverTimestamp(),
+    expiresAt: d.expiresAt || null,
+    showcase: true,
+    showcaseAt: d.showcaseAt || firebase.firestore.FieldValue.serverTimestamp(),
+    showcaseCover: typeof d.showcaseCover === 'number' ? d.showcaseCover : 0,
+    updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+  };
+}
+async function deleteCollectionDocs(colRef) {
+  var snap = await colRef.get();
+  var jobs = [];
+  snap.forEach(function (doc) { jobs.push(doc.ref.delete()); });
+  await Promise.all(jobs);
+}
+async function deleteGalleryEverywhere(uid, gid, d) {
+  var userRef = window.db.collection('users').doc(uid);
+  var privateRef = userRef.collection('galleries').doc(gid);
+  var jobs = [];
+  jobs.push(deleteCollectionDocs(privateRef.collection('annotations')).catch(function () {}));
+  if (d && d.token) {
+    var shareRef = userRef.collection('galleryShares').doc(d.token);
+    jobs.push(deleteCollectionDocs(shareRef.collection('annotations')).catch(function () {}));
+    jobs.push(shareRef.delete().catch(function () {}));
   }
-  return t;
+  jobs.push(userRef.collection('showcaseGalleries').doc(gid).delete().catch(function () {}));
+  await Promise.all(jobs);
+  await privateRef.delete();
 }
 
 /* ---------- Pro gate (tier read directly from Firestore — window.USER is unreliable) ---------- */
@@ -514,7 +560,7 @@ $('createBtn').addEventListener('click', async function () {
     } catch (e) {}
 
     var ref = window.db.collection('users').doc(uid).collection('galleries').doc();
-    await ref.set({
+    var galleryData = {
       title: title,
       clientName: $('galClient').value.trim() || null,
       images: DB.images.map(function (im) { return im.url; }),
@@ -524,7 +570,18 @@ $('createBtn').addEventListener('click', async function () {
       expiresAt: expiresAt,
       viewCount: 0,
       createdAt: firebase.firestore.FieldValue.serverTimestamp()
-    });
+    };
+    await ref.set(galleryData);
+    try {
+      await window.db.collection('users').doc(uid).collection('galleryShares').doc(token)
+        .set(gallerySharePayload(ref.id, galleryData));
+    } catch (shareErr) {
+      // Transition only: before the capability rules are pasted the
+      // share collection is denied and the legacy private-doc path
+      // still serves the link. The migration creates this doc before
+      // the rules paste closes the legacy path.
+      console.warn('Gallery share doc deferred to migration:', shareErr);
+    }
 
     var link = 'https://camerasdecoded.com/deliver-view.html?u=' + uid + '&g=' + ref.id + '&t=' + token;
     $('shareLink').value = link;
@@ -568,22 +625,37 @@ $('copyDeliverPageLink').addEventListener('click', function () {
 var MAX_SHOWCASE = 6;
 async function toggleShowcase(uid, gid, title, on) {
   if (!window.db) return;
-  var col = window.db.collection('users').doc(uid).collection('galleries');
+  var userRef = window.db.collection('users').doc(uid);
+  var col = userRef.collection('galleries');
   try {
+    var privateSnap = await col.doc(gid).get();
+    if (!privateSnap.exists) throw new Error('gallery-missing');
+    var galleryData = privateSnap.data() || {};
     if (on) {
       var snap = await col.where('showcase', '==', true).get();
-      if (snap.size >= MAX_SHOWCASE) {
+      if (!galleryData.showcase && snap.size >= MAX_SHOWCASE) {
         toast('You can showcase up to ' + MAX_SHOWCASE + ' shoots. Remove one first.');
         return;
       }
       if (!confirm('Show "' + title + '" on your public profile? Anyone visiting your profile will see this gallery.')) return;
-      await col.doc(gid).update({
-        showcase: true,
-        showcaseAt: firebase.firestore.FieldValue.serverTimestamp()
-      });
+      var showcaseAt = galleryData.showcaseAt || firebase.firestore.FieldValue.serverTimestamp();
+      await col.doc(gid).update({ showcase: true, showcaseAt: showcaseAt });
+      galleryData.showcase = true;
+      galleryData.showcaseAt = showcaseAt;
+      try {
+        await userRef.collection('showcaseGalleries').doc(gid)
+          .set(showcasePayload(gid, galleryData));
+      } catch (mirrorErr) {
+        console.warn('Showcase mirror deferred to migration:', mirrorErr);
+      }
       toast('Added to your profile showcase.');
     } else {
       await col.doc(gid).update({ showcase: false });
+      try {
+        await userRef.collection('showcaseGalleries').doc(gid).delete();
+      } catch (mirrorErr) {
+        console.warn('Showcase mirror delete deferred:', mirrorErr);
+      }
       toast('Removed from showcase.');
     }
     loadGalleries();
@@ -714,11 +786,23 @@ async function loadGalleries() {
   try {
     var snap = await window.db.collection('users').doc(uid).collection('galleries')
       .orderBy('createdAt', 'desc').limit(30).get();
+    var shareByGallery = {};
+    try {
+      var shareSnap = await window.db.collection('users').doc(uid).collection('galleryShares').get();
+      shareSnap.forEach(function (shareDoc) {
+        var sd = shareDoc.data() || {};
+        if (sd.galleryId) shareByGallery[sd.galleryId] = sd;
+      });
+    } catch (shareErr) { /* pre-rules transition: private counts still render */ }
     if (snap.empty) { box.innerHTML = '<div class="empty-note">No galleries yet. Create your first gallery with the form above — you will get a link to share with your client.</div>'; return; }
     box.innerHTML = '';
     var countJobs = [];
     snap.forEach(function (doc) {
       var d = doc.data() || {};
+      var share = shareByGallery[doc.id];
+      if (share && typeof share.viewCount === 'number') {
+        d.viewCount = Math.max(d.viewCount || 0, share.viewCount);
+      }
       REQ.galleries[doc.id] = d;
       var row = document.createElement('div');
       row.className = 'gal';
@@ -766,7 +850,7 @@ async function loadGalleries() {
       del.setAttribute('aria-label', 'Delete gallery');
       del.onclick = function () {
         if (!confirm('Delete "' + (d.title || 'gallery') + '"? The share link will stop working.')) return;
-        window.db.collection('users').doc(uid).collection('galleries').doc(doc.id).delete()
+        deleteGalleryEverywhere(uid, doc.id, d)
           .then(function () { toast('Gallery deleted.'); loadGalleries(); })
           .catch(function () { toast('That gallery could not be deleted \u2014 it is still in your list. Check your connection and try again.'); });
       };
