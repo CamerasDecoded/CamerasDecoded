@@ -454,6 +454,12 @@ button{font-family:inherit;cursor:pointer}
 .am-empty .ecopy{padding:20px 18px 22px}
 .am-empty .big{font:800 17px var(--font-b);color:var(--text);display:block;margin-bottom:6px;letter-spacing:-.01em}
 .am-empty.plain{padding:30px 20px;border-style:dashed}
+/* Signed-out wall door: entries are member-readable while a round is live,
+   so a denied read lands here instead of an error. Buttons stay brand/ghost
+   — the fixed CTA below is the screen's single loud button. */
+.am-door .am-door-prompt{font:700 13px var(--font-d);color:var(--green);letter-spacing:.04em;display:block;margin:0 0 8px}
+.am-door-actions{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:16px}
+.am-door-actions .am-btn{text-decoration:none;min-height:48px;padding:10px 22px}
 
 /* ---------- vault vote bar ---------- */
 .am-votebar{
@@ -1049,8 +1055,8 @@ button{font-family:inherit;cursor:pointer}
     var user = null;
     var myScore = { score: 0, tier: 0 };
     var lanes = {
-      mission: { lane: 'mission', round: null, phase: 'open', entries: [], myEntry: null, myVotes: {}, tallies: {}, talliesState: 'pending', tallyRetry: 0, fallback: false, empty: false, followingOnly: false, followingUids: null, feedByUid: {}, winnerFeedId: null, signalLinksReady: false, pendingEntry: null, deepOpened: false },
-      daily:   { lane: 'daily',   round: null, phase: 'open', entries: [], myEntry: null, myVotes: {}, tallies: {}, talliesState: 'pending', tallyRetry: 0, fallback: false, empty: false, followingOnly: false, followingUids: null, feedByUid: {}, winnerFeedId: null, signalLinksReady: false, pendingEntry: null, deepOpened: false }
+      mission: { lane: 'mission', round: null, phase: 'open', entries: [], myEntry: null, myVotes: {}, tallies: {}, talliesState: 'pending', tallyRetry: 0, fallback: false, empty: false, wallDoor: false, followingOnly: false, followingUids: null, feedByUid: {}, winnerFeedId: null, signalLinksReady: false, pendingEntry: null, deepOpened: false },
+      daily:   { lane: 'daily',   round: null, phase: 'open', entries: [], myEntry: null, myVotes: {}, tallies: {}, talliesState: 'pending', tallyRetry: 0, fallback: false, empty: false, wallDoor: false, followingOnly: false, followingUids: null, feedByUid: {}, winnerFeedId: null, signalLinksReady: false, pendingEntry: null, deepOpened: false }
     };
     var activeTab = 'daily';
     /* ---------- fixed CTA (one-screen reformat): one button, docked above
@@ -2130,11 +2136,50 @@ button{font-family:inherit;cursor:pointer}
       st.pendingEntry = null;
       setTimeout(function () { openLightbox(laneKey, found.uid); }, 60);
     }
+    /* Signed-out wall door. While a round is live, entries are readable by
+       signed-in members only (blind judging: entry doc IDs are author uids),
+       so a signed-out read is permission-denied by design. That is not an
+       error state — it is the front door. Stranger-first copy: what CD is,
+       tonight's prompt, one action. Closed rounds stay public and never
+       land here. */
+    function renderSignInDoor(laneKey) {
+      var st = lanes[laneKey];
+      var grid = el('amGrid' + cap(laneKey));
+      var cnt = el('amCnt' + cap(laneKey));
+      if (!grid) return;
+      st.wallDoor = true;
+      st.entries = [];
+      st.myEntry = null;
+      if (cnt) cnt.textContent = '';
+      var name = splitRoundTitle(st.round || {}).name;
+      var when = laneKey === 'mission' ? 'This week' : 'Tonight';
+      var action = st.phase === 'voting'
+        ? (laneKey === 'mission'
+            ? 'Join free to see this week\u2019s shots and vote before the round closes.'
+            : 'Join free to see tonight\u2019s shots and vote before 11 PM CST.')
+        : (laneKey === 'mission'
+            ? 'Join free to see this week\u2019s shots as they land — and enter your own.'
+            : 'Join free to see tonight\u2019s shots as they land — and enter your own before 7 PM CST.');
+      grid.innerHTML = '<div class="am-empty plain am-door">' +
+        '<span class="big">The wall opens with a free account</span>' +
+        (name ? '<span class="am-door-prompt">' + esc(when + ': ' + name) + '</span>' : '') +
+        'Cameras Decoded is a free nightly photo challenge for mirrorless owners — one photo, judged blind, winner named at 11 PM CST. ' +
+        esc(action) +
+        '<div class="am-door-actions">' +
+        '<a class="am-btn am-brand" href="/signup.html?next=%2Fmissions.html">Join free</a>' +
+        '<a class="am-btn ghost" href="/login.html">Sign in</a>' +
+        '</div></div>';
+      setFeedVisible(laneKey, true);
+      var first = el('amFirst' + cap(laneKey));
+      if (first) first.hidden = true;
+      renderCta();
+    }
     function loadFeed(laneKey) {
       var st = lanes[laneKey];
       var grid = el('amGrid' + cap(laneKey));
       var cnt = el('amCnt' + cap(laneKey));
       if (!grid) return;
+      st.wallDoor = false;
       if (st.empty || !st.round || st.round._id == null) { grid.innerHTML = ''; if (cnt) cnt.textContent = ''; setFeedVisible(laneKey, false); updateFirstLine(laneKey); renderCta(); return; }
       if (!hasFirebase) {
         grid.innerHTML = '<div class="am-empty plain"><span class="big">You\u2019re offline</span>The arena will be here when you\u2019re back.</div>';
@@ -2163,7 +2208,14 @@ button{font-family:inherit;cursor:pointer}
           if (st.phase === 'voting' && user) return loadMyVotes(laneKey).then(function () { renderFeed(laneKey); });
           renderFeed(laneKey);
         })
-        .catch(function () {
+        .catch(function (err) {
+          /* A denied entries read on a live round is the signed-out door,
+             not a failure. Closed rounds are public, so a denial there —
+             and any other error — keeps the honest error card. */
+          if (st.phase !== 'closed' && (!user || (err && err.code === 'permission-denied'))) {
+            renderSignInDoor(laneKey);
+            return;
+          }
           grid.innerHTML = '<div class="am-empty plain"><span class="big">Couldn\u2019t load the wall</span>Check your connection and try again.</div>';
           setFeedVisible(laneKey, true);
         });
@@ -2307,7 +2359,7 @@ button{font-family:inherit;cursor:pointer}
       var st = lanes[laneKey];
       var line = el('amFirst' + cap(laneKey));
       if (!line) return;
-      line.hidden = !(st.round && !st.empty && !st.fallback && st.phase === 'open' && !st.entries.length);
+      line.hidden = !(st.round && !st.empty && !st.fallback && !st.wallDoor && st.phase === 'open' && !st.entries.length);
     }
 
     /* ---------- entry sharing ---------- */
@@ -2346,6 +2398,9 @@ button{font-family:inherit;cursor:pointer}
       var st = lanes[laneKey];
       var grid = el('amGrid' + cap(laneKey));
       if (!grid) return;
+      /* The signed-out door owns the grid until the next loadFeed — a
+         breakpoint resize must not repaint it as an empty wall. */
+      if (st.wallDoor) { renderSignInDoor(laneKey); return; }
       grid.innerHTML = '';
       /* one observer per grid; already-revealed cards skip the pre state */
       var gid = grid.id;
@@ -2618,7 +2673,7 @@ button{font-family:inherit;cursor:pointer}
     function refreshLane(laneKey) {
       var st = lanes[laneKey];
       st.round = null; st.phase = 'open'; st.entries = []; st.myEntry = null;
-      st.myVotes = {}; st.tallies = {}; st.talliesState = 'pending'; st.tallyRetry = 0; st.fallback = false; st.empty = false;
+      st.myVotes = {}; st.tallies = {}; st.talliesState = 'pending'; st.tallyRetry = 0; st.fallback = false; st.empty = false; st.wallDoor = false;
       st.pendingEntry = null;
       renderRoundCard(laneKey); renderSubmit(laneKey);
       var grid = el('amGrid' + cap(laneKey));

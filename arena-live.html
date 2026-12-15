@@ -191,7 +191,7 @@
       var pill = document.getElementById('alPill');
       var count = document.getElementById('alCount');
       var roundId = new URLSearchParams(window.location.search).get('round') || todayRoundId();
-      var state = { round: null, phase: 'open', nextAt: null, nextLabel: '', user: null, myVotes: {}, weight: 1, memberReady: false };
+      var state = { round: null, phase: 'open', nextAt: null, nextLabel: '', user: null, myVotes: {}, weight: 1, memberReady: false, entries: [], wallDoor: false };
 
       function doors() {
         if (state.phase === 'voting') {
@@ -209,9 +209,46 @@
       function status(big, text) {
         body.innerHTML = '<div class="al-status"><span class="big">' + esc(big) + '</span><p>' + esc(text) + '</p></div>' + doors();
       }
+      /* Signed-out wall door. While a round is live, entries are readable
+         by signed-in members only (blind judging: entry doc IDs are author
+         uids), so a signed-out read is permission-denied by design. That
+         is not an error — it is the front door: what CD is, tonight's
+         prompt, one action. Closed rounds stay public, never land here. */
+      function renderSignInDoor() {
+        var round = state.round;
+        if (!round) return;
+        state.wallDoor = true;
+        state.entries = [];
+        document.getElementById('alKicker').textContent = 'The Arena · ' + (round.lane === 'mission' ? 'Weekly Mission' : 'Live');
+        document.getElementById('alRoundTitle').textContent = round.title || 'Untitled round';
+        var phase = state.phase;
+        pill.className = 'al-pill' + (phase === 'voting' ? ' voting' : phase === 'closed' ? ' closed' : '');
+        pill.textContent = phase === 'open' ? 'Shooting now' : phase === 'voting' ? 'Voting open' : 'Results';
+        state.nextAt = phase === 'open' ? ts(round.votingAt) : phase === 'voting' ? ts(round.closesAt) : null;
+        state.nextLabel = phase === 'open' ? 'Voting opens in ' : 'Crown lands in ';
+        tick();
+        var weekly = round.lane === 'mission';
+        var action = phase === 'voting'
+          ? (weekly
+              ? 'Join free to see this week\u2019s shots and vote before the round closes.'
+              : 'Join free to see tonight\u2019s shots and vote before 11 PM CST.')
+          : (weekly
+              ? 'Join free to see this week\u2019s shots as they land — and enter your own.'
+              : 'Join free to see tonight\u2019s shots as they land — and enter your own before 7 PM CST.');
+        var html = '';
+        if (round.brief) html += '<section class="al-brief"><h3>The brief</h3><p>' + esc(round.brief) + '</p></section>';
+        html += '<div class="al-status"><span class="big">The wall opens with a free account</span>' +
+          '<p>Cameras Decoded is a free nightly photo challenge for mirrorless owners — one photo, judged blind, winner named at 11 PM CST. ' +
+          esc(action) + '</p>' +
+          '<div class="al-doors"><a class="btn-solid" href="/signup.html?next=%2Fmissions.html">Join free</a>' +
+          '<a class="btn-ghost" href="/login.html">Sign in</a>' +
+          '<a class="btn-ghost" href="/arena-winners.html">Wall of Crowns</a></div></div>';
+        body.innerHTML = html;
+      }
       function render() {
         var round = state.round;
         if (!round) return;
+        state.wallDoor = false;
         document.getElementById('alKicker').textContent = 'The Arena · ' + (round.lane === 'mission' ? 'Weekly Mission' : 'Live');
         document.getElementById('alRoundTitle').textContent = round.title || 'Untitled round';
         var phase = state.phase;
@@ -334,9 +371,13 @@
       function tick() {
         if (!state.nextAt) { count.textContent = state.round ? '' : count.textContent; return; }
         var left = state.nextAt - Date.now();
-        count.innerHTML = '<b>' + (state.entries ? state.entries.length : 0) + '</b> ' +
-          ((state.entries && state.entries.length === 1) ? 'shot in' : 'shots in') +
-          ' · ' + state.nextLabel + '<b>' + fmtCountdown(left) + '</b>';
+        /* Behind the sign-in door the entry count is unknown — never print
+           a fabricated zero. The countdown still runs. */
+        count.innerHTML = state.wallDoor
+          ? state.nextLabel + '<b>' + fmtCountdown(left) + '</b>'
+          : '<b>' + (state.entries ? state.entries.length : 0) + '</b> ' +
+            ((state.entries && state.entries.length === 1) ? 'shot in' : 'shots in') +
+            ' · ' + state.nextLabel + '<b>' + fmtCountdown(left) + '</b>';
         if (left <= 0) refresh();
       }
       var db = null, refreshing = false;
@@ -365,6 +406,14 @@
             refreshing = false;
             render();
             if (state.user && state.phase === 'voting') loadMember();
+          }).catch(function (err) {
+            refreshing = false;
+            /* A denied entries read on a live round is the signed-out
+               door, not a failure. A closed round renders without the
+               wall; anything else keeps the honest error. */
+            if (state.phase === 'closed') { state.entries = []; render(); return; }
+            if (!state.user || (err && err.code === 'permission-denied')) { renderSignInDoor(); return; }
+            status('Could not load the wall', 'Check your connection and reload — the round keeps running either way.');
           });
         }).catch(function () {
           refreshing = false;
@@ -378,15 +427,27 @@
         db = window.db;
         state.entries = [];
         if (window.auth && window.auth.onAuthStateChanged) {
+          /* Entries on a live round are member-readable only, so the first
+             read waits for auth to resolve — otherwise a signed-in member
+             whose session restores a beat late would be denied like a
+             stranger. Later sign-in/sign-out re-reads the wall. */
+          var authSeen = false;
           window.auth.onAuthStateChanged(function (u) {
+            var was = state.user;
             state.user = u || null;
             state.memberReady = false;
             state.myVotes = {};
+            if (!authSeen) { authSeen = true; refresh(); return; }
+            if ((was && was.uid) !== (u && u.uid)) { refresh(); return; }
             if (u) loadMember();
-            else if (state.phase === 'voting') render();
+            else if (state.phase === 'voting' && !state.wallDoor) render();
           });
+          /* Auth callback stalled: read anyway rather than hang on the
+             loading card; the callback re-reads when it lands. */
+          setTimeout(function () { if (!authSeen) refresh(); }, 3000);
+        } else {
+          refresh();
         }
-        refresh();
         setInterval(tick, 1000);
         setInterval(function () { if (document.visibilityState === 'visible') refresh(); }, 60000);
       }
