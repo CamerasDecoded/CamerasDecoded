@@ -1622,12 +1622,20 @@
     /* Tabs: Portfolio / Posts / Awards / Duels / About (own), Portfolio / Posts / About (public).
        Five tabs are wider than a 320–360px phone, so the row scrolls
        horizontally instead of widening the page (no visible scrollbar). */
-    .pp-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border-dim); margin-bottom: 16px; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+    /* Ghost-label fix (owner video 2026-12-17): a transparent horizontal
+       scroller over the body's fixed-attachment gradient smears a second
+       row of labels on iOS during swipe. The strip now paints its own
+       opaque ground on its own compositing layer, clips vertically
+       (overflow-y computed to auto before), and the active underline sits
+       in the divider line instead of hanging below it via negative
+       margin. appearance:none stops iOS button chrome inflating height. */
+    .pp-tabs { display: flex; gap: 4px; margin-bottom: 16px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; background: #050705; box-shadow: inset 0 -1px 0 var(--border-dim); transform: translateZ(0); }
     .pp-tabs::-webkit-scrollbar { display: none; }
     .pp-tab {
+      -webkit-appearance: none; appearance: none;
       background: none; border: none; color: var(--text-muted);
-      font-family: 'Montserrat', sans-serif; font-size: 13px; font-weight: 600;
-      padding: 10px 12px; border-bottom: 2px solid transparent; margin-bottom: -1px; cursor: pointer;
+      font-family: 'Montserrat', sans-serif; font-size: 13px; font-weight: 600; line-height: 1.25;
+      padding: 10px 12px; border-bottom: 2px solid transparent; cursor: pointer;
       flex-shrink: 0; white-space: nowrap;
     }
     .pp-tab.active { color: #fff; border-bottom-color: var(--green); }
@@ -3702,6 +3710,15 @@ var _pfProCache = null;
       book: ['bookingCard', 'sessionsCard'],
       about: ['statsCard']
     };
+    function ppScrollTabIntoView(stripId, name) {
+      var strip = document.getElementById(stripId);
+      if (!strip) return;
+      var b = strip.querySelector('.pp-tab[data-tab="' + name + '"]');
+      if (!b) return;
+      var left = b.offsetLeft, right = left + b.offsetWidth;
+      if (left < strip.scrollLeft) strip.scrollLeft = left;
+      else if (right > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = right - strip.clientWidth;
+    }
     function ppShowTab(name) {
       _ppActiveTab = name;
       var panels = { portfolio: 'ppTabPortfolio', posts: 'ppTabPosts', awards: 'ppTabAwards', duels: 'ppTabDuels', book: 'ppTabBook', about: 'ppTabAbout' };
@@ -3717,6 +3734,7 @@ var _pfProCache = null;
       document.querySelectorAll('#ppTabsOwn .pp-tab').forEach(function (b) {
         b.classList.toggle('active', b.getAttribute('data-tab') === name);
       });
+      ppScrollTabIntoView('ppTabsOwn', name);
       // Posts load lazily on first open — no reads for visitors who never
       // look at the tab.
       if (name === 'posts') ppOpenPostsTab('own');
@@ -3775,6 +3793,7 @@ var _pfProCache = null;
       document.querySelectorAll('#ppTabsPublic .pp-tab').forEach(function (b) {
         b.classList.toggle('active', b.getAttribute('data-tab') === name);
       });
+      ppScrollTabIntoView('ppTabsPublic', name);
       if (name === 'posts') ppOpenPostsTab('pub');
       // Duels showcase loads lazily on first open, same as posts.
       if (name === 'duels') ppLoadPublicDuels();
