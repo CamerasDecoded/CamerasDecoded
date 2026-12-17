@@ -117,15 +117,26 @@
       background:rgba(8,8,10,.45);}
     .pc-ghost:hover{border-color:#8deb00;color:#8deb00;}
 
-    /* ---- sticky player: the one earned box ---- */
-    .pc-player{position:fixed;left:12px;right:12px;z-index:60;
-      bottom:calc(84px + env(safe-area-inset-bottom));
+    /* ---- sticky player: the one earned box ----
+       Direct child of body, sits ABOVE the bottom nav (nav = 66px +
+       safe-area; player bottom = 92px + safe-area, 26px daylight).
+       Hidden state must be visibility:hidden + pointer-events:none:
+       translateY alone left the invisible player parked over the nav,
+       swallowing every nav tap (owner video 2026-12-17). Solid
+       background, no backdrop-filter: fixed + blur + transform is an
+       iOS touch/repaint trap. */
+    .pc-player{position:fixed;left:12px;right:12px;z-index:80;
+      bottom:calc(92px + env(safe-area-inset-bottom, 0px));
       max-width:896px;margin:0 auto;
-      background:rgba(10,10,12,.94);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+      background:rgba(10,10,12,.97);
       border:1px solid rgba(141,235,0,.35);border-radius:16px;
       padding:12px 16px 14px;box-shadow:0 18px 44px rgba(0,0,0,.6);
-      transform:translateY(140%);transition:transform .35s cubic-bezier(.34,1.2,.44,1);}
-    .pc-player.show{transform:translateY(0);}
+      transform:translateY(calc(100% + 120px));visibility:hidden;pointer-events:none;
+      transition:transform .35s cubic-bezier(.34,1.2,.44,1),visibility 0s linear .35s;}
+    .pc-player.show{transform:translateY(0);visibility:visible;pointer-events:auto;
+      transition:transform .35s cubic-bezier(.34,1.2,.44,1);}
+    .pc-player button,.pc-player input{touch-action:manipulation;-webkit-tap-highlight-color:transparent;}
+    body.pc-player-open .pc-main{padding-bottom:280px;}
     @media (min-width:821px){ .pc-player{bottom:18px;} }
     .pc-player-top{display:flex;align-items:center;gap:14px;}
     .pc-player-btn{flex:0 0 46px;width:46px;height:46px;border-radius:50%;border:0;cursor:pointer;
@@ -136,11 +147,12 @@
       overflow:hidden;text-overflow:ellipsis;}
     .pc-player-info .s{display:block;font-family:'Space Mono',monospace;font-size:10.5px;color:#9a9a9a;
       letter-spacing:.12em;text-transform:uppercase;margin-top:2px;}
-    .pc-player-close{background:none;border:0;color:#888;font-size:20px;line-height:1;cursor:pointer;padding:6px;}
-    .pc-seekrow{display:flex;align-items:center;gap:12px;margin-top:10px;}
+    .pc-player-close{flex:0 0 44px;width:44px;height:44px;background:none;border:0;color:#aaa;
+      font-size:22px;line-height:1;cursor:pointer;padding:0;}
+    .pc-seekrow{display:flex;align-items:center;gap:12px;margin-top:4px;}
     .pc-time{font-family:'Space Mono',monospace;font-size:11px;color:#9a9a9a;min-width:36px;text-align:center;}
-    .pc-seek{flex:1;appearance:none;-webkit-appearance:none;height:4px;border-radius:2px;cursor:pointer;
-      background:linear-gradient(90deg,#8deb00 var(--fill,0%),rgba(255,255,255,.16) var(--fill,0%));}
+    .pc-seek{flex:1;appearance:none;-webkit-appearance:none;height:32px;border-radius:2px;cursor:pointer;
+      background:linear-gradient(90deg,#8deb00 var(--fill,0%),rgba(255,255,255,.16) var(--fill,0%)) center/100% 4px no-repeat;}
     .pc-seek::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:50%;
       background:#8deb00;border:2px solid #060606;}
     .pc-seek::-moz-range-thumb{width:14px;height:14px;border-radius:50%;background:#8deb00;border:2px solid #060606;}
@@ -325,6 +337,7 @@
   }
   function toggle(){
     player.classList.add('show');
+    document.body.classList.add('pc-player-open');
     var video = document.getElementById('epVideo');
     if (video && !video.paused) video.pause();
     if (audio.paused || audio.ended) { audio.play().catch(function(){}); }
@@ -336,6 +349,7 @@
   document.getElementById('playerClose').addEventListener('click', function(){
     audio.pause();
     player.classList.remove('show');
+    document.body.classList.remove('pc-player-open');
   });
 
   audio.addEventListener('loadedmetadata', function(){ timeEnd.textContent = fmt(audio.duration); });
