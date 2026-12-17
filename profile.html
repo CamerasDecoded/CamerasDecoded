@@ -23,7 +23,7 @@
   <script src="/scripts/haptics.js?v=20261006a"></script>
   <script src="/scripts/gear-awards.js?v=20261001a"></script>
   <script src="/scripts/gear-share.js?v=20261014a"></script>
-  <script src="/scripts/social.js?v=20261203a"></script>
+  <script src="/scripts/social.js?v=20261217a"></script>
   <script src="/scripts/duel-themes.js?v=20261203a"></script>
 
   <!-- ===== SHARED COMPONENT SCRIPTS ===== -->
@@ -1784,9 +1784,11 @@
       <!-- Trophy case: platform-verified proof. -->
       <div class="pp-trophy" id="ppTrophyCard">
         <div class="pp-trophy-row">
+          <div class="pp-trophy-item"><b id="ppXP">0</b><span>XP</span></div>
           <div class="pp-trophy-item"><b id="ppBadges">0</b><span>Badges</span></div>
           <div class="pp-trophy-item"><b id="ppStreak">0</b><span>Streak</span></div>
           <div class="pp-trophy-item"><b id="ppArenaWins">0</b><span>Arena wins</span></div>
+          <div class="pp-trophy-item"><b id="ppDuelWins">—</b><span>Duel wins</span></div>
         </div>
       </div>
       <!-- Book a shoot: the loudest action (filled by ppRenderBooking when a booking link exists). -->
@@ -6218,7 +6220,12 @@ var _pfProCache = null;
       document.getElementById('ppUsername').textContent = info.username ? '@' + info.username : '';
       var av = document.getElementById('ppAvatar');
       if (info.avatarUrl) {
-        av.innerHTML = '<img src="' + info.avatarUrl + '" alt="Avatar" />';
+        /* Stored avatars can be multi-MB originals; the empty green ring
+           visitors saw was the photo still loading. Serve a Cloudinary
+           thumbnail when the URL allows it, and fall back to the icon
+           if the image fails instead of an empty circle. */
+        var avUrl = info.avatarUrl.replace('/image/upload/', '/image/upload/w_256,h_256,c_fill,f_auto,q_auto/');
+        av.innerHTML = '<img src="' + avUrl + '" alt="Avatar" onerror="this.parentElement.innerHTML=\'<i class=&quot;fas fa-user&quot;></i>\'" />';
       }
       // Redesign: cover, specialty line, pitch, availability.
       ppSetCover(document.getElementById('ppCover'), info.coverPhoto || '');
@@ -6256,7 +6263,19 @@ var _pfProCache = null;
       ppRenderPublicBadges(info);
       ppPlaceHeaderBits('ppCover', 'ppNameRow');
       setupProfileTabs();
+      document.getElementById('ppXP').textContent = info.xp || 0;
       document.getElementById('ppBadges').textContent = info.badgeCount || 0;
+      /* Duel wins: duelRecords is public-read, so no payload field is
+         needed — read the record directly, same source as the Duels tab. */
+      if (db) {
+        db.collection('duelRecords').doc(info.uid).get().then(function (snap) {
+          var el = document.getElementById('ppDuelWins');
+          if (el) el.textContent = (snap && snap.exists && typeof snap.data().wins === 'number') ? snap.data().wins : '0';
+        }).catch(function () {
+          var el = document.getElementById('ppDuelWins');
+          if (el) el.textContent = '0';
+        });
+      }
       document.getElementById('ppStreak').textContent = info.streakDays || 0;
       document.getElementById('ppArenaWins').textContent = info.arenaWins || 0;
       /* Follower/following numbers are counted live from the follows

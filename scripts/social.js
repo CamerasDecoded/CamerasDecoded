@@ -240,6 +240,11 @@
       bio: data.bio || '',
       badgeCount: Object.keys(badges).length,
       streakDays: (data.dailyStreak && data.dailyStreak.count) || data.streak || 0,
+      // Trophy stats the public view renders. xp/arenaWins were read by
+      // the public trophy but never written here, so visitors always saw
+      // them missing/zero (owner audit 2026-12-17).
+      xp: data.totalPoints || 0,
+      arenaWins: data.arenaWins || 0,
       // Public badges: the PRO glow and the Founding 200 mark render on
       // the public view from these fields (the private users doc is not
       // readable by visitors). Missing = free / not founding.
@@ -247,7 +252,20 @@
       foundingDecoder: data.foundingDecoder === true,
       updatedAt: firebase.firestore.FieldValue.serverTimestamp()
     };
-    return d.collection('publicProfiles').doc(uid).set(payload, { merge: true }).catch(function () {});
+    var ref = d.collection('publicProfiles').doc(uid);
+    return ref.set(payload, { merge: true }).catch(function (e) {
+      /* Until the owner pastes the xp/arenaWins rules allowance, the
+         allow-list denies the whole write. Retry with the legacy field
+         set so the rest of the card keeps syncing; the stats land on
+         the first sync after the paste (lazy backfill on profile load). */
+      if (e && e.code === 'permission-denied') {
+        var legacy = {};
+        Object.keys(payload).forEach(function (k) {
+          if (k !== 'xp' && k !== 'arenaWins') legacy[k] = payload[k];
+        });
+        return ref.set(legacy, { merge: true }).catch(function () {});
+      }
+    });
   }
 
   /* ---------- follows ---------- */
