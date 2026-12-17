@@ -1806,7 +1806,9 @@
       else if (round && round.authorName) winnerLine = 'Winner: ' + round.authorName + '.';
       else if (entered) winnerLine = 'Your entry is in. The crown lands tonight.';
       if (sub) sub.textContent = winnerLine;
-      setCta('See the Arena', '/missions.html', false);
+      const winnerKnown = !!(round && (round.winnerUid || round.authorName || round.winnerEntryId));
+      if (winnerKnown && tonight && tonight.roundId) setCta("See tonight's winner", '/arena-winner.html?round=' + encodeURIComponent(tonight.roundId), false);
+      else setCta('See the Arena', '/missions.html', false);
       if (clock) clock.innerHTML = 'Winner named <b>' + escHtml(winnerT) + '</b>';
       if (round && round.winnerEntryId && window.db && !(entered && entry.imgUrl)) {
         try {
@@ -1820,15 +1822,15 @@
     } else if (phase === 'voting') {
       if (live) { live.textContent = entered ? "You're in · Voting open" : 'Tonight · Voting open'; live.classList.toggle('quiet', entered); }
       if (sub) sub.textContent = entered ? 'Your photo is in the blind vote.' : brief;
-      setCta('Vote tonight', '/missions.html', !entered);
+      setCta('Vote now', '/missions.html', true);
       if (clock) clock.innerHTML = 'Voting closes <b>' + escHtml(winnerT) + '</b> · winner <b>' + escHtml(winnerT) + '</b>';
     } else if (entered) {
       if (live) { live.textContent = "You're in · Tonight"; live.classList.add('quiet'); }
-      setCta('Entered — voting opens ' + voteT, '/missions.html', false);
+      setCta("You're in — voting opens " + voteT.replace(':00 ', ' '), '/missions.html', true);
       if (clock) clock.innerHTML = 'Voting opens <b>' + escHtml(voteT) + '</b> · winner <b>' + escHtml(winnerT) + '</b>';
     } else {
       if (live) { live.textContent = 'Tonight · Entries open'; live.classList.remove('quiet'); }
-      setCta('Enter tonight — free', enterUrl, true);
+      setCta('Enter tonight', enterUrl, true);
       if (clock) clock.innerHTML = 'Closes <b>' + escHtml(closeT) + '</b> · winner <b>' + escHtml(winnerT) + '</b>';
     }
     updateLightLine();
