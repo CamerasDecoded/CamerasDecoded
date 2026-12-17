@@ -65,6 +65,7 @@
       { id: 'snapshots',label: 'Snapshots',     icon: 'fa-camera',           href: '/snapshot-library.html' },
       { id: 'free',     label: 'Free',          icon: 'fa-gift',             href: '/free.html' },
       { id: 'leaderboard', label: 'Leaderboard', icon: 'fa-trophy',           href: '/leaderboard.html' },
+      { id: 'clubs',    label: 'Clubs & Crews', icon: 'fa-users',            href: '/groups.html' },
       { id: 'crew',     label: 'Decoders Crew', icon: 'fa-users',            href: '/decoders-crew.html' },
       { id: 'podcast',  label: 'Podcast',       icon: 'fa-podcast',          href: '/podcast.html' },
     ]}

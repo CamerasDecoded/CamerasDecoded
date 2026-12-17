@@ -6,7 +6,7 @@
   <title>Admin Dashboard — Cameras Decoded</title>
 
   <!-- ===== MASTER LOADER (injects header HTML + bottom nav container, loads shared CSS & bottom-nav.js) ===== -->
-  <script src="/scripts/master-loader.js?v=20261216a"></script>
+  <script src="/scripts/master-loader.js?v=20261217a"></script>
 
   <!-- ===== FIREBASE SDKs ===== -->
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
@@ -15,6 +15,7 @@
 
   <!-- ===== FIREBASE INIT ===== -->
   <script src="/scripts/firebase-init.js"></script>
+  <script src="/scripts/group-branding.js?v=20261217d"></script>
 
   <!-- ===== SHARED COMPONENT SCRIPTS (header logic, sidebar injection & toggle) ===== -->
   <script src="/header.js?v=20261109a"></script>
@@ -1559,7 +1560,7 @@
        in the same users-doc update (the approve action uses it to mark
        the application approved in the same write). Throws plain Errors;
        callers toast them. */
-    async function ptCreateTenant(ownerUid, company, tier, mode, billing, extraUserPatch) {
+    async function ptCreateTenant(ownerUid, company, tier, mode, billing, extraUserPatch, sampleBranding) {
         var ownerSnap = await db.collection('users').doc(ownerUid).get();
         if (!ownerSnap.exists) {
           throw new Error('No account with that UID. The partner owner signs up first (partner-signup), then you create the tenant.');
@@ -1572,11 +1573,16 @@
         }
         var t = PT_TIERS[tier] || PT_TIERS.signal;
         var joinCode = ptGenJoinCode();
-        var branding = {
-          name: company, tagline: '', logoUrl: '',
-          colors: { primary: '#8deb00', accent: '#8deb00', background: '#08080a', nameText: '' },
-          town: ''
-        };
+        /* Stage 3: branding carried from the sample editor through
+           the application lands on the tenant, the join-code mirror,
+           and the group doc (so a shared room paints signed-out).
+           No sample = the plain defaults. Logo/banner files are
+           uploaded by the partner after approval. */
+        var branding = window.CDGroupBranding
+          ? window.CDGroupBranding.brandingFromSample(sampleBranding, company)
+          : { name: company, tagline: '', town: '', audience: 'both',
+              font: 'signal', preset: '', logoUrl: '', bannerUrl: '',
+              colors: { primary: '#8deb00', accent: '#8deb00', background: '#08080a', nameText: '#ffffff' } };
         var groupRef = db.collection('groups').doc();
         var ownerName = ownerData.displayName || ownerData.username || company;
         var batch = db.batch();
@@ -1602,6 +1608,8 @@
         });
         batch.set(db.collection('partnerJoinCodes').doc(joinCode), {
           partnerId: partnerId,
+          groupId: groupRef.id,
+          mode: mode,
           createdAt: firebase.firestore.FieldValue.serverTimestamp(),
           branding: branding,
           seatPool: t.seatPool,
@@ -1610,13 +1618,17 @@
         });
         batch.set(groupRef, {
           name: company,
-          description: company + ' on Cameras Decoded.',
+          description: branding.tagline || (company + ' on Cameras Decoded.'),
           type: 'cohort',
           ownerUid: ownerUid,
           ownerName: ownerName,
           memberCount: 1,
-          visibility: mode === 'private' ? 'private' : 'public',
+          mode: mode,
+          visibility: mode === 'shared' ? 'public' : 'private',
           partnerId: partnerId,
+          branding: branding,
+          town: branding.town || '',
+          audience: branding.audience || 'both',
           createdAt: firebase.firestore.FieldValue.serverTimestamp()
         });
         batch.set(groupRef.collection('members').doc(ownerUid), {
@@ -1727,7 +1739,12 @@
           (app.companyName || u.companyName || '—') + ' · ' + paTierLabel(app.requestedTier);
         var meta = item.querySelectorAll('.pro-req-meta span');
         meta[0].textContent = 'Applicant: ' + (u.displayName || u.username || u.email || d.id);
-        meta[1].textContent = 'Billing: ' + (app.billingInterval || 'monthly');
+        var sb = app.sampleBranding || null;
+        meta[1].textContent = 'Billing: ' + (app.billingInterval || 'monthly') +
+          (sb ? ' · ' + (sb.room === 'private' ? 'Private cohort' : 'Shared network') +
+            (sb.town ? ' · ' + sb.town : '') +
+            ((sb.hasLogo || sb.hasBanner) ? ' · logo/banner to upload after approval' : '')
+          : ' · no sample look');
         meta[2].textContent = when;
         var approveBtn = item.querySelector('.btn-approve');
         var declineBtn = item.querySelector('.btn-decline');
@@ -1758,11 +1775,14 @@
         if (ownedId) {
           throw new Error('A tenant record already exists for this partner (' + ownedId + '). Nothing created.');
         }
-        var result = await ptCreateTenant(uid, company, tier, 'shared', billing, {
+        var sample = (window.CDGroupBranding && app.sampleBranding)
+          ? window.CDGroupBranding.normalizeSample(app.sampleBranding) : null;
+        var mode = sample && sample.room === 'private' ? 'private' : 'shared';
+        var result = await ptCreateTenant(uid, company, tier, mode, billing, {
           'partnerApplication.status': 'approved',
           'partnerApplication.approvedAt': firebase.firestore.FieldValue.serverTimestamp(),
           'partnerApplication.approvedBy': currentUser ? currentUser.uid : null
-        });
+        }, sample);
         loadPartnerTenants();
         cdToast('Application approved · partner tenant created: ' + result.partnerId + ' · join code ' + result.joinCode, 'success');
       } catch (e) {
