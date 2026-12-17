@@ -753,6 +753,12 @@
 
     /* Booking info card (own view) + public booking display */
     .biz-note { font-size: 13px; color: var(--text-muted); margin: 0 0 14px; line-height: 1.5; }
+    /* Own Book section status: flat divider row, green only when live. */
+    .own-book-status { padding: 2px 0 14px; border-bottom: 1px solid var(--border-dim); }
+    .own-book-state { font-family: var(--mono); font-size: 12px; letter-spacing: 2px; text-transform: uppercase; color: var(--text-muted); margin: 0 0 6px; }
+    .own-book-state.live { color: var(--green); }
+    .own-book-status p { font-size: 14px; color: var(--text-muted); line-height: 1.55; margin: 0; }
+    .own-book-status .pp-book-links { margin-top: 10px; }
     .pp-book-line { font-size: 15px; font-weight: 600; margin: 0 0 2px; }
     .pp-book-sub { font-size: 13px; color: var(--text-muted); margin: 0 0 12px; }
     .pp-book-links { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
@@ -1874,6 +1880,11 @@
         <button type="button" class="pp-tab" data-tab="posts" role="tab">Posts</button>
         <button type="button" class="pp-tab" data-tab="awards" role="tab">Awards</button>
         <button type="button" class="pp-tab" data-tab="duels" role="tab">Duels</button>
+        <!-- Book tab (own view): ALWAYS shown. Booking is the operator's
+             business home — link, packages, setup state — whether or
+             not booking exists yet. Only the PUBLIC Book tab is
+             conditional, so clients never see an empty door. -->
+        <button type="button" class="pp-tab" data-tab="book" role="tab">Book</button>
         <button type="button" class="pp-tab" data-tab="about" role="tab">About</button>
       </div>
 
@@ -2010,6 +2021,21 @@
       <!-- Own Duels tab: the showcase (record + honors) renders into the
            mount; ppShowTab appends the duelsCard after it. -->
       <div id="ppTabDuels" hidden><div id="ppDuelsShowcaseOwn"></div></div>
+      <!-- Own Book panel: status/preview first, then the booking-info
+           and sessions editor cards move in here (ppShowTab). This is
+           booking's home on the operator's own profile. -->
+      <div id="ppTabBook" hidden>
+        <div class="card" id="ownBookCard">
+          <div class="card-header">
+            <img src="/custom-site-titles/book.png?v=20261217a" alt="Book" onerror="this.style.display='none';this.nextElementSibling.hidden=false;" />
+            <span class="title-fallback" hidden>Book</span>
+          </div>
+          <div class="own-book-status" id="ownBookStatus">
+            <p class="own-book-state">Booking</p>
+            <p>Loading your booking setup…</p>
+          </div>
+        </div>
+      </div>
       <div id="ppTabAbout" hidden></div>
       <div id="ppTabPosts" hidden>
         <div class="card" id="postsCard">
@@ -3472,15 +3498,16 @@ var _pfProCache = null;
     // listeners travel with them — moving a node never unbinds it).
     // Portfolio shows everything; the other tabs show their section.
     var PP_TAB_CARDS = {
-      portfolio: ['portfolioCard', 'selectedWorkCard', 'duelsCard', 'statsCard', 'badgeCard', 'bookingCard', 'sessionsCard'],
+      portfolio: ['portfolioCard', 'selectedWorkCard', 'duelsCard', 'statsCard', 'badgeCard'],
       posts: ['postsCard'],
       awards: ['badgeCard'],
       duels: ['duelsCard'],
-      about: ['statsCard', 'bookingCard', 'sessionsCard']
+      book: ['bookingCard', 'sessionsCard'],
+      about: ['statsCard']
     };
     function ppShowTab(name) {
       _ppActiveTab = name;
-      var panels = { portfolio: 'ppTabPortfolio', posts: 'ppTabPosts', awards: 'ppTabAwards', duels: 'ppTabDuels', about: 'ppTabAbout' };
+      var panels = { portfolio: 'ppTabPortfolio', posts: 'ppTabPosts', awards: 'ppTabAwards', duels: 'ppTabDuels', book: 'ppTabBook', about: 'ppTabAbout' };
       Object.keys(panels).forEach(function (k) {
         var p = document.getElementById(panels[k]);
         if (p) p.hidden = (k !== name);
@@ -3499,6 +3526,42 @@ var _pfProCache = null;
       // The Duels tab opens with the showcase (record + honors) above the
       // card; it renders from the same cache the card loads.
       if (name === 'duels') ppRenderOwnDuelsShowcase();
+      if (name === 'book') ppRenderOwnBookStatus();
+    }
+    /* Own Book status: setup state + what clients see. Reads the same
+       loaded booking data as the editor cards (bizLoaded / sessList);
+       re-rendered whenever either card re-renders, so saving a link
+       or package flips this state without a reload. */
+    function ppRenderOwnBookStatus() {
+      var el = document.getElementById('ownBookStatus');
+      if (!el) return;
+      var biz = (typeof bizLoaded !== 'undefined') ? bizLoaded : null;
+      var sess = (typeof sessList !== 'undefined') ? sessList : null;
+      var failed = (typeof bizLoadFailed !== 'undefined' && bizLoadFailed) ||
+                   (typeof sessLoadFailed !== 'undefined' && sessLoadFailed);
+      if (biz === null && sess === null && !failed) {
+        el.innerHTML = '<p class="own-book-state">Booking</p><p>Loading your booking setup\u2026</p>';
+        return;
+      }
+      if (failed && biz === null && sess === null) {
+        el.innerHTML = '<p class="own-book-state">Booking</p><p>Your booking setup couldn\u2019t be loaded. Use Try again below \u2014 anything already saved is untouched.</p>';
+        return;
+      }
+      var link = (biz && biz.bookingLink) || '';
+      var pkgs = sess || [];
+      var hasBooking = !!(link || pkgs.length);
+      if (!hasBooking) {
+        el.innerHTML = '<p class="own-book-state">Set up booking</p>' +
+          '<p>Clients can\u2019t book you yet. Add your booking link below, or add a session package \u2014 either one turns on the Book tab and Book a shoot button on your public profile. Until then, clients see no booking door at all.</p>';
+        return;
+      }
+      var bits = [];
+      if (link) bits.push('booking link live');
+      if (pkgs.length) bits.push(pkgs.length + (pkgs.length === 1 ? ' session package' : ' session packages'));
+      var uid = (typeof currentUser !== 'undefined' && currentUser) ? currentUser.uid : '';
+      el.innerHTML = '<p class="own-book-state live">Booking live</p>' +
+        '<p>' + ppEsc(bits.join(' \u00b7 ')) + '. Clients see the Book tab and Book a shoot on your public profile.</p>' +
+        (uid ? '<div class="pp-book-links"><a href="profile.html?u=' + encodeURIComponent(uid) + '&as=public&tab=book">Preview what clients see</a></div>' : '');
     }
     function ppShowTabPublic(name) {
       _ppActivePublicTab = name;
@@ -3663,7 +3726,7 @@ var _pfProCache = null;
     }
 
     // Own-view tools: View as public opens the public view; Edit booking
-    // info opens the About tab and scrolls. (Share lives on the banner
+    // info opens the Book tab and scrolls. (Share lives on the banner
     // cover icon — there is no second share button.)
     function setupOwnCta() {
       var viewPublic = document.getElementById('ownViewPublic');
@@ -3672,8 +3735,8 @@ var _pfProCache = null;
       if (editBooking && !editBooking.dataset.ppBound) {
         editBooking.dataset.ppBound = '1';
         editBooking.addEventListener('click', function () {
-          ppShowTab('about');
-          var bc = document.getElementById('bookingCard');
+          ppShowTab('book');
+          var bc = document.getElementById('ownBookCard');
           if (bc) bc.scrollIntoView({ behavior: 'smooth', block: 'start' });
         });
       }
@@ -4338,6 +4401,7 @@ var _pfProCache = null;
       return html;
     }
     function bizRenderRows() {
+      ppRenderOwnBookStatus();
       var loading = document.getElementById('bizLoading');
       var fail = document.getElementById('bizLoadFail');
       var rows = document.getElementById('bizRows');
@@ -4725,6 +4789,7 @@ var _pfProCache = null;
       return html;
     }
     function sessRenderRows() {
+      ppRenderOwnBookStatus();
       var loading = document.getElementById('sessLoading');
       var fail = document.getElementById('sessLoadFail');
       var rows = document.getElementById('sessRows');
