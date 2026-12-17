@@ -39,8 +39,13 @@
   else if (path.indexOf('field-manual') !== -1) PAGE = 'lesson';
   else if (path.indexOf('missions') !== -1 || path.indexOf('arena') !== -1) PAGE = 'arena';
 
-  // Dashboard gets persistent companion; other pages get transient
-  var PERSISTENT = (PAGE === 'dashboard');
+  // Dashboard gets persistent companion on desktop only. On phones the
+  // fixed 88px rig sits on top of scrolling rows (owner screenshot
+  // 2026-12-17: globe over Contracts meta, sleep Z at the edge), so
+  // mobile dashboard is transient like every other page: she appears
+  // for greetings/celebrations, then exits.
+  var PERSISTENT = (PAGE === 'dashboard') &&
+    !(window.matchMedia && window.matchMedia('(max-width: 899px)').matches);
 
   /* ============ MEMORY (localStorage) ============ */
   var mem = {
