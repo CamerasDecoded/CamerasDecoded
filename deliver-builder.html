@@ -195,6 +195,30 @@
   .req-lab { display: inline-block; margin: 6px 0 0 16px; padding: 0; background: none; border: none; cursor: pointer; font-family: var(--mono); font-size: 11px; color: var(--green); }
   .req-lab:active { transform: scale(.97); }
 
+  /* Client picks: badge is the count of kind:'favorite' annotations
+     on that gallery. Green matches the heart treatment on the
+     client view. Same row/panel pattern as edit requests. */
+  .pick-badge {
+    display: inline-flex; align-items: center; gap: 6px; margin: 8px 0 0 8px; white-space: nowrap;
+    background: var(--green-dim); color: var(--green); border: 1px solid rgba(141,235,0,.35);
+    font-family: var(--mono); font-size: 11px; letter-spacing: .04em;
+    border-radius: 100px; padding: 5px 11px; cursor: pointer;
+  }
+  .pick-badge:first-of-type { margin-left: 0; }
+  .pick-badge:active { transform: scale(.97); }
+  .pick-panel-title { color: var(--green); }
+  .pick-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; padding: 6px 0 2px; }
+  .pick { min-width: 0; }
+  .pick-thumb { position: relative; aspect-ratio: 1; border-radius: 10px; overflow: hidden; border: 1px solid var(--border-dim); background: var(--card2); }
+  .pick-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .pick-heart {
+    position: absolute; top: 6px; right: 6px; width: 24px; height: 24px; border-radius: 50%;
+    background: rgba(4,4,6,.72); color: var(--green); font-size: 11px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .pick-meta { font-family: var(--mono); font-size: 11px; color: var(--text-faint); margin-top: 5px; }
+  @media (min-width: 641px) { .pick-grid { grid-template-columns: repeat(4, 1fr); } }
+
   /* Pro gate */
   .progate { text-align: center; padding: 60px 24px; }
   .progate .pg-ic {
@@ -212,6 +236,44 @@
     opacity: 0; pointer-events: none; transition: opacity .25s; z-index: 99; max-width: 90vw; text-align: center;
   }
   .toast.show { opacity: 1; }
+
+  /* Flat mobile (standing rule, 2026-11-22; owner correction
+     2026-12-16 on the picks screenshot): at phone widths the
+     sections are not cards — transparent, no border box, no
+     radius, no shadow, divider rows only, full-width space.
+     Desktop keeps the cards. Controls (inputs, buttons, the
+     upload target) keep their own affordance. */
+  @media (max-width: 640px) {
+    .wrap { padding: 0 16px; }
+    .card, .share-page-card {
+      background: transparent; border: none;
+      border-bottom: 1px solid var(--border-dim);
+      border-radius: 0; box-shadow: none;
+      padding: 20px 0; margin-bottom: 0;
+    }
+    #builderUI .card:last-child { border-bottom: none; }
+    .share-page-card { flex-direction: column; align-items: stretch; }
+    .share-page-card .btn { align-self: flex-start; }
+    .sharebox {
+      background: transparent; border: none;
+      border-top: 1px solid var(--border-dim);
+      border-radius: 0; padding: 14px 0 0;
+    }
+    .dropzone { border-width: 1px; border-radius: 0; padding: 28px 12px; }
+    .thumb, .gal .g-thumb, .req-thumb, .pick-thumb { border: none; border-radius: 6px; }
+    .gal { align-items: flex-start; padding: 14px 0; flex-wrap: wrap; }
+    .gal .g-info { flex: 1 1 calc(100% - 64px); }
+    .gal .g-actions { margin-left: auto; }
+    .icon-btn { background: transparent; border: none; border-radius: 0; }
+    .icon-btn.showcased { background: transparent; box-shadow: none; }
+    .req-badge, .pick-badge {
+      background: transparent; border: none; border-radius: 0;
+      padding: 6px 0; margin-right: 16px;
+    }
+    .pick-badge { margin-left: 0; }
+    .req-panel { margin-top: 0; padding-top: 16px; }
+    .req-close { border: none; }
+  }
 </style>
 </head>
 <body>
@@ -293,6 +355,13 @@
           <button class="req-close" id="reqPanelClose" type="button" aria-label="Close requests">&times;</button>
         </div>
         <div id="reqList"></div>
+      </div>
+      <div id="pickPanel" class="req-panel hidden">
+        <div class="req-panel-head">
+          <div class="req-panel-title pick-panel-title" id="pickPanelTitle">Client picks</div>
+          <button class="req-close" id="pickPanelClose" type="button" aria-label="Close picks">&times;</button>
+        </div>
+        <div id="pickList"></div>
       </div>
     </div>
   </div>
@@ -683,22 +752,39 @@ async function toggleShowcase(uid, gid, title, on) {
    requests stop badging. One read per gallery: resolved == false is
    a single-field filter (no composite index needed); kind is
    checked in JS — per-gallery annotation counts are small. */
-var REQ = { counts: {}, galleries: {}, openGid: null };
+var REQ = { counts: {}, pickCounts: {}, galleries: {}, openGid: null, openPickGid: null };
 
-async function fetchOpenRequests(uid, gid) {
+/* One read per gallery serves both badges: unresolved annotations,
+   kind checked in JS. Edit requests badge amber; client picks
+   (kind:'favorite', mirrored to this private queue by the client
+   view) badge green. Picks dedupe by photo — one heart per photo
+   is the client's intent, however many docs name it. */
+async function fetchGalleryActivity(uid, gid) {
   var snap = await window.db.collection('users').doc(uid).collection('galleries').doc(gid)
     .collection('annotations').where('resolved', '==', false).limit(200).get();
-  var reqs = [];
+  var reqs = [], picksByPhoto = {};
   snap.forEach(function (doc) {
     var d = doc.data() || {};
     if (d.kind === 'edit') reqs.push({ id: doc.id, data: d });
+    if (d.kind === 'favorite' && typeof d.photoIndex === 'number') {
+      var prev = picksByPhoto[d.photoIndex];
+      var t = d.createdAt && d.createdAt.toMillis ? d.createdAt.toMillis() : 0;
+      var pt = prev && prev.data.createdAt && prev.data.createdAt.toMillis ? prev.data.createdAt.toMillis() : 0;
+      if (!prev || t >= pt) picksByPhoto[d.photoIndex] = { id: doc.id, data: d };
+    }
   });
   reqs.sort(function (a, b) {
     var ta = a.data.createdAt && a.data.createdAt.toMillis ? a.data.createdAt.toMillis() : 0;
     var tb = b.data.createdAt && b.data.createdAt.toMillis ? b.data.createdAt.toMillis() : 0;
     return ta - tb;
   });
-  return reqs;
+  var picks = Object.keys(picksByPhoto).map(function (k) { return picksByPhoto[k]; });
+  picks.sort(function (a, b) { return a.data.photoIndex - b.data.photoIndex; });
+  return { reqs: reqs, picks: picks };
+}
+
+async function fetchOpenRequests(uid, gid) {
+  return (await fetchGalleryActivity(uid, gid)).reqs;
 }
 
 async function openRequestList(uid, gid) {
@@ -788,13 +874,83 @@ $('reqPanelClose').addEventListener('click', function () {
   REQ.openGid = null;
 });
 
+/* ---------- Client picks: the operator view of favorites ----------
+   The client view promises "your photographer sees your picks";
+   this panel is where that promise lands. Operator session only —
+   reads the private gallery queue the favorites mirror into. */
+async function openPickList(uid, gid) {
+  if (!window.db) return;
+  var g = REQ.galleries[gid] || {};
+  REQ.openPickGid = gid;
+  $('pickPanelTitle').textContent = 'Client picks \u2014 ' + (g.title || 'Gallery');
+  var box = $('pickList');
+  box.innerHTML = '<div class="empty-note">Loading client picks\u2026</div>';
+  $('pickPanel').classList.remove('hidden');
+  try {
+    var picks = (await fetchGalleryActivity(uid, gid)).picks;
+    REQ.pickCounts[gid] = picks.length;
+    if (!picks.length) {
+      box.innerHTML = '<div class="empty-note">No client picks for this gallery yet. When your client taps the heart on a photo, it appears here.</div>';
+      return;
+    }
+    box.innerHTML = '';
+    var grid = document.createElement('div');
+    grid.className = 'pick-grid';
+    picks.forEach(function (r) {
+      var d = r.data;
+      var cell = document.createElement('div');
+      cell.className = 'pick';
+      var th = document.createElement('div');
+      th.className = 'pick-thumb';
+      var src = (g.images || [])[d.photoIndex] || '';
+      var img = document.createElement('img');
+      img.src = /\/video\/upload\//.test(src) ? videoPoster(src) : src;
+      img.alt = 'Photo ' + (d.photoIndex + 1); img.loading = 'lazy';
+      th.appendChild(img);
+      var heart = document.createElement('span');
+      heart.className = 'pick-heart';
+      heart.innerHTML = '<i class="fas fa-heart"></i>';
+      th.appendChild(heart);
+      var meta = document.createElement('div');
+      meta.className = 'pick-meta';
+      meta.textContent = 'Photo ' + (d.photoIndex + 1);
+      cell.appendChild(th); cell.appendChild(meta);
+      grid.appendChild(cell);
+    });
+    box.appendChild(grid);
+    var link = 'https://camerasdecoded.com/deliver-view.html?u=' + uid + '&g=' + gid + '&t=' + (g.token || '');
+    var open = document.createElement('a');
+    open.className = 'req-open';
+    open.href = link; open.target = '_blank'; open.rel = 'noopener';
+    open.textContent = 'Open gallery';
+    box.appendChild(open);
+  } catch (e) {
+    console.warn('Pick list failed:', e);
+    box.innerHTML = '<div class="empty-note">Could not load the client picks for this gallery. Check your connection and open this panel again.</div>';
+  }
+}
+
+/* Bell items link here as deliver-builder.html?picks={gid}. */
+function maybeOpenPicks(uid) {
+  if (REQ.openPickGid) return;
+  try {
+    var want = new URLSearchParams(window.location.search).get('picks');
+    if (want && REQ.galleries[want]) openPickList(uid, want);
+  } catch (e) {}
+}
+$('pickPanelClose').addEventListener('click', function () {
+  $('pickPanel').classList.add('hidden');
+  REQ.openPickGid = null;
+});
+
 /* ---------- My galleries ---------- */
 async function loadGalleries() {
   var box = $('galList');
   if (!window.db || !window.auth || !window.auth.currentUser) return;
   var uid = window.auth.currentUser.uid;
-  REQ.galleries = {}; REQ.counts = {}; REQ.openGid = null;
+  REQ.galleries = {}; REQ.counts = {}; REQ.pickCounts = {}; REQ.openGid = null; REQ.openPickGid = null;
   $('reqPanel').classList.add('hidden');
+  $('pickPanel').classList.add('hidden');
   try {
     var snap = await window.db.collection('users').doc(uid).collection('galleries')
       .orderBy('createdAt', 'desc').limit(30).get();
@@ -871,19 +1027,30 @@ async function loadGalleries() {
       row.appendChild(th); row.appendChild(info); row.appendChild(acts);
       box.appendChild(row);
 
-      // Open-request badge for this gallery (live count, see REQ block)
-      countJobs.push(fetchOpenRequests(uid, doc.id).then(function (reqs) {
-        REQ.counts[doc.id] = reqs.length;
-        if (!reqs.length) return;
-        var b = document.createElement('button');
-        b.type = 'button'; b.className = 'req-badge';
-        b.textContent = reqs.length + (reqs.length === 1 ? ' edit request' : ' edit requests');
-        b.onclick = function () { openRequestList(uid, doc.id); };
-        info.appendChild(b);
+      // Open-request + client-picks badges (live counts, one read)
+      countJobs.push(fetchGalleryActivity(uid, doc.id).then(function (act) {
+        REQ.counts[doc.id] = act.reqs.length;
+        REQ.pickCounts[doc.id] = act.picks.length;
+        if (act.reqs.length) {
+          var b = document.createElement('button');
+          b.type = 'button'; b.className = 'req-badge';
+          b.textContent = act.reqs.length + (act.reqs.length === 1 ? ' edit request' : ' edit requests');
+          b.onclick = function () { openRequestList(uid, doc.id); };
+          info.appendChild(b);
+        }
+        if (act.picks.length) {
+          var pb = document.createElement('button');
+          pb.type = 'button'; pb.className = 'pick-badge';
+          pb.innerHTML = '<i class="fas fa-heart"></i>' +
+            act.picks.length + (act.picks.length === 1 ? ' client pick' : ' client picks');
+          pb.onclick = function () { openPickList(uid, doc.id); };
+          info.appendChild(pb);
+        }
       }).catch(function () {}));
     });
     await Promise.all(countJobs);
     maybeOpenRequests(uid);
+    maybeOpenPicks(uid);
   } catch (e) {
     console.warn('Galleries load failed:', e);
   }

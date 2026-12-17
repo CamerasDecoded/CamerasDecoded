@@ -232,15 +232,18 @@
     return out;
   }
 
-  /* Edit requests (Stage 4): open client edit requests on the
-     operator's own galleries — computed on load like the rest of the
-     smart layer, never written to the inbox. One item per open
-     request, id keyed by annotation id, so the feed's dedupe keeps
-     exactly one copy and repeat sessions never stack duplicates.
-     Clients are unauthenticated, so this runs in the operator's own
-     session; the builder badge is the live truth, this is courtesy.
+  /* Edit requests (Stage 4) + client picks: open client edit
+     requests and favorites on the operator's own galleries —
+     computed on load like the rest of the smart layer, never
+     written to the inbox. One item per open request, id keyed by
+     annotation id; one item per gallery with picks, id keyed by
+     gallery, so the feed's dedupe keeps exactly one copy and
+     repeat sessions never stack duplicates. Clients are
+     unauthenticated, so this runs in the operator's own session;
+     the builder badges are the live truth, this is courtesy.
      Reads mirror the builder: resolved == false is a single-field
-     filter (no composite index), kind is checked in JS. */
+     filter (no composite index), kind is checked in JS. Picks ride
+     the same read — no extra queries. */
   async function computeEditRequests(db) {
     var out = [];
     try {
@@ -252,15 +255,20 @@
         try {
           var asnap = await db.collection('users').doc(uid).collection('galleries').doc(g.id)
             .collection('annotations').where('resolved', '==', false).limit(200).get();
-          var reqs = [];
+          var reqs = [], pickPhotos = {}, latestPickAt = 0;
           asnap.forEach(function (adoc) {
             var a = adoc.data() || {};
             if (a.kind === 'edit') reqs.push({ id: adoc.id, data: a });
+            if (a.kind === 'favorite' && typeof a.photoIndex === 'number') {
+              pickPhotos[a.photoIndex] = true;
+              var t = tsMillis(a.createdAt);
+              if (t > latestPickAt) latestPickAt = t;
+            }
           });
           reqs.sort(function (a, b) {
             return tsMillis(a.data.createdAt) - tsMillis(b.data.createdAt);
           });
-          return reqs.map(function (r) {
+          var items = reqs.map(function (r) {
             return {
               id: 'editreq-' + r.id,
               title: 'Edit requested',
@@ -269,6 +277,18 @@
               at: tsMillis(r.data.createdAt) || nowMs(), kind: 'smart'
             };
           });
+          var pickCount = Object.keys(pickPhotos).length;
+          if (pickCount) {
+            items.push({
+              id: 'picks-' + g.id,
+              title: 'Client picks',
+              body: (g.data.title || 'Gallery') + ' \u2014 ' + pickCount +
+                (pickCount === 1 ? ' favorite picked' : ' favorites picked'),
+              href: '/deliver-builder.html?picks=' + g.id,
+              at: latestPickAt || nowMs(), kind: 'smart'
+            });
+          }
+          return items;
         } catch (e) { return []; }
       }));
       per.forEach(function (arr) {
