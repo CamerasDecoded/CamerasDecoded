@@ -760,6 +760,7 @@
     /* Calendly channel: a Calendly booking link opens the scheduler inline
        on the profile instead of linking out. The widget is light, so the
        wrap carries a white card on the dark page. */
+    .pp-booktab-btn { display: inline-block; text-decoration: none; margin-top: 4px; }
     .pp-calendly { margin-top: 14px; border: 1px solid rgba(255,255,255,0.14); border-radius: 12px; overflow: hidden; background: #ffffff; }
     .pp-calendly .cal-loading, .pp-calendly .cal-fallback { padding: 18px; font-size: 13px; color: #444; text-align: center; }
     .pp-calendly .cal-fallback a { color: #0069ff; }
@@ -1683,6 +1684,10 @@
         <button type="button" class="pp-tab active" data-tab="portfolio" role="tab">Portfolio</button>
         <button type="button" class="pp-tab" data-tab="posts" role="tab">Posts</button>
         <button type="button" class="pp-tab" data-tab="duels" role="tab">Duels</button>
+        <!-- Book tab: shown by ppUpdateBookTab only when the operator
+             has booking set up (a booking link or session packages).
+             No booking, no tab — never an empty door. -->
+        <button type="button" class="pp-tab" data-tab="book" role="tab" id="ppTabBookBtn" hidden>Book</button>
         <button type="button" class="pp-tab" data-tab="about" role="tab">About</button>
       </div>
       <div id="ppTabPublicPortfolio">
@@ -1698,8 +1703,19 @@
       </div>
       <div id="ppTabPublicAbout" hidden>
         <div class="pp-card" id="ppBookingCard" style="display:none;margin-top:12px;">
-          <h3 style="font-family:var(--mono);font-size:11px;letter-spacing:2px;color:var(--text-faint);text-transform:uppercase;margin:0 0 8px;">Booking info</h3>
+          <h3 style="font-family:var(--mono);font-size:11px;letter-spacing:2px;color:var(--text-faint);text-transform:uppercase;margin:0 0 8px;">About</h3>
           <div id="ppBookingBody"></div>
+        </div>
+      </div>
+      <!-- Book panel: booking action + sessions. About stays the
+           story (craft, place, links); everything a client needs to
+           hire lives here. Filled by ppUpdateBookTab /
+           ppRenderSessions; the tab button stays hidden until
+           booking exists. -->
+      <div id="ppTabPublicBook" hidden>
+        <div class="pp-card" id="ppBookTabCard" style="margin-top:12px;">
+          <h3 style="font-family:var(--mono);font-size:11px;letter-spacing:2px;color:var(--text-faint);text-transform:uppercase;margin:0 0 8px;">Book a shoot</h3>
+          <div id="ppBookTabBody"></div>
         </div>
         <!-- Sessions: the operator's priced packages (filled by
              ppRenderSessions when packages exist). -->
@@ -3439,10 +3455,12 @@ var _pfProCache = null;
       var posts = document.getElementById('ppTabPublicPosts');
       var duels = document.getElementById('ppTabPublicDuels');
       var about = document.getElementById('ppTabPublicAbout');
+      var book = document.getElementById('ppTabPublicBook');
       if (port) port.hidden = (name !== 'portfolio');
       if (posts) posts.hidden = (name !== 'posts');
       if (duels) duels.hidden = (name !== 'duels');
       if (about) about.hidden = (name !== 'about');
+      if (book) book.hidden = (name !== 'book');
       document.querySelectorAll('#ppTabsPublic .pp-tab').forEach(function (b) {
         b.classList.toggle('active', b.getAttribute('data-tab') === name);
       });
@@ -3976,7 +3994,46 @@ var _pfProCache = null;
         catch (e) { wrap.innerHTML = fail; }
       });
     }
+    /* Book tab (public): exists only when booking is set up — a
+       booking link or at least one session package. The hero Book a
+       shoot button stays the loud action either way; this tab is
+       where the booking action and the packages live together, so
+       About can stay the story. No booking: tab button hidden,
+       layout exactly as before. */
+    function ppUpdateBookTab(info) {
+      var btn = document.getElementById('ppTabBookBtn');
+      var body = document.getElementById('ppBookTabBody');
+      if (!btn || !body) return;
+      var pkgs = ppSessClean(info && info.sessions);
+      var hasBooking = !!((info && info.bookingLink) || pkgs.length);
+      btn.hidden = !hasBooking;
+      if (!hasBooking) {
+        body.innerHTML = '';
+        if (_ppActivePublicTab === 'book') ppShowTabPublic('portfolio');
+        return;
+      }
+      var html = '';
+      if (info.availability === 'open') html += '<p class="pp-book-sub">Booking now</p>';
+      else if (info.availability === 'booked') html += '<p class="pp-book-sub">Currently booked</p>';
+      var calUrl = info.bookingLink ? ppIsCalendly(info.bookingLink) : '';
+      if (calUrl) {
+        html += '<button class="pp-btn pp-booktab-btn" type="button" data-booktab-cal="' + ppEsc(calUrl) + '">Book a shoot</button>';
+        html += '<div class="pp-calendly" hidden></div>';
+      } else if (info.bookingLink) {
+        html += '<a class="pp-btn pp-booktab-btn" href="' + ppEsc(ppNormUrl(info.bookingLink)) + '" target="_blank" rel="noopener">Book a shoot</a>';
+      } else {
+        html += '<p class="pp-book-sub">Pick a session below to book.</p>';
+      }
+      body.innerHTML = html;
+      body.querySelectorAll('[data-booktab-cal]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var wrap = b.parentElement ? b.parentElement.querySelector('.pp-calendly') : null;
+          ppToggleSessionCalendly(b, wrap, b.getAttribute('data-booktab-cal') || '', 'Book a shoot');
+        });
+      });
+    }
     function ppRenderBooking(info) {
+      ppUpdateBookTab(info);
       var card = document.getElementById('ppBookingCard');
       var body = document.getElementById('ppBookingBody');
       if (!card || !body) return;
@@ -4058,11 +4115,11 @@ var _pfProCache = null;
       var cal = ppIsCalendly(url);
       return cal ? { type: 'cal', url: cal } : { type: 'link', url: url };
     }
-    function ppToggleSessionCalendly(btn, wrap, url) {
+    function ppToggleSessionCalendly(btn, wrap, url, openLabel) {
       if (!wrap) return;
-      if (!wrap.hidden) { wrap.hidden = true; if (btn) btn.textContent = 'Book'; return; }
+      if (!wrap.hidden) { wrap.hidden = true; if (btn) btn.textContent = openLabel || 'Book'; return; }
       wrap.hidden = false;
-      if (btn) btn.textContent = 'Close';
+      if (btn) btn.textContent = openLabel ? 'Close booking' : 'Close';
       if (wrap.dataset.loaded) return;
       wrap.dataset.loaded = '1';
       wrap.innerHTML = '<p class="cal-loading">Loading booking calendar…</p>';
@@ -4082,6 +4139,7 @@ var _pfProCache = null;
       var card = document.getElementById('ppSessionsCard');
       var body = document.getElementById('ppSessionsBody');
       if (!card || !body) return;
+      ppUpdateBookTab(info);
       var pkgs = ppSessClean(info && info.sessions);
       if (!pkgs.length) { card.style.display = 'none'; body.innerHTML = ''; return; }
       var html = '';
