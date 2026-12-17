@@ -3035,6 +3035,15 @@
     var _pfPlaceholdersCleared = false; // mirrors users/{uid}.placeholdersCleared
     var _ppActiveTab = 'portfolio';
     var _ppActivePublicTab = 'portfolio';
+    /* Book deep link (?tab=book): book-intent links (the client
+       gallery's "Book your next session") land straight on the Book
+       tab — but only when booking exists, which is known once the
+       public profile renders (ppUpdateBookTab). No booking, absent,
+       or invalid param: Portfolio, exactly as before. A manual tab
+       tap before the data lands wins over the deep link. */
+    var _ppBookDeepLink = false;
+    try { _ppBookDeepLink = new URLSearchParams(location.search).get('tab') === 'book'; } catch (e) {}
+    var _ppPublicTabPicked = false;
     var _ppDuelsRecordResolved = false;
 
 var _pfProCache = null;
@@ -3475,7 +3484,7 @@ var _pfProCache = null;
         b.addEventListener('click', function () { ppShowTab(b.getAttribute('data-tab')); });
       });
       document.querySelectorAll('#ppTabsPublic .pp-tab').forEach(function (b) {
-        b.addEventListener('click', function () { ppShowTabPublic(b.getAttribute('data-tab')); });
+        b.addEventListener('click', function () { _ppPublicTabPicked = true; ppShowTabPublic(b.getAttribute('data-tab')); });
       });
       var moreOwn = document.getElementById('ppPostsMore');
       if (moreOwn) moreOwn.addEventListener('click', function () { ppLoadPosts('own', true); });
@@ -4031,6 +4040,13 @@ var _pfProCache = null;
           ppToggleSessionCalendly(b, wrap, b.getAttribute('data-booktab-cal') || '', 'Book a shoot');
         });
       });
+      /* Deep link: booking exists and the visitor has not already
+         picked a tab — open Book. One-shot, so later re-renders of
+         this tab never yank the visitor back. */
+      if (_ppBookDeepLink && !_ppPublicTabPicked) {
+        _ppBookDeepLink = false;
+        ppShowTabPublic('book');
+      }
     }
     function ppRenderBooking(info) {
       ppUpdateBookTab(info);
