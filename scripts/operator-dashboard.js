@@ -366,20 +366,23 @@
   function setGoalCrushed(on) {
     const panel = $('goalPanel');
     const note = $('goalNote');
-    if (!panel || !note) return;
-    if (on === panel.classList.contains('goal-crushed')) return;
+    if (!note) return;
+    if (panel) panel.classList.toggle('goal-crushed', !!on);
     const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (on) {
-      panel.classList.add('goal-crushed');
       if (!reduce && !crushStingDone()) {
         markCrushStingDone();
         whenVeilGone(playCrushSting);
       }
-      note.innerHTML = '<b>🔥 Goal crushed.</b> Take the streak into tomorrow.<br><button class="btn btn-primary btn-chase chasing-border" id="crushCta" type="button"><i class="fas fa-play" aria-hidden="true"></i> Keep the streak alive</button>';
-      const cta = $('crushCta');
-      if (cta) cta.addEventListener('click', () => openModal('drill'));
+      if (note.dataset.crushed !== '1') {
+        note.dataset.crushed = '1';
+        note.innerHTML = '<b>Goal crushed.</b> Take the streak into tomorrow. ' +
+          '<button class="btn btn-secondary cd-nudge-btn" id="crushCta" type="button">Keep the streak alive</button>';
+        const cta = $('crushCta');
+        if (cta) cta.addEventListener('click', () => openModal('drill'));
+      }
     } else {
-      panel.classList.remove('goal-crushed');
+      note.dataset.crushed = '';
       note.innerHTML = '<b id="xpRemaining"></b> to finish today';
     }
   }
@@ -426,16 +429,16 @@
   function setStreakNudge(streak, xpToday) {
     const card = $('streakCard');
     const nudge = $('streakNudge');
-    if (!card || !nudge) return;
+    if (!nudge) return;
     const state = streak > 0 && xpToday <= 0 ? 'risk' : (streak === 0 && xpToday <= 0 ? 'fresh' : 'ok');
-    if (card.dataset.nudge === state) return;
-    card.dataset.nudge = state;
-    card.classList.toggle('streak-risk', state === 'risk');
+    if (card) card.classList.toggle('streak-risk', state === 'risk');
+    if (nudge.dataset.nudge === state) return;
+    nudge.dataset.nudge = state;
     if (state === 'ok') { nudge.hidden = true; return; }
     const text = $('streakNudgeText');
     const label = $('streakNudgeCtaLabel');
     if (state === 'risk') {
-      if (text) text.innerHTML = '<b>⚠️ Streak at risk.</b> One drill saves it.';
+      if (text) text.innerHTML = '<b>Streak at risk.</b> One drill saves it.';
       if (label) label.textContent = 'Save my streak';
     } else {
       if (text) text.innerHTML = '<b>No streak yet.</b> One drill starts it.';
@@ -702,6 +705,14 @@
       }
     }
     set('ringGoal', `of ${xpGoal} XP`);
+    const big = $('todayXpBig');
+    if (big) {
+      if (!big.dataset.counted) { big.dataset.counted = '1'; animateCount(big, 0, xpToday, 900); }
+      else big.textContent = xpToday;
+    }
+    set('todayXpGoal', xpGoal);
+    const barFill = $('todayBarFill');
+    if (barFill) barFill.style.width = pct + '%';
     set('xpRemaining', `${Math.max(xpGoal - xpToday, 0)} XP`);
     setStreakNudge(streak, xpToday);
   }
@@ -808,6 +819,7 @@
   // must work even when the journey data is missing or the card is static.
   let heroSplitTries = 0;
   function ensureHeroSplit(){
+    if(!$('heroLessonDesc')) return;
     if(splitHeroDescLines()){ heroSplitTries = 0; return; }
     if(heroSplitTries++ < 40) setTimeout(ensureHeroSplit, 500); // card hidden until auth; retry ~20s
   }
@@ -830,52 +842,9 @@
   }
 
   function renderLearning() {
-    const l = vm.journey;
-    const card = $('continueLearning');
-    const empty = $('heroEmpty');
-    if (!card) return;
-
-    const inner = card.querySelector('.resume-copy');
-    const photo = card.querySelector('.resume-photo');
-    const hasNext = !!l.next && l.total > 0;
-
-    card.classList.add('chasing-border');
-
-    if (!hasNext) {
-      if (inner) inner.hidden = true;
-      if (photo) photo.hidden = true;
-      if (empty) {
-        empty.hidden = false;
-        if (!l.total) {
-          empty.innerHTML = '<i class="fas fa-compass" aria-hidden="true"></i><p>Your arena awaits. <a href="/missions.html">Explore Arena →</a></p>';
-        }
-      }
-      splitHeroDescLines();
-      return;
-    }
-
-    if (inner) inner.hidden = false;
-    if (photo) photo.hidden = false;
-    if (empty) empty.hidden = true;
-
-    const next = l.next;
-    const title = next.title || next.name || 'Next lesson';
-    const pct = l.total ? (l.completedCount / l.total) * 100 : 0;
-
-    const t = $('heroLessonTitleText'); if (t) t.textContent = title;
-    const ti = $('heroLessonTitleImg'); if (ti) ti.alt = title;
-    const d = $('heroLessonDesc'); if (d) d.textContent = 'Your next frame is waiting.';
-    const e = $('heroEstimate'); if (e) e.textContent = '~5 min left';
-    const b = $('heroBadge'); if (b) b.textContent = `MISSION ${String(l.completedCount + 1).padStart(2,'0')} · IN PROGRESS`;
-    const pl = $('heroProgressLabel'); if (pl) pl.textContent = `${l.completedCount} of ${l.total}`;
-    const bar = $('heroProgress'); if (bar) bar.setAttribute('aria-valuenow', Math.round(pct));
-    const fill = $('heroProgressFill'); if (fill) fill.style.width = pct + '%';
-
-    const cta = $('heroCta');
-    const ctaLabel = $('heroCtaLabel');
-    if (cta) cta.href = '/missions.html';
-    if (ctaLabel) ctaLabel.textContent = 'Continue mission';
-    splitHeroDescLines();
+    /* Revamp: the hero is tonight's Arena state (loadRevampHero);
+       learning progress lives in the Learn resume row. */
+    updateLearnResume();
   }
 
   /* ---- Today stack (Learn audit, 2026-10-14): one path across systems ---- */
@@ -946,112 +915,17 @@
     lesson: '<svg viewBox="0 0 24 24"><path d="M12 6c-1.8-1.5-4-2-8-2v14c4 0 6.2.5 8 2 1.8-1.5 4-2 8-2V4c-4 0-6.2.5-8 2z"/><path d="M12 6v14"/></svg>'
   };
   function renderToday(rows) {
-    const sec = $('todaySection'), box = $('todayRows');
-    if (!sec || !box) return;
-    if (!rows.length) { sec.hidden = true; return; }
-    const dEl = $('todayDate');
-    if (dEl) {
-      try {
-        const now = new Date();
-        dEl.textContent = now.toLocaleDateString('en-US', { timeZone: 'America/Chicago', weekday: 'long' }) +
-          ' · ' + now.toLocaleDateString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric' });
-      } catch (e) {}
-    }
-    const stackXp = rows.reduce((a, r) => a + (r.xp || 0), 0);
-    const stakes = $('todayStakes');
-    if (stakes) {
-      if (stackXp > 0 && $('todayBarGot')) {
-        const got = Math.max(0, (vm.stats && vm.stats.xpToday) || 0);
-        const goal = Math.max(1, (vm.stats && vm.stats.xpGoal) || 100);
-        $('todayStackXp').textContent = '+' + stackXp + ' XP';
-        $('todayCount').innerHTML = '<b>' + got + '</b> / ' + goal + ' today';
-        const gotPct = Math.min(100, (got / goal) * 100);
-        $('todayBarGot').style.width = gotPct + '%';
-        $('todayBarNext').style.width = Math.max(0, Math.min(100 - gotPct, (stackXp / goal) * 100)) + '%';
-        const cap = $('todayCap');
-        if (got >= goal) cap.textContent = 'Daily goal already cleared — the stack is all bonus.';
-        else if (got + stackXp >= goal) cap.innerHTML = 'Clear the stack and you <b>crush the daily goal</b>.';
-        else cap.innerHTML = 'Clear the stack and you close the day at <b>' + (got + stackXp) + ' XP</b>.';
-        stakes.hidden = false;
-      } else { stakes.hidden = true; }
-    }
-    const hero = rows[0], tiles = rows.slice(1, 3);
-    const xpTag = (r) => r.xp ? ' · <b>+' + r.xp + ' XP</b>' : '';
-    let html = '<a class="th-lesson" href="' + hero.href + '">';
-    if (hero.art) {
-      html += '<div class="th-art"><img src="' + hero.art + '" alt="" loading="lazy" onerror="this.parentNode.style.display=\'none\'">' +
-        (hero.chip ? '<span class="th-chip"><i></i>' + escHtml(hero.chip) + '</span>' : '') + '</div>';
-    }
-    html += '<div class="th-lesson-body">' +
-      (hero.art ? '' : '<div class="th-kicker">' + escHtml(hero.kicker) + '</div>') +
-      '<div class="th-lesson-title">' + escHtml(hero.title) + '</div>' +
-      '<p class="th-lesson-meta">' + escHtml(hero.sub) + xpTag(hero) + '</p>' +
-      '<span class="today-cta"><span>' + escHtml(hero.cta || 'Open') + '</span></span>' +
-      '</div></a>';
-    if (tiles.length) {
-      html += '<div class="th-tiles">' + tiles.map((r) =>
-        '<a class="th-tile" href="' + r.href + '">' +
-          '<div class="th-tile-top"><span class="th-ico">' + (TH_ICONS[r.kind] || TH_ICONS.skill) + '</span>' +
-          '<svg class="th-chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></div>' +
-          '<div class="th-tile-kicker">' + escHtml(r.kicker) + '</div>' +
-          '<div class="th-tile-title">' + escHtml(r.title) + '</div>' +
-          '<div class="th-tile-sub">' + escHtml(r.sub) + '</div>' +
-        '</a>').join('') + '</div>';
-    }
-    box.innerHTML = html;
-    sec.hidden = false;
+    /* Revamp: Today is the XP block; the stack's protocol pick
+       feeds the Learn Protocols row, the lesson pick is the
+       resume row (updateLearnResume). */
+    const proto = rows.find((r) => r.kind === 'protocol');
+    const line = $('protocolTodayLine');
+    if (line && proto) line.textContent = "Today: " + proto.title;
+    updateLearnResume();
   }
 
   function renderJourneyList() {
-    const list = $('journeyList');
-    const l = vm.journey;
-    if (!list) return;
-
-    if (!l.nodes.length) {
-      list.innerHTML = '<p class="empty-state">Your journey is being prepared.</p>';
-      return;
-    }
-
-    // Chapter art: fm-ch1.jpg .. fm-ch4.jpg
-    const artFor = (idx) => `/images/fm-chapters/fm-ch${idx + 1}.jpg?v=20261002b`;
-
-    const firstIncompleteIdx = l.nodes.findIndex((n) => !l.completed.includes(n.id));
-    const allDone = firstIncompleteIdx === -1;
-    const curIdx = allDone ? l.nodes.length - 1 : firstIncompleteIdx;
-    const cur = l.nodes[curIdx];
-
-    let eyebrow, sub, pct;
-    if (allDone) {
-      eyebrow = 'FIELD MANUAL · COMPLETE';
-      sub = 'All chapters complete — review anytime';
-      pct = 100;
-    } else if (firstIncompleteIdx === 0 && (cur.lessonsDone || 0) === 0) {
-      eyebrow = 'FIELD MANUAL · START';
-      sub = `Lesson 1 of ${cur.lessonsTotal || '?'}`;
-      pct = 0;
-    } else {
-      eyebrow = 'FIELD MANUAL · CONTINUE';
-      const done = cur.lessonsDone || 0, total = cur.lessonsTotal || 0;
-      sub = total ? `Lesson ${Math.min(done + 1, total)} of ${total}` : 'In progress';
-      pct = typeof cur.pct === 'number' ? Math.round(cur.pct * 100) : 0;
-    }
-
-    const others = l.nodes.length - 1;
-    const moreHtml = others > 0
-      ? `<a class="np-more" href="/field-manual.html">${others} more chapter${others === 1 ? '' : 's'} →</a>`
-      : '';
-
-    list.innerHTML =
-      `<a class="np-card" href="/field-manual.html" aria-label="Field Manual: ${cur.title || cur.name} — ${eyebrow}">` +
-        `<img class="np-bg" src="${artFor(curIdx)}" alt="" loading="lazy" onerror="this.style.display='none'">` +
-        `<div class="np-scrim"></div>` +
-        `<div class="np-inner">` +
-          `<div class="np-eyebrow"><img src="/custom-site-titles/field-manual.png?v=20261004a" alt="Field Manual" style="max-width:140px;width:auto;height:auto;display:block" onerror="this.style.display='none';this.nextElementSibling.style.display=''"><span style="display:none">${eyebrow}</span></div>` +
-          `<div class="np-title">${cur.title || cur.name || 'Chapter'}</div>` +
-          `<div class="np-sub">${sub}</div>` +
-          `<div class="np-bar"><i style="width:${pct}%"></i></div>` +
-        `</div>` +
-      `</a>` + moreHtml;
+    updateLearnResume();
   }
 
   // Challenge mark-complete flow: the button opens a modal instead of routing
@@ -1354,6 +1228,11 @@
     renderReferral();
     renderQuiz();
     pushNotificationsToHeader();
+    if (vm.user && vm.user.uid) {
+      loadRevampHero(vm.user.uid);
+      loadEarn(vm.user.uid);
+    }
+    armLightWatch();
   }
 
   const toast = $('toast');
@@ -1371,7 +1250,7 @@
   // Entrance choreography: panels rise in a staggered visual sequence once
   // the dashboard content is revealed. Uses the house ease; skipped entirely
   // under prefers-reduced-motion.
-  const ENTRANCE_ORDER = ['.hero-block','.goal-panel','.stats-strip','.drill-card','.journey-block','.activity-panel','.challenge-grid','.more-toggle','.workspace-heading','.collections-strip','.protocol-section','.referral-card','.quiz-card','.ambassador-card','.dashboard-footer'];
+  const ENTRANCE_ORDER = ['.cd-hero','.cd-sec','.cd-footer'];
   function prepEntrance() {
     ENTRANCE_ORDER.forEach(sel => { const el = document.querySelector(sel); if (el) el.classList.add('rise'); });
   }
@@ -1480,6 +1359,7 @@
     prepEntrance();
     $$('[data-open]').forEach(btn => btn.addEventListener('click', () => openModal(btn.dataset.open)));
     $('streakNudgeCta')?.addEventListener('click', () => openModal('drill'));
+    $('todayXpHow')?.addEventListener('click', () => openXpDetail());
     $('moreToggle')?.addEventListener('click', () => {
       const grid = document.querySelector('.dashboard-grid');
       if (!grid) return;
@@ -1811,92 +1691,380 @@
   else bindUI();
   boot();
 
-  (function pullToRefresh() {
-    const isTouch  = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
-    const isNarrow = window.matchMedia('(max-width:820px)').matches;
+  /* Pull-to-refresh: /scripts/ptr.js (tag at the bottom of the
+     page) owns it — the old inline copy is gone so the two
+     never stack. */
 
-    if (!isTouch || !isNarrow) {
-      console.log('[PTR] disabled:', { isTouch, isNarrow, ua: navigator.userAgent });
+
+  /* ============================================================
+     DASHBOARD REVAMP — concept 3 data wiring (2026-12-16)
+     Hero states from tonight.json + arenaRounds/entrants;
+     Earn rows from galleries/picks, booking setup, contracts;
+     Light line from the light-feed strip + tonight's close.
+     Every read is operator-authenticated and best-effort: a
+     failed read leaves an honest fallback row, never fake data.
+     ============================================================ */
+  let revampTonight = null;
+  let revampSeq = 0;
+  const tsMs = (t) => {
+    if (!t) return 0;
+    if (typeof t === 'number') return t;
+    if (typeof t.toMillis === 'function') return t.toMillis();
+    if (t.seconds) return t.seconds * 1000;
+    const p = Date.parse(t); return isNaN(p) ? 0 : p;
+  };
+  function chicagoParts(d) {
+    try {
+      const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: false }).formatToParts(d || new Date());
+      const m = {}; parts.forEach((p) => { m[p.type] = p.value; });
+      return m;
+    } catch (e) { return {}; }
+  }
+  function fmtClock12(hm) {
+    const m = String(hm || '').match(/(\d{1,2}):(\d{2})/);
+    if (!m) return '';
+    let h = parseInt(m[1], 10); const ap = h >= 12 ? 'PM' : 'AM'; h = h % 12 || 12;
+    return h + ':' + m[2] + ' ' + ap;
+  }
+  function renderIssueLine() {
+    const el = $('heroIssue'); if (!el) return;
+    const p = chicagoParts();
+    const date = (p.weekday && p.month) ? (p.weekday + ' ' + p.month + ' ' + p.day) : '';
+    el.textContent = [vm.user.name || 'Operator', date].filter(Boolean).join(' · ');
+    const pill = $('cdProPillText');
+    if (pill) pill.textContent = vm.user.tier === 'pro' ? 'PRO' : 'GO PRO';
+    const pillLink = $('cdProPill');
+    if (pillLink) pillLink.setAttribute('aria-label', vm.user.tier === 'pro' ? 'Pro plan' : 'Go Pro — unlock everything');
+  }
+  async function loadRevampHero(uid) {
+    const my = ++revampSeq;
+    renderIssueLine();
+    let tonight = null;
+    try {
+      const res = await fetch('/tonight.json', { cache: 'no-store' });
+      if (res.ok) tonight = await res.json();
+    } catch (e) { tonight = null; }
+    if (my !== revampSeq) return;
+    revampTonight = tonight;
+    const challenge = (tonight && tonight.challenge) || 'The Arena';
+    const brief = (tonight && tonight.brief) || 'One photo, judged blind.';
+    const closeT = fmtClock12(tonight && tonight.entriesClose) || '7:00 PM';
+    const voteT = fmtClock12(tonight && tonight.votingOpens) || closeT;
+    const winnerT = fmtClock12(tonight && tonight.votingCloses) || '11:00 PM';
+    const enterUrl = (tonight && tonight.enterUrl) || '/missions.html';
+    let round = null, entry = null;
+    if (tonight && tonight.roundId && window.db) {
+      try {
+        const rs = await window.db.collection('arenaRounds').doc(tonight.roundId).get();
+        if (rs && rs.exists) round = rs.data() || {};
+      } catch (e) { round = null; }
+      try {
+        const ms = await window.db.collection('arenaRounds').doc(tonight.roundId)
+          .collection('entrants').doc(uid).get();
+        if (ms && ms.exists) {
+          const entryId = (ms.data() || {}).entryId;
+          if (entryId) {
+            const es = await window.db.collection('arenaRounds').doc(tonight.roundId)
+              .collection('entries').doc(entryId).get();
+            if (es && es.exists) entry = es.data() || {};
+            else entry = {};
+          } else entry = {};
+        }
+      } catch (e) { entry = null; }
+    }
+    if (my !== revampSeq) return;
+    /* Phase: round state wins; otherwise Chicago clock vs tonight. */
+    let phase = round && round.state;
+    if (!phase) {
+      const p = chicagoParts();
+      const nowMin = (parseInt(p.hour, 10) % 24) * 60 + parseInt(p.minute, 10);
+      const toMin = (s, fb) => { const m = String(s || '').match(/(\d{1,2}):(\d{2})/); return m ? parseInt(m[1], 10) * 60 + parseInt(m[2], 10) : fb; };
+      const closeMin = toMin(tonight && tonight.entriesClose, 19 * 60);
+      const voteCloseMin = toMin(tonight && tonight.votingCloses, 23 * 60);
+      phase = nowMin < closeMin ? 'open' : (nowMin < voteCloseMin ? 'voting' : 'closed');
+    }
+    const live = $('heroLive'), prompt = $('heroPrompt'), sub = $('heroBrief');
+    const cta = $('heroCta'), ctaLabel = $('heroCtaLabel'), clock = $('heroClock'), photo = $('heroPhoto');
+    const h1 = $('dashboard-heading');
+    if (prompt) prompt.textContent = String(challenge).replace(/\.+$/, '');
+    if (h1) h1.classList.toggle('long', String(challenge).length > 14);
+    if (sub) sub.textContent = brief;
+    const setCta = (label, href, loud) => {
+      if (ctaLabel) ctaLabel.textContent = label;
+      if (cta) {
+        cta.href = href;
+        cta.classList.toggle('chasing-border', !!loud);
+        cta.classList.toggle('cd-quiet', !loud);
+      }
+    };
+    const entered = !!entry;
+    if (entered && entry.imgUrl && photo) photo.src = entry.imgUrl;
+    if (phase === 'closed') {
+      if (live) { live.textContent = 'Tonight · Closed'; live.classList.add('quiet'); }
+      let winnerLine = "Tonight's round is closed.";
+      if (round && round.winnerUid && round.winnerUid === uid) winnerLine = 'You won tonight.';
+      else if (round && round.authorName) winnerLine = 'Winner: ' + round.authorName + '.';
+      else if (entered) winnerLine = 'Your entry is in. The crown lands tonight.';
+      if (sub) sub.textContent = winnerLine;
+      setCta('See the Arena', '/missions.html', false);
+      if (clock) clock.innerHTML = 'Winner named <b>' + escHtml(winnerT) + '</b>';
+      if (round && round.winnerEntryId && window.db && !(entered && entry.imgUrl)) {
+        try {
+          const ws = await window.db.collection('arenaRounds').doc(tonight.roundId)
+            .collection('entries').doc(round.winnerEntryId).get();
+          const wd = ws && ws.exists ? (ws.data() || {}) : null;
+          if (wd && wd.imgUrl && photo) photo.src = wd.imgUrl;
+          if (wd && wd.authorName && sub && !(round.winnerUid === uid)) sub.textContent = 'Winner: ' + wd.authorName + '.';
+        } catch (e) { /* keep the plain closed state */ }
+      }
+    } else if (phase === 'voting') {
+      if (live) { live.textContent = entered ? "You're in · Voting open" : 'Tonight · Voting open'; live.classList.toggle('quiet', entered); }
+      if (sub) sub.textContent = entered ? 'Your photo is in the blind vote.' : brief;
+      setCta('Vote tonight', '/missions.html', !entered);
+      if (clock) clock.innerHTML = 'Voting closes <b>' + escHtml(winnerT) + '</b> · winner <b>' + escHtml(winnerT) + '</b>';
+    } else if (entered) {
+      if (live) { live.textContent = "You're in · Tonight"; live.classList.add('quiet'); }
+      setCta('Entered — voting opens ' + voteT, '/missions.html', false);
+      if (clock) clock.innerHTML = 'Voting opens <b>' + escHtml(voteT) + '</b> · winner <b>' + escHtml(winnerT) + '</b>';
+    } else {
+      if (live) { live.textContent = 'Tonight · Entries open'; live.classList.remove('quiet'); }
+      setCta('Enter tonight — free', enterUrl, true);
+      if (clock) clock.innerHTML = 'Closes <b>' + escHtml(closeT) + '</b> · winner <b>' + escHtml(winnerT) + '</b>';
+    }
+    updateLightLine();
+  }
+
+  function videoPosterUrl(url) {
+    return String(url || '').replace(/\.[a-z0-9]+($|\?)/i, '.jpg$1');
+  }
+  async function loadEarn(uid) {
+    if (!window.db) return;
+    const gTitle = $('earnGalleriesTitle'), gSub = $('earnGalleriesSub'),
+      gMeta = $('earnGalleriesMeta'), gRow = $('earnGalleriesRow'), thumbs = $('earnThumbs');
+    try {
+      const gsnap = await window.db.collection('users').doc(uid).collection('galleries').limit(30).get();
+      const galleries = [];
+      gsnap.forEach((doc) => galleries.push({ id: doc.id, data: doc.data() || {} }));
+      galleries.sort((a, b) => tsMs(b.data.createdAt) - tsMs(a.data.createdAt));
+      if (!galleries.length) {
+        if (gTitle) gTitle.textContent = 'Deliver your first gallery';
+        if (gSub) gSub.textContent = 'Send a client their photos — up to 12 galleries, 50 files each.';
+        if (gMeta) gMeta.innerHTML = '<b>Start</b>Free to deliver';
+        if (thumbs) thumbs.innerHTML = '';
+      } else {
+        if (thumbs) {
+          thumbs.innerHTML = galleries.slice(0, 4).map((g) => {
+            const first = (g.data.images || [])[0] || '';
+            if (!first) return '';
+            const src = /\/video\/upload\//.test(first) ? videoPosterUrl(first) : first;
+            return '<img src="' + escHtml(src) + '" alt="" loading="lazy" onerror="this.style.display=\'none\'">';
+          }).join('');
+        }
+        /* Picks: unresolved kind:'favorite' annotations in each
+           gallery's private queue, deduped by photo — same read
+           pattern as deliver-builder / notifications. */
+        let pickTotal = 0, oldestPick = 0, pickGallery = null;
+        await Promise.all(galleries.map(async (g) => {
+          try {
+            const asnap = await window.db.collection('users').doc(uid).collection('galleries').doc(g.id)
+              .collection('annotations').where('resolved', '==', false).limit(200).get();
+            const byPhoto = {};
+            asnap.forEach((adoc) => {
+              const a = adoc.data() || {};
+              if (a.kind === 'favorite' && typeof a.photoIndex === 'number') {
+                const prev = byPhoto[a.photoIndex];
+                if (!prev || tsMs(a.createdAt) >= tsMs(prev.createdAt)) byPhoto[a.photoIndex] = a;
+              }
+            });
+            const picks = Object.keys(byPhoto).map((k) => byPhoto[k]);
+            if (picks.length) {
+              pickTotal += picks.length;
+              if (!pickGallery) pickGallery = g;
+              picks.forEach((a) => {
+                const t = tsMs(a.createdAt);
+                if (t && (!oldestPick || t < oldestPick)) oldestPick = t;
+              });
+            }
+          } catch (e) { /* one gallery failing never blanks the row */ }
+        }));
+        if (gTitle) gTitle.textContent = 'Client galleries';
+        if (pickTotal > 0) {
+          const since = oldestPick
+            ? ' since ' + new Date(oldestPick).toLocaleDateString('en-US', { weekday: 'long' })
+            : '';
+          if (gSub) gSub.innerHTML = '<span class="go">' + pickTotal + (pickTotal === 1 ? ' pick' : ' picks') +
+            ' waiting' + escHtml(since) + '</span> — your client chose favorites' +
+            (pickGallery && pickGallery.data.title ? ' in ' + escHtml(pickGallery.data.title) : '');
+          if (gMeta) gMeta.innerHTML = '<b class="go">' + pickTotal + (pickTotal === 1 ? ' pick' : ' picks') + '</b>' +
+            galleries.length + (galleries.length === 1 ? ' gallery' : ' galleries');
+          if (gRow && pickGallery) gRow.href = '/deliver-builder.html?picks=' + pickGallery.id;
+        } else {
+          if (gSub) gSub.textContent = 'Delivered and waiting on your clients.';
+          if (gMeta) gMeta.innerHTML = '<b>' + galleries.length + '</b>' +
+            (galleries.length === 1 ? 'gallery' : 'galleries');
+          if (gRow) gRow.href = '/deliver-builder.html';
+        }
+      }
+    } catch (e) {
+      if (gSub) gSub.textContent = 'Your client galleries live here.';
+      if (gMeta) gMeta.innerHTML = '<b>Open</b>Deliver';
+    }
+    /* Contracts: active = draft/sent minus signed shares (the
+       same count the old business hub showed). */
+    try {
+      const userRef = window.db.collection('users').doc(uid);
+      const snap = await userRef.collection('contracts').where('status', 'in', ['draft', 'sent']).get();
+      const signedIds = {};
+      try {
+        const shareSnap = await userRef.collection('contractShares').where('status', '==', 'signed').get();
+        shareSnap.forEach((d) => { const sd = d.data() || {}; if (sd.contractId) signedIds[sd.contractId] = true; });
+      } catch (e) { /* pre-rules transition */ }
+      let active = 0;
+      snap.forEach((doc) => { if (!signedIds[doc.id]) active++; });
+      const cSub = $('earnContractsSub'), cMeta = $('earnContractsMeta');
+      if (active > 0) {
+        if (cSub) cSub.textContent = active === 1 ? 'One awaiting signature' : active + ' awaiting signature';
+        if (cMeta) cMeta.innerHTML = '<b>' + active + ' open</b>';
+      } else {
+        if (cSub) cSub.textContent = 'Send your next contract before the shoot.';
+        if (cMeta) cMeta.innerHTML = '<b>New</b>Contract';
+      }
+    } catch (e) {
+      const cSub = $('earnContractsSub');
+      if (cSub) cSub.textContent = 'Contracts for your shoots live here.';
+    }
+    loadBookingRow(uid);
+  }
+
+  /* Booking: CD stores a booking link + session packages on
+     publicProfiles/{uid}; it does not store the next booked
+     session (Calendly owns bookings). If a future stored
+     next-booking field exists on the user doc, show it; else
+     show the real setup state. Never invent a session. */
+  async function loadBookingRow(uid) {
+    const title = $('earnBookingTitle'), sub = $('earnBookingSub'),
+      meta = $('earnBookingMeta'), row = $('earnBookingRow');
+    const u = vm.raw || {};
+    const nb = u.nextBooking || u.nextSession || null;
+    if (nb && (nb.startsAt || nb.at || nb.date)) {
+      const when = new Date(tsMs(nb.startsAt || nb.at || nb.date));
+      if (!isNaN(when)) {
+        const day = when.toLocaleDateString('en-US', { weekday: 'long' });
+        const time = when.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+        const who = nb.clientName || nb.client || nb.title || nb.session || '';
+        if (sub) sub.textContent = 'Next session ' + day + ' ' + time + (who ? ', ' + who : '');
+        if (meta) meta.innerHTML = '<b>' + escHtml(day.slice(0, 3) + ' ' + time.replace(':00', '')) + '</b>Booked';
+        return;
+      }
+    }
+    try {
+      const snap = await window.db.collection('publicProfiles').doc(uid).get();
+      const p = snap && snap.exists ? (snap.data() || {}) : {};
+      const link = p.bookingLink || '';
+      const pkgs = Array.isArray(p.sessions) ? p.sessions.filter((s) => s && s.name) : [];
+      if (link || pkgs.length) {
+        if (sub) sub.textContent = pkgs.length
+          ? pkgs.length + (pkgs.length === 1 ? ' session package' : ' session packages') + ' live on your profile'
+          : 'Your booking link is live on your profile';
+        if (meta) meta.innerHTML = '<b>Live</b>Book tab';
+        if (row) row.href = '/profile.html';
+      } else {
+        if (title) title.textContent = 'Set up booking';
+        if (sub) sub.textContent = 'Add your booking link so clients can book you from your profile.';
+        if (meta) meta.innerHTML = '<b>Set up</b>2 minutes';
+        if (row) row.href = '/profile.html';
+      }
+    } catch (e) {
+      if (sub) sub.textContent = 'Your booking link and session packages live on your profile.';
+      if (meta) meta.innerHTML = '<b>Open</b>Profile';
+    }
+  }
+
+  /* Learn resume: real chapter/lesson position + progress from
+     guideContent/curriculum + guideProgress (vm.fmRaw). */
+  function updateLearnResume() {
+    const row = $('learnResumeRow'), title = $('learnResumeTitle'),
+      sub = $('learnResumeSub'), bar = $('learnResumeBar');
+    if (!row || !title || !sub) return;
+    const fm = vm.fmRaw;
+    if (!fm || !fm.chapters || !fm.chapters.length) {
+      title.textContent = 'Field Manual';
+      sub.textContent = 'Start Chapter 01 — the mirrorless basics, in order.';
+      row.href = '/field-manual.html';
+      if (bar) bar.style.width = '0%';
       return;
     }
-    console.log('[PTR] active');
+    let totalLessons = 0, nextLesson = null, nextChapter = null, nextIdx = -1, nextPos = -1;
+    fm.chapters.forEach((c, ci) => {
+      totalLessons += (c.lessons || []).length;
+      if (nextLesson) return;
+      (c.lessons || []).forEach((l, li) => {
+        if (!nextLesson && !fm.completedLessons.includes(l.id)) {
+          nextLesson = l; nextChapter = c; nextIdx = ci; nextPos = li;
+        }
+      });
+    });
+    const done = fm.completedLessons.length;
+    const pct = totalLessons ? Math.min(100, Math.round((done / totalLessons) * 100)) : 0;
+    if (bar) bar.style.width = pct + '%';
+    if (!nextLesson) {
+      title.textContent = 'Field Manual complete';
+      sub.textContent = 'Every lesson done — review a chapter or take the final exam.';
+      row.href = '/field-manual.html';
+      return;
+    }
+    const chNum = String(nextIdx + 1).padStart(2, '0');
+    title.textContent = (done === 0 ? 'Start' : 'Resume') + ' — Chapter ' + chNum +
+      (nextChapter.title ? ', ' + nextChapter.title : '');
+    sub.textContent = 'Lesson ' + (nextPos + 1) + ' of ' + (nextChapter.lessons || []).length +
+      (nextLesson.title ? ' · ' + nextLesson.title : '') + ' · ' + pct + '% of the Manual';
+    row.href = '/field-manual.html?lesson=' + nextLesson.id;
+  }
 
-    const wrap = document.createElement('div');
-    wrap.className = 'ptr-wrap';
-    wrap.innerHTML = '<div class="ptr-sphere"></div><div class="ptr-label">Refreshing</div>';
-    document.body.appendChild(wrap);
+  /* Light row: tonight-specific line from the light-feed strip
+     (phase + next window) tied to tonight's entry close. */
+  function updateLightLine() {
+    const line = $('lightTonightLine'); if (!line) return;
+    const strip = document.querySelector('[data-lf-strip]');
+    const phase = strip && strip.querySelector('[data-lf-phase]');
+    const winName = strip && strip.querySelector('[data-lf-winname]');
+    const winTime = strip && strip.querySelector('[data-lf-wintime]');
+    const count = strip && strip.querySelector('[data-lf-count]');
+    const closeT = fmtClock12(revampTonight && revampTonight.entriesClose) || '7:00 PM';
+    const phaseTxt = phase ? phase.textContent.trim() : '';
+    const winTxt = winTime ? winTime.textContent.trim() : '';
+    const nameTxt = winName ? winName.textContent.trim() : '';
+    const countTxt = count ? count.textContent.trim() : '';
+    if (!phaseTxt || phaseTxt === '—' || !winTxt || winTxt === '—') {
+      line.textContent = "Golden hour is the shot tonight — entries close " + closeT + '.';
+      return;
+    }
+    const pretty = phaseTxt.charAt(0) + phaseTxt.slice(1).toLowerCase();
+    if (/ACTIVE/.test(nameTxt)) {
+      line.innerHTML = '<span class="go">' + escHtml(pretty) + ' now</span> · good light ' +
+        escHtml(countTxt) + ' — shoot tonight\'s entry before ' + escHtml(closeT) + '.';
+    } else {
+      line.innerHTML = '<span class="go">' + escHtml(pretty) + '</span> · next good light ' +
+        escHtml(winTxt) + ' — entries close ' + escHtml(closeT) + ' tonight.';
+    }
+  }
+  let lightWatchArmed = false;
+  function armLightWatch() {
+    if (lightWatchArmed) return;
+    lightWatchArmed = true;
+    const strip = document.querySelector('[data-lf-strip]');
+    if (strip && window.MutationObserver) {
+      let last = '';
+      new MutationObserver(() => {
+        const sig = strip.textContent;
+        if (sig === last) return;
+        last = sig;
+        updateLightLine();
+      }).observe(strip, { childList: true, characterData: true, subtree: true });
+    }
+    setTimeout(updateLightLine, 1200);
+  }
 
-    const sphere = wrap.querySelector('.ptr-sphere');
-
-    const BASE_Y    = -120;
-    const THRESHOLD = 100;
-    const MAX_PULL  = 130;
-
-    let startY     = 0;
-    let pull       = 0;
-    let dragging   = false;
-    let refreshing = false;
-
-    const setPos    = (y)         => { wrap.style.transform = `translate(-50%, ${y}px)`; };
-    const setSphere = (deg, scale) => { sphere.style.transform = `rotate(${deg}deg) scale(${scale})`; };
-
-    const getScrollY = () =>
-      window.scrollY ||
-      document.documentElement.scrollTop ||
-      document.body.scrollTop ||
-      0;
-
-    window.addEventListener('touchstart', (e) => {
-      if (refreshing) return;
-      if (e.touches.length !== 1) return;
-      if (getScrollY() > 0) return;
-      startY = e.touches[0].clientY;
-      dragging = true;
-    }, { passive: true });
-
-    window.addEventListener('touchmove', (e) => {
-      if (!dragging || refreshing) return;
-      if (getScrollY() > 0) { dragging = false; return; }
-
-      const delta = e.touches[0].clientY - startY;
-      if (delta <= 0) { pull = 0; return; }
-
-      pull = Math.min(delta * 0.55, MAX_PULL);
-
-      wrap.classList.add('visible');
-      setPos(BASE_Y + pull);
-
-      const t = Math.min(pull / MAX_PULL, 1);
-      setSphere(pull * 2.4, 0.85 + t * 0.15);
-      wrap.classList.toggle('ready', pull >= THRESHOLD);
-    }, { passive: true });
-
-    window.addEventListener('touchend', () => {
-      if (!dragging || refreshing) return;
-      dragging = false;
-
-      if (pull >= THRESHOLD) {
-        refreshing = true;
-        wrap.classList.add('refreshing');
-        setPos(24);
-        if (navigator.vibrate) navigator.vibrate(12);
-        setTimeout(() => window.location.reload(), 650);
-      } else {
-        wrap.classList.remove('visible', 'ready');
-        setPos(BASE_Y);
-        setSphere(0, 1);
-      }
-      pull = 0;
-    }, { passive: true });
-
-    window.addEventListener('touchcancel', () => {
-      dragging = false;
-      pull = 0;
-      wrap.classList.remove('visible', 'ready');
-      setPos(BASE_Y);
-      setSphere(0, 1);
-    }, { passive: true });
-  })();
 
   // ================================================================
   // STAT-CARD MODALS — tap a stat for the full picture
