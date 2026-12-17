@@ -262,7 +262,7 @@
       <div class="dropzone" id="dropzone">
         <div class="dz-ic"><i class="fas fa-cloud-upload-alt"></i></div>
         <div class="dz-t">Tap to add photos or clips</div>
-        <div class="dz-s">JPG · PNG · WEBP · MP4 · MOV — up to 50 files</div>
+        <div class="dz-s">JPG · PNG · WEBP · MP4 · MOV — up to 50 files per gallery, 12 galleries</div>
       </div>
       <input type="file" id="fileInput" accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm" multiple class="hidden">
       <p class="hint" style="text-align:center;margin-top:4px;">Need to finish a clip first? <a href="/clip-lab.html" style="color:var(--green);">Open Clip Lab</a></p>
@@ -311,6 +311,12 @@
    links keep the same u/g/t shape; t now names the capability doc.
    ============================================================ */
 var MAX_IMAGES = 50;
+/* Free-tier limit (stage 1, 2026-12-16): galleries per operator.
+   Storage rides Cloudinary/Firestore free tiers until CD revenue;
+   12 live client galleries is a working photographer's active
+   roster without unbounded growth. UI-enforced here; rules cap
+   images per gallery at 50 but cannot count sibling docs. */
+var MAX_GALLERIES = 12;
 var MAX_MB = 10;
 var MAX_VIDEO_MB = 100;   // Cloudinary free-tier per-file video ceiling
 
@@ -559,6 +565,12 @@ $('createBtn').addEventListener('click', async function () {
       if (biz.logo) businessLogo = biz.logo;
     } catch (e) {}
 
+    var existing = await window.db.collection('users').doc(uid).collection('galleries').get();
+    if (existing.size >= MAX_GALLERIES) {
+      toast('Gallery limit reached (' + MAX_GALLERIES + '). Delete an old gallery to make room — limits rise when CD revenue does.');
+      btn.disabled = false; btn.textContent = 'Create gallery';
+      return;
+    }
     var ref = window.db.collection('users').doc(uid).collection('galleries').doc();
     var galleryData = {
       title: title,
