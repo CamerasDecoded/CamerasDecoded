@@ -188,24 +188,26 @@ async function main() {
     "groups/club1/messages/m2": { authorUid: "member1", createdAt: tsAt(3000) },
     "groups/club1/messages/m3": { authorUid: "other", createdAt: tsAt(500) },
     "groups/club1/posts/p1": { authorUid: "other", createdAt: tsAt(4000) },
+    "groups/club1/posts/p0": { authorUid: "member1", createdAt: tsAt(100),
+      lastReplyAt: tsAt(4500), lastReplyBy: "other", replyCount: 1 },
     "users/member1": { groupLastSeen: { club1: tsAt(1000) } },
   }, "member1");
   room = createGroupRoom({ db, firebase: fakeFirebase });
   let un = await room.unreadForRoom("member1", "club1", 1000);
-  assert.deepEqual(un, { chat: 1, posts: 1, announcement: 1, total: 3 });
+  assert.deepEqual(un, { chat: 1, posts: 1, replies: 1, announcement: 1, total: 4 });
   // No baseline: zero, and unreadForRooms stamps the baseline.
   un = await room.unreadForRoom("member1", "club1", 0);
   assert.equal(un.total, 0);
   let badges = await room.unreadForRooms("member1",
     [{ groupId: "club1" }, { groupId: "crew9" }],
     { groupLastSeen: { club1: tsAt(1000) } });
-  assert.equal(badges.club1.total, 3);
+  assert.equal(badges.club1.total, 4);
   assert.equal(badges.crew9.total, 0);
   assert.ok(db._store.get("users/member1").groupLastSeen.crew9.__srvTs);
   // Room visit clears: markSeen stamps lastSeen.
   assert.equal(await room.markSeen("member1", "club1"), true);
   assert.ok(db._store.get("users/member1").groupLastSeen.club1.__srvTs);
-  console.log("unread: chat+posts+announcement counted, own excluded, baseline + clear — OK");
+  console.log("unread: chat+posts+replies+announcement counted, own excluded, baseline + clear — OK");
 
   // Own list memory: remember/forget (crew list source).
   await room.rememberGroup("member1", "crew9");
