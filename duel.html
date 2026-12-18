@@ -172,6 +172,11 @@
     .du-winner p { color: var(--text-dim); font-size: 14px; margin: 6px 0 0; }
     .du-winner .du-signal-link { margin-top: 10px; }
     .du-winner .du-signal-link a { color: var(--green); text-decoration: none; font-weight: 600; }
+    .du-group-chip { margin-top: 12px; font-family: 'Space Mono', monospace; font-size: 12px; }
+    .du-group-chip a { color: var(--green); text-decoration: none; border: 1px solid rgba(141,235,0,.35);
+      border-radius: 999px; padding: 7px 14px; display: inline-block; }
+    .du-rematch-row { margin-top: 16px; }
+    .du-rematch-status { font-family: 'Space Mono', monospace; font-size: 12px; color: #ff8a8a; margin-top: 10px; }
 
     /* Theme loop (decided duels): Run this theme / Share theme. Carries
        the sting's visual signature — honeycomb mesh + drifting spotlight
@@ -337,6 +342,7 @@
     <h1 id="duTitleFb" hidden>Duel</h1>
     <p class="du-theme" id="duTheme">—</p>
     <p class="du-brief" id="duBrief" hidden></p>
+    <p class="du-group-chip" id="duGroupChip" hidden><a id="duGroupLink" href="#">Group duel</a></p>
 
     <div id="duLoading" class="du-loading">
       <div class="du-spinner"></div>
@@ -383,6 +389,10 @@
         <div class="w" id="duWinnerName">—</div>
         <p id="duWinnerSub">—</p>
         <p class="du-signal-link" id="duWinnerSignal" hidden><a id="duWinnerSignalLink" href="#">See the result in the Signal</a></p>
+        <div class="du-rematch-row" id="duRematchRow" hidden>
+          <button type="button" class="du-btn chase" id="duRematchBtn">Rematch</button>
+          <p class="du-rematch-status" id="duRematchStatus"></p>
+        </div>
       </div>
 
       <div id="duThemeLoop" class="du-theme-loop" hidden>
@@ -413,6 +423,7 @@
   <script src="/scripts/firebase-init.js?v=20261007b"></script>
   <script src="/scripts/cd-upload.js?v=20261014b"></script>
   <script src="/scripts/duel-themes.js?v=20261203a"></script>
+  <script src="/scripts/group-rivalry.js?v=20261217a"></script>
   <script>
   (function () {
     'use strict';
@@ -558,6 +569,19 @@
         briefEl.textContent = briefTxt;
         briefEl.hidden = !briefTxt;
       }
+      /* Group rivalry: a duel challenged from a room names its group
+         and links back to the room feed + standings. */
+      var groupChip = el('duGroupChip');
+      if (groupChip) {
+        if (duel.groupId) {
+          groupChip.hidden = false;
+          var gl = el('duGroupLink');
+          if (gl) {
+            gl.href = '/group.html?id=' + encodeURIComponent(duel.groupId);
+            gl.textContent = 'Group duel' + (duel.groupName ? ' · ' + duel.groupName : '') + ' — back to the room';
+          }
+        } else groupChip.hidden = true;
+      }
       var unclaimed = openUnclaimed();
       el('duOpC').href = '/profile.html?u=' + encodeURIComponent(duel.challengerUid);
       el('duOpO').href = unclaimed ? '#' : '/profile.html?u=' + encodeURIComponent(duel.opponentUid);
@@ -660,6 +684,25 @@
               shareThemeBtn.textContent = 'Link copied';
             });
           };
+        }
+        /* One-tap rematch for a duelist: same pair, same theme and
+           brief, same group stamp. It takes the chase treatment;
+           Run this theme steps back to a ghost so the screen keeps
+           a single primary CTA. */
+        var rematchRow = el('duRematchRow');
+        if (rematchRow) {
+          var canRematch = isDuelist() && !!window.CDGroupRivalry;
+          rematchRow.hidden = !canRematch;
+          if (canRematch) {
+            var rBtn = el('duRematchBtn');
+            if (rBtn) {
+              rBtn.disabled = false;
+              rBtn.textContent = duel.groupId ? 'Rematch in the group' : 'Rematch';
+              rBtn.onclick = function () { createRematch(rBtn, el('duRematchStatus')); };
+            }
+            var runBtn2 = el('duRunThemeBtn');
+            if (runBtn2) { runBtn2.classList.remove('chase'); runBtn2.classList.add('ghost'); }
+          }
         }
         setText('duWinnerName', wName);
         setText('duWinnerSub', sub);
@@ -888,12 +931,74 @@
         /* If the other side already submitted, this submit opens voting. */
         return db.collection('duels').doc(duelId).collection('entries').doc(otherUid).get().then(function (snap) {
           if (snap && snap.exists) {
-            return db.collection('duels').doc(duelId).update({ voteBy: clientTs(Date.now() + DAY_MS) }).catch(function () {});
+            return db.collection('duels').doc(duelId).update({ voteBy: clientTs(Date.now() + DAY_MS) })
+              .then(function () {
+                duel.voteBy = clientTs(Date.now() + DAY_MS);
+                return notifyGroupVoteMembers();
+              }).catch(function () {});
           }
         }).catch(function () {});
       }).then(load).catch(function (err) {
         if (btn) btn.disabled = false;
         actErr(err && err.message ? err.message : 'Could not submit — check your connection and try again.');
+      });
+    }
+
+    /* Group vote prompt: when voting opens on a group duel, the
+       duelist whose submit opened it fans a bell item out to every
+       group member who can vote (rules pin one deterministic doc
+       per member per duel). Best-effort — the room's unread vote
+       row carries the prompt even if a write is denied. */
+    function notifyGroupVoteMembers() {
+      if (!duel || !duel.groupId || !window.CDGroupRivalry || !user) return Promise.resolve();
+      var key = 'cd_group_vote_notified_' + duelId;
+      try { if (localStorage.getItem(key)) return Promise.resolve(); } catch (e) {}
+      return db.collection('groups').doc(duel.groupId).collection('members')
+        .limit(200).get().then(function (snap) {
+          var uids = [];
+          snap.forEach(function (doc) { uids.push(doc.id); });
+          return window.CDGroupRivalry.notifyGroupVote(db, firebase, duel, duelId, uids);
+        }).then(function (res) {
+          if (res && res.sent > 0) {
+            try { localStorage.setItem(key, '1'); } catch (e) {}
+          }
+        }).catch(function () {});
+    }
+
+    /* One-tap rematch: same pair (the tapper challenges), same
+       theme + brief, same group. A live duel between the pair in
+       the same scope already standing takes the tap instead. */
+    function createRematch(btn, statusEl) {
+      if (!user || !duel || !window.CDGroupRivalry) return;
+      if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
+      if (statusEl) statusEl.textContent = '';
+      var oppUid = isChallenger() ? duel.opponentUid : duel.challengerUid;
+      var col = db.collection('duels');
+      Promise.all([
+        col.where('challengerUid', '==', user.uid).get().catch(function () { return null; }),
+        col.where('challengerUid', '==', oppUid).get().catch(function () { return null; })
+      ]).then(function (snaps) {
+        var all = [];
+        snaps.forEach(function (snap) {
+          if (!snap) return;
+          snap.forEach(function (doc) { var d = doc.data(); d.id = doc.id; all.push(d); });
+        });
+        var live = window.CDGroupRivalry.livePairDuel(
+          all, user.uid, oppUid, duel.groupId || '');
+        if (live) { window.location.href = '/duel.html?d=' + encodeURIComponent(live.id); return null; }
+        var payload = window.CDGroupRivalry.rematchPayload(duel, duelId, {
+          uid: user.uid,
+          name: (window.USER && window.USER.name) || user.displayName || 'Operator',
+          avatar: (window.USER && window.USER.avatar) || user.photoURL || ''
+        }, Date.now(), function (ms) { return clientTs(ms); },
+          firebase.firestore.FieldValue.serverTimestamp());
+        if (!payload) throw new Error('bad-rematch');
+        return col.add(payload);
+      }).then(function (ref) {
+        if (ref) window.location.href = '/duel.html?d=' + encodeURIComponent(ref.id);
+      }).catch(function () {
+        if (btn) { btn.disabled = false; btn.textContent = duel.groupId ? 'Rematch in the group' : 'Rematch'; }
+        if (statusEl) statusEl.textContent = 'Could not send the rematch. Check your connection and try again.';
       });
     }
 
@@ -967,6 +1072,11 @@
           if (res[2]) res[2].forEach(function (d) { votes.push(d.data()); });
           render();
           startTicker();
+          if (duel.groupId && duel.voteBy && isDuelist() &&
+              window.CDGroupRivalry &&
+              window.CDGroupRivalry.duelPhase(duel) === 'voting') {
+            notifyGroupVoteMembers();
+          }
         });
       }).catch(function () {
         showError('Could not load the duel', 'The duel is on record, but it would not load. Check your connection and reload.');
@@ -1294,8 +1404,17 @@
         /* Decided sting carries the theme loop: Run this theme is the
            one chase CTA; Share theme + Back to duel ride as ghosts. */
         ctaWrap.classList.add('loop');
+        if (isDuelist() && window.CDGroupRivalry) {
+          var rematchB = document.createElement('button');
+          rematchB.type = 'button';
+          rematchB.className = 'du-btn chase';
+          rematchB.id = 'duStingRematch';
+          rematchB.textContent = duel.groupId ? 'Rematch in the group' : 'Rematch';
+          rematchB.onclick = function () { createRematch(rematchB, null); };
+          ctaWrap.appendChild(rematchB);
+        }
         var runA = document.createElement('a');
-        runA.className = 'du-btn chase';
+        runA.className = 'du-btn ' + (isDuelist() && window.CDGroupRivalry ? 'ghost' : 'chase');
         runA.id = 'duStingRunTheme';
         runA.href = window.CDDuelThemes.runUrl(duel.theme, duel.brief);
         runA.textContent = 'Run this theme';
