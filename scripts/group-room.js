@@ -626,6 +626,347 @@
         .catch(function () { return { sent: false, reason: 'already-or-denied' }; });
     }
 
+
+    /* ---- REQUEST TO JOIN (2026-12-18) ----
+       Private rooms reveal nothing to non-members, so the request
+       is the door: groups/{gid}/joinRequests/{uid} — one doc per
+       person per room, deterministic id, so one pending request is
+       structural. The host/co-host bell needs recipient uids the
+       requester cannot read from a private room, so host/co-host
+       visits sync joinRequestRouting/{gid} (uids only — no room
+       name, no host name). Approval is one transaction: partner
+       rooms claim a real seat (or waitlist when full), instructor
+       rooms enroll, clubs add the member. Decline is silent with
+       a 7-day cooldown; the requester tracks status from the
+       operator dashboard Your Group rows (joinRequestGroupIds
+       mirror on their own user doc — no collection-group index). */
+    var JOIN_COOLDOWN_DAYS = 7;
+    function joinRequestRef(groupId, uid) {
+      return db.collection('groups').doc(groupId)
+        .collection('joinRequests').doc(uid);
+    }
+    function joinRequestState(req, nowMs) {
+      if (!req) return { status: 'none', canRequest: true };
+      var now = nowMs || Date.now();
+      if (req.status === 'declined') {
+        var until = tsMillis(req.cooldownUntil);
+        return { status: 'declined', cooldownUntilMs: until,
+          canRequest: !until || now >= until };
+      }
+      if (req.status === 'pending' || req.status === 'waitlisted' ||
+          req.status === 'approved') {
+        return { status: req.status, canRequest: false };
+      }
+      return { status: req.status || 'none', canRequest: true };
+    }
+    function getJoinRequest(uid, groupId) {
+      if (!uid || !groupId) return Promise.resolve(null);
+      return joinRequestRef(groupId, uid).get().then(function (snap) {
+        if (!snap.exists) return null;
+        var d = snap.data() || {}; d.groupId = groupId; return d;
+      }).catch(function () { return null; });
+    }
+    function listMyJoinRequests(uid, groupIds) {
+      var ids = (groupIds || []).filter(Boolean).slice(0, 20);
+      return Promise.all(ids.map(function (gid) {
+        return getJoinRequest(uid, gid);
+      })).then(function (rows) {
+        return rows.filter(function (r) { return !!r; });
+      });
+    }
+    function requestToJoin(uid, groupId, profile) {
+      var prof = profile || {};
+      if (!uid || !groupId) return Promise.resolve({ ok: false, reason: 'bad-args' });
+      var ref = joinRequestRef(groupId, uid);
+      return Promise.all([ref.get(),
+        db.collection('joinRequestRouting').doc(groupId).get()
+          .catch(function () { return null; })
+      ]).then(function (snaps) {
+        var existing = snaps[0].exists ? (snaps[0].data() || {}) : null;
+        var state = joinRequestState(existing, Date.now());
+        if (existing && !state.canRequest) {
+          return { ok: state.status === 'pending' || state.status === 'waitlisted' ||
+              state.status === 'approved',
+            reason: state.status, status: state.status,
+            cooldownUntilMs: state.cooldownUntilMs || 0 };
+        }
+        var cycle = existing ? (existing.cycle || 1) + 1 : 1;
+        var batch = db.batch();
+        batch.set(ref, {
+          uid: uid,
+          name: String(prof.name || 'Operator').slice(0, 80),
+          handle: String(prof.handle || '').slice(0, 30),
+          avatarUrl: prof.avatarUrl || null,
+          status: 'pending', cycle: cycle,
+          requestedAt: ts(), updatedAt: ts()
+        });
+        batch.update(db.collection('users').doc(uid),
+          { joinRequestGroupIds: fv().arrayUnion(groupId) });
+        var routing = snaps[1] && snaps[1].exists ? (snaps[1].data() || {}) : {};
+        var recipients = [routing.ownerUid]
+          .concat(routing.cohostUids || [])
+          .filter(function (u, i, a) {
+            return u && u !== uid && a.indexOf(u) === i;
+          }).slice(0, 21);
+        recipients.forEach(function (targetUid) {
+          batch.set(db.collection('notifications').doc(targetUid)
+            .collection('items')
+            .doc('joinreq_' + groupId + '_' + uid + '_' + cycle), {
+            title: 'Join request waiting',
+            body: (String(prof.name || 'An operator').slice(0, 60) +
+              ' asked to join your room. Open the room to approve or decline.').slice(0, 200),
+            href: roomHref(groupId), kind: 'join-request',
+            groupId: groupId, requesterUid: uid, cycle: cycle,
+            read: false, createdAt: ts()
+          });
+        });
+        return batch.commit().then(function () {
+          return { ok: true, reason: 'requested', status: 'pending',
+            cycle: cycle, bellSent: recipients.length };
+        }).catch(function (err) {
+          return { ok: false, reason: 'write-failed', error: err };
+        });
+      }).catch(function (err) {
+        return { ok: false, reason: 'write-failed', error: err };
+      });
+    }
+    function withdrawJoinRequest(uid, groupId) {
+      if (!uid || !groupId) return Promise.resolve({ ok: false, reason: 'bad-args' });
+      var batch = db.batch();
+      batch.update(joinRequestRef(groupId, uid), {
+        status: 'withdrawn', withdrawnAt: ts(), updatedAt: ts()
+      });
+      batch.update(db.collection('users').doc(uid),
+        { joinRequestGroupIds: fv().arrayRemove(groupId) });
+      return batch.commit().then(function () {
+        return { ok: true, reason: 'withdrawn' };
+      }).catch(function (err) {
+        return { ok: false, reason: 'write-failed', error: err };
+      });
+    }
+    function listPendingJoinRequests(groupId) {
+      if (!groupId) return Promise.resolve([]);
+      return db.collection('groups').doc(groupId)
+        .collection('joinRequests').where('status', '==', 'pending')
+        .limit(50).get().then(function (snap) {
+          var rows = [];
+          snap.forEach(function (doc) {
+            var d = doc.data() || {}; d.uid = doc.id; rows.push(d);
+          });
+          rows.sort(function (a, b) {
+            return tsMillis(a.requestedAt) - tsMillis(b.requestedAt);
+          });
+          return rows;
+        }).catch(function () { return []; });
+    }
+    // Host/co-host visit keeps the bell routing current (uids
+    // only). Best-effort: the pending wall is the record, the bell
+    // is the tap on the shoulder.
+    function syncJoinRouting(actorUid, groupId, group, memberRows) {
+      if (!actorUid || !groupId || !group || !group.ownerUid) {
+        return Promise.resolve(false);
+      }
+      var actorRow = (memberRows || []).filter(function (m) {
+        return m.uid === actorUid;
+      })[0];
+      var isHost = group.ownerUid === actorUid;
+      if (!isHost && !(actorRow && isCohostRole(actorRow.role))) {
+        return Promise.resolve(false);
+      }
+      var cohosts = (memberRows || []).filter(function (m) {
+        return isCohostRole(m.role);
+      }).map(function (m) { return m.uid; }).slice(0, 20);
+      return db.collection('joinRequestRouting').doc(groupId).set({
+        groupId: groupId, ownerUid: group.ownerUid,
+        cohostUids: cohosts, updatedAt: ts()
+      }).then(function () { return true; })
+        .catch(function () { return false; });
+    }
+    // Host/co-host decision. Approve claims the real thing in one
+    // transaction — partner seat + counters + user link + room
+    // member, instructor enrollment + link + member, club member
+    // + count — or waitlists when the partner pool is full.
+    // Decline writes status + cooldown only: no bell, no room
+    // name stamped, silence is the answer.
+    function decideJoinRequest(actorUid, groupId, requesterUid, decision) {
+      if (!actorUid || !groupId || !requesterUid ||
+          (decision !== 'approve' && decision !== 'decline')) {
+        return Promise.resolve({ ok: false, reason: 'bad-args' });
+      }
+      var gRef = db.collection('groups').doc(groupId);
+      var reqRef = joinRequestRef(groupId, requesterUid);
+      return db.runTransaction(async function (tx) {
+        var gSnap = await tx.get(gRef);
+        if (!gSnap.exists) return { ok: false, reason: 'no-group' };
+        var g = gSnap.data() || {};
+        var actorSnap = await tx.get(gRef.collection('members').doc(actorUid));
+        var actorRole = g.ownerUid === actorUid ? 'owner'
+          : (actorSnap.exists ? (actorSnap.data() || {}).role : null);
+        if (!isHostRole(actorRole) && !isCohostRole(actorRole)) {
+          return { ok: false, reason: 'not-host' };
+        }
+        var reqSnap = await tx.get(reqRef);
+        if (!reqSnap.exists) return { ok: false, reason: 'no-request' };
+        var req = reqSnap.data() || {};
+        if (req.status !== 'pending') {
+          return { ok: false, reason: 'already-decided', status: req.status };
+        }
+        if ((g.removedMemberUids || []).indexOf(requesterUid) > -1) {
+          return { ok: false, reason: 'removed' };
+        }
+        if (decision === 'decline') {
+          var until = Date.now() + JOIN_COOLDOWN_DAYS * 86400000;
+          var untilTs = firebase.firestore.Timestamp &&
+            firebase.firestore.Timestamp.fromMillis
+            ? firebase.firestore.Timestamp.fromMillis(until) : until;
+          tx.update(reqRef, {
+            status: 'declined', decidedBy: actorUid,
+            decidedAt: ts(), updatedAt: ts(), cooldownUntil: untilTs
+          });
+          return { ok: true, reason: 'declined', status: 'declined',
+            cooldownUntilMs: until };
+        }
+        var groupName = g.name || 'your group';
+        function bell(status, body) {
+          tx.set(db.collection('notifications').doc(requesterUid)
+            .collection('items')
+            .doc('joinreq_' + groupId + '_' + (req.cycle || 1) + '_' + status), {
+            title: status === 'approved'
+              ? 'You are in' : 'You are on the waitlist',
+            body: body.slice(0, 200), href: roomHref(groupId),
+            kind: 'join-request-decision', groupId: groupId,
+            cycle: req.cycle || 1, read: false, createdAt: ts()
+          });
+        }
+        function addRoomMember() {
+          tx.set(gRef.collection('members').doc(requesterUid),
+            { role: 'member', uid: requesterUid, joinedAt: ts() });
+        }
+        if (g.partnerId) {
+          var pRef = db.collection('partners').doc(g.partnerId);
+          var pSnap = await tx.get(pRef);
+          if (!pSnap.exists) return { ok: false, reason: 'no-partner' };
+          var p = pSnap.data() || {};
+          if (p.joinEnabled === false || p.status === 'frozen' ||
+              p.status === 'suspended' || p.status === 'closed') {
+            return { ok: false, reason: 'closed' };
+          }
+          var seatSnap = await tx.get(pRef.collection('members').doc(requesterUid));
+          var pool = (p.seatPool === null || p.seatPool === undefined)
+            ? null : p.seatPool + (p.seatsAddon || 0);
+          if (!seatSnap.exists && pool !== null &&
+              (p.seatsUsed || 0) >= pool) {
+            tx.set(pRef.collection('waitlist').doc(requesterUid),
+              { uid: requesterUid, joinedAt: ts() }, { merge: true });
+            tx.update(reqRef, {
+              status: 'waitlisted', decidedBy: actorUid,
+              decidedAt: ts(), updatedAt: ts(), groupName: groupName,
+              partnerId: g.partnerId, joinCode: p.joinCode || null
+            });
+            bell('waitlisted', 'The host approved you for ' + groupName +
+              '. Every seat is taken right now — yours claims itself ' +
+              'from your dashboard when one opens.');
+            return { ok: true, reason: 'waitlisted', status: 'waitlisted' };
+          }
+          if (!seatSnap.exists) {
+            tx.set(pRef.collection('members').doc(requesterUid), {
+              uid: requesterUid, claimedAt: ts(), via: 'join_request',
+              status: 'active', lastActiveAt: ts()
+            });
+            tx.update(pRef, {
+              seatsUsed: (p.seatsUsed || 0) + 1, updatedAt: ts()
+            });
+            if (p.joinCode) {
+              var cRef = db.collection('partnerJoinCodes').doc(p.joinCode);
+              var cSnap = await tx.get(cRef);
+              if (cSnap.exists) {
+                tx.update(cRef, {
+                  seatsUsed: ((cSnap.data() || {}).seatsUsed || 0) + 1
+                });
+              }
+            }
+          }
+          tx.update(db.collection('users').doc(requesterUid), {
+            partnerId: g.partnerId, partnerRole: 'member',
+            partnerJoinedAt: ts(), updatedAt: ts()
+          });
+          addRoomMember();
+          tx.update(reqRef, {
+            status: 'approved', decidedBy: actorUid,
+            decidedAt: ts(), updatedAt: ts(), groupName: groupName,
+            partnerId: g.partnerId
+          });
+          bell('approved', 'The host let you into ' + groupName +
+            '. Your seat is claimed and the room is open.');
+          return { ok: true, reason: 'approved', status: 'approved' };
+        }
+        if (g.type === 'cohort') {
+          var instructorUid = g.ownerUid;
+          tx.set(db.collection('instructorLinks')
+            .doc(instructorUid + '_' + requesterUid), {
+            instructorUid: instructorUid, studentUid: requesterUid,
+            enrolledAt: ts(), via: 'join_request', status: 'active',
+            classId: /_2$/.test(groupId) ? 'second' : 'main'
+          }, { merge: true });
+          tx.update(db.collection('users').doc(requesterUid), {
+            instructorId: instructorUid, instructorEnrolledAt: ts(),
+            updatedAt: ts()
+          });
+          addRoomMember();
+          tx.update(reqRef, {
+            status: 'approved', decidedBy: actorUid,
+            decidedAt: ts(), updatedAt: ts(), groupName: groupName
+          });
+          bell('approved', 'The host let you into ' + groupName +
+            '. The room is open.');
+          return { ok: true, reason: 'approved', status: 'approved' };
+        }
+        addRoomMember();
+        tx.update(gRef, { memberCount: fv().increment(1) });
+        tx.update(reqRef, {
+          status: 'approved', decidedBy: actorUid,
+          decidedAt: ts(), updatedAt: ts(), groupName: groupName
+        });
+        bell('approved', 'The host let you into ' + groupName +
+          '. The room is open.');
+        return { ok: true, reason: 'approved', status: 'approved' };
+      }).catch(function (err) {
+        return { ok: false, reason: 'write-failed', error: err };
+      });
+    }
+    // Waitlisted approval promotes on the requester's next visit:
+    // the real claim transaction runs with the code the host
+    // stamped on the waitlisted request. Claimed -> the request
+    // flips approved and the room opens; still full -> waiting.
+    function promoteWaitlistedRequest(uid, groupId, claimSeat) {
+      return getJoinRequest(uid, groupId).then(function (req) {
+        if (!req || req.status !== 'waitlisted') {
+          return { state: 'none' };
+        }
+        if (!claimSeat || !req.joinCode) return { state: 'waiting' };
+        return claimSeat(req.joinCode, { uid: uid }).then(function (r) {
+          if (!r || (!r.ok && r.reason !== 'already-member')) {
+            return { state: 'waiting' };
+          }
+          var jobs = [
+            joinRequestRef(groupId, uid).update({
+              status: 'approved', decidedAt: ts(), updatedAt: ts()
+            }).catch(function () {}),
+            rememberGroup(uid, groupId)
+          ];
+          if (req.partnerId) {
+            jobs.push(db.collection('partners').doc(req.partnerId)
+              .collection('waitlist').doc(uid).delete()
+              .catch(function () {}));
+          }
+          return Promise.all(jobs).then(function () {
+            return { state: 'promoted', href: roomHref(groupId),
+              groupName: req.groupName || '' };
+          });
+        }).catch(function () { return { state: 'waiting' }; });
+      });
+    }
+
     return { resolveRooms: resolveRooms,
       ensurePartnerMembership: ensurePartnerMembership,
       ensureForGroup: ensureForGroup,
@@ -638,7 +979,17 @@
       quietState: quietState, stampHostActive: stampHostActive,
       transferHost: transferHost, removeMember: removeMember,
       allowBack: allowBack, notifyPinned: notifyPinned,
-      maybeQuietNudge: maybeQuietNudge };
+      maybeQuietNudge: maybeQuietNudge,
+      JOIN_COOLDOWN_DAYS: JOIN_COOLDOWN_DAYS,
+      joinRequestState: joinRequestState,
+      getJoinRequest: getJoinRequest,
+      listMyJoinRequests: listMyJoinRequests,
+      requestToJoin: requestToJoin,
+      withdrawJoinRequest: withdrawJoinRequest,
+      listPendingJoinRequests: listPendingJoinRequests,
+      syncJoinRouting: syncJoinRouting,
+      decideJoinRequest: decideJoinRequest,
+      promoteWaitlistedRequest: promoteWaitlistedRequest };
   }
 
   var api = { createGroupRoom: createGroupRoom, roomHref: roomHref,

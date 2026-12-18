@@ -71,6 +71,7 @@ class FakeCollection {
         ? this._where.val.__ms : this._where.val;
       docs = docs.filter((d) => {
         const t = d.data()[this._where.field];
+        if (this._where.op === "==") return t === this._where.val;
         const tms = t && typeof t.toMillis === "function" ? t.toMillis() : t;
         return tms > ms;
       });
@@ -86,6 +87,15 @@ class FakeDb {
     this._uid = uid; this._failMemberWrite = false; this._auto = 0;
   }
   collection(name) { return new FakeCollection(this, name); }
+  async runTransaction(fn) {
+    const tx = {
+      get: (ref) => ref.get(),
+      set: (ref, data) => { ref.set(data); },
+      update: (ref, patch) => { ref.update(patch); },
+      delete: (ref) => { ref.delete(); },
+    };
+    return fn(tx);
+  }
   batch() {
     const ops = [];
     return {
@@ -374,6 +384,106 @@ async function main() {
   r = await room.maybeQuietNudge("member1", "grp1", quietGroup, "Acme", "Wrapped", 6 * DAY);
   assert.equal(r.sent, false);
   console.log("host model: labels, quiet, remove/allow-back, club+partner transfer, pin/quiet bells — OK");
+
+
+  // REQUEST TO JOIN: request + bell routing, one pending, withdraw,
+  // decline cooldown, partner approve claims seat, full waitlists,
+  // promotion, club approve, instructor approve.
+  db = new FakeDb({
+    "groups/grp1": { type: "cohort", ownerUid: "owner1", partnerId: "PART-1",
+      name: "Acme Room", visibility: "private" },
+    "groups/grp1/members/owner1": { role: "owner" },
+    "groups/grp1/members/mod1": { role: "mod" },
+    "partners/PART-1": { ownerUid: "owner1", groupId: "grp1",
+      seatPool: 2, seatsUsed: 1, joinCode: "JOIN-ABC123", joinEnabled: true },
+    "partnerJoinCodes/JOIN-ABC123": { partnerId: "PART-1", seatsUsed: 1 },
+    "users/req1": {}, "users/req2": {}, "users/req3": {},
+    "joinRequestRouting/grp1": { groupId: "grp1", ownerUid: "owner1",
+      cohostUids: ["mod1"] },
+  }, "req1");
+  room = createGroupRoom({ db, firebase: fakeFirebase });
+  r = await room.requestToJoin("req1", "grp1", { name: "Rae One", handle: "rae" });
+  assert.equal(r.ok, true); assert.equal(r.bellSent, 2);
+  assert.equal(db._store.get("groups/grp1/joinRequests/req1").status, "pending");
+  assert.deepEqual(db._store.get("users/req1").joinRequestGroupIds, ["grp1"]);
+  assert.ok(db._store.has("notifications/owner1/items/joinreq_grp1_req1_1"));
+  assert.ok(db._store.has("notifications/mod1/items/joinreq_grp1_req1_1"));
+  // Second tap: still one pending, no new bell cycle.
+  r = await room.requestToJoin("req1", "grp1", { name: "Rae One" });
+  assert.equal(r.reason, "pending");
+  assert.equal(db._store.get("groups/grp1/joinRequests/req1").cycle, 1);
+  // Pending wall lists it; a plain member cannot decide.
+  let pending = await room.listPendingJoinRequests("grp1");
+  assert.equal(pending.length, 1); assert.equal(pending[0].uid, "req1");
+  db._uid = "owner1";
+  r = await room.decideJoinRequest("req2", "grp1", "req1", "approve");
+  assert.equal(r.ok, false); assert.equal(r.reason, "not-host");
+  // Cohost approves: seat + counters + user link + member + bell.
+  r = await room.decideJoinRequest("mod1", "grp1", "req1", "approve");
+  assert.equal(r.ok, true); assert.equal(r.status, "approved");
+  assert.equal(db._store.get("partners/PART-1").seatsUsed, 2);
+  assert.equal(db._store.get("partnerJoinCodes/JOIN-ABC123").seatsUsed, 2);
+  assert.equal(db._store.get("users/req1").partnerId, "PART-1");
+  assert.equal(db._store.get("groups/grp1/members/req1").role, "member");
+  assert.equal(db._store.get("groups/grp1/joinRequests/req1").groupName, "Acme Room");
+  assert.ok(db._store.has("notifications/req1/items/joinreq_grp1_1_approved"));
+  // Pool now full: next approval waitlists with code stamped.
+  await room.requestToJoin("req2", "grp1", { name: "Rae Two" });
+  r = await room.decideJoinRequest("owner1", "grp1", "req2", "approve");
+  assert.equal(r.status, "waitlisted");
+  assert.equal(db._store.get("groups/grp1/joinRequests/req2").joinCode, "JOIN-ABC123");
+  assert.ok(db._store.has("partners/PART-1/waitlist/req2"));
+  assert.equal(db._store.has("groups/grp1/members/req2"), false);
+  // Promotion on return claims through the injected claim.
+  let promoted = await room.promoteWaitlistedRequest("req2", "grp1",
+    async (code, u) => ({ ok: true, reason: "claimed", code, uid: u.uid }));
+  assert.equal(promoted.state, "promoted");
+  assert.equal(db._store.get("groups/grp1/joinRequests/req2").status, "approved");
+  assert.equal(db._store.has("partners/PART-1/waitlist/req2"), false);
+  // Decline: silent, cooldown blocks re-request, no group name.
+  await room.requestToJoin("req3", "grp1", { name: "Rae Three" });
+  r = await room.decideJoinRequest("owner1", "grp1", "req3", "decline");
+  assert.equal(r.status, "declined");
+  const declined = db._store.get("groups/grp1/joinRequests/req3");
+  assert.equal(declined.groupName, undefined);
+  assert.equal([...db._store.keys()].some((k) =>
+    k.startsWith("notifications/req3/")), false);
+  r = await room.requestToJoin("req3", "grp1", { name: "Rae Three" });
+  assert.equal(r.ok, false); assert.equal(r.reason, "declined");
+  assert.equal(room.joinRequestState(declined, Date.now()).canRequest, false);
+  assert.equal(room.joinRequestState(declined,
+    Date.now() + 8 * 86400000).canRequest, true);
+  // Withdraw pending clears the dashboard mirror.
+  db._store.set("groups/club9", { type: "club", ownerUid: "owner9",
+    name: "Night Club", visibility: "private", memberCount: 3 });
+  db._store.set("groups/club9/members/owner9", { role: "owner" });
+  db._store.set("users/req3", { joinRequestGroupIds: ["grp1"] });
+  await room.requestToJoin("req3", "club9", { name: "Rae Three" });
+  r = await room.withdrawJoinRequest("req3", "club9");
+  assert.equal(r.ok, true);
+  assert.equal(db._store.get("groups/club9/joinRequests/req3").status, "withdrawn");
+  assert.deepEqual(db._store.get("users/req3").joinRequestGroupIds, ["grp1"]);
+  // Club approve adds member + count.
+  await room.requestToJoin("req3", "club9", { name: "Rae Three" });
+  r = await room.decideJoinRequest("owner9", "club9", "req3", "approve");
+  assert.equal(r.status, "approved");
+  assert.equal(db._store.get("groups/club9").memberCount, 4);
+  // Instructor approve enrolls with the real link shape.
+  db._store.set("groups/cohort_inst9", { type: "cohort",
+    ownerUid: "inst9", name: "Inst Class", visibility: "private" });
+  db._store.set("groups/cohort_inst9/members/inst9", { role: "owner" });
+  db._store.set("users/req1", { joinRequestGroupIds: ["grp1"] });
+  await room.requestToJoin("req1", "cohort_inst9", { name: "Rae One" });
+  db._uid = "inst9";
+  r = await room.decideJoinRequest("inst9", "cohort_inst9", "req1", "approve");
+  assert.equal(r.status, "approved");
+  const link = db._store.get("instructorLinks/inst9_req1");
+  assert.equal(link.status, "active"); assert.equal(link.classId, "main");
+  assert.equal(db._store.get("users/req1").instructorId, "inst9");
+  // Dashboard list reads the mirror ids only.
+  const mine = await room.listMyJoinRequests("req3", ["grp1", "club9", "nope"]);
+  assert.equal(mine.length, 2);
+  console.log("request to join: bell, seat claim, waitlist+promote, decline cooldown, withdraw, club+instructor approve — OK");
 
   console.log("group-room.test.js: all checks passed");
 }
