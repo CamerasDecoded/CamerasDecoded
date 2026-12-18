@@ -19,7 +19,7 @@
 
   <!-- ===== SHARED IMAGE UPLOAD (Cloudinary; group banner) ===== -->
   <script src="/scripts/cd-upload.js?v=20261014b"></script>
-  <script src="/scripts/group-room.js?v=20261217c"></script>
+  <script src="/scripts/group-room.js?v=20261217d"></script>
   <script src="/scripts/group-branding.js?v=20261217e"></script>
   <script src="/scripts/partner-proof.js?v=20261217a"></script>
   <script src="/scripts/winner-spotlight.js?v=20261217a"></script>
@@ -765,6 +765,7 @@
         <!-- Proof panel (PART 1): real member counts from public
              records — see scripts/partner-proof.js for sources and
              honest limits. A dash means unavailable, never zero. -->
+        <div id="hostQuietNudge" style="display:none;border-left:3px solid var(--partner-accent,#8deb00);padding:14px 0 14px 14px;margin:18px 0 4px"></div>
         <section class="proof-band reveal" id="proofSection" aria-label="Your proof">
           <div class="proof-head">
             <h2 class="pd-sig"><img src="/custom-site-titles/your-proof.png?v=20261217a" alt="Your Proof" onerror="this.style.display='none';this.nextElementSibling.hidden=false"><span hidden>Your Proof</span></h2>
@@ -1185,6 +1186,7 @@
         renderBrandingEditor();
         renderPackGrid();
         loadSpotlightRow();
+        loadHostQuietNudge();
         await loadSeatMembers();
         await loadSeatWaitlist();
         await loadSeatRequests();
@@ -1202,6 +1204,41 @@
       seatSetText('tonightProofNote', 'Member counts start once your partner group is set up.');
     }
 
+
+    /* HOST MODEL quiet nudge: the partner owner is the room
+       host. Silent 3+ days (group doc stamp) = one plain nudge
+       tied to tonight, linking straight into the room. */
+    async function loadHostQuietNudge() {
+      var box = document.getElementById('hostQuietNudge');
+      if (!box || !seatPartner || !seatPartner.groupId || !window.CDGroupRoom) return;
+      try {
+        var gs = await db.collection('groups').doc(seatPartner.groupId).get();
+        if (!gs.exists) return;
+        var api = window.CDGroupRoom.createGroupRoom({ db: db, firebase: firebase });
+        var q = api.quietState(gs.data() || {}, Date.now());
+        if (!q.quiet) return;
+        var challenge = '';
+        try {
+          var tr = await fetch('/tonight.json', { cache: 'no-cache' });
+          if (tr.ok) challenge = (await tr.json()).challenge || '';
+        } catch (e) {}
+        box.innerHTML = '';
+        var b = document.createElement('b');
+        b.textContent = 'Your room misses its host';
+        b.style.display = 'block'; b.style.fontSize = '16px'; b.style.marginBottom = '4px';
+        var p = document.createElement('p');
+        p.style.cssText = 'font-size:13px;color:rgba(255,255,255,.66);line-height:1.55;margin:0 0 10px';
+        p.textContent = 'It has been ' + q.daysSilent + ' days since you were in the room. ' +
+          (challenge ? 'Tonight: ' + challenge + '. ' : '') +
+          'Say something — your people entered tonight.';
+        var a = document.createElement('a');
+        a.href = '/group.html?id=' + encodeURIComponent(seatPartner.groupId);
+        a.textContent = 'Open your group room';
+        a.style.cssText = 'color:var(--green);font-weight:700;font-size:13px';
+        box.appendChild(b); box.appendChild(p); box.appendChild(a);
+        box.style.display = 'block';
+      } catch (e) {}
+    }
 
     /* ---- Winner spotlight row (PART 3, 2026-12-17) ----
        Latest member win on real record (scripts/winner-spotlight.js:

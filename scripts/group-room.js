@@ -42,7 +42,7 @@
 //     Honest limit: promotion happens on the member's next visit,
 //     and the claim race is first-to-return — client rules cannot
 //     enforce strict queue order or write another user's seat.
-//   club leave + mod assign — leaveClub deletes the member doc
+//   club leave + co-host assign — leaveClub deletes the member doc
 //     and moves memberCount -1 in one batch (rules tie the count
 //     move to the member doc disappearing); setMemberRole lets
 //     the owner make/remove a mod (owner-only member update rule,
@@ -157,6 +157,9 @@
             }
             // Non-cohort room: the group doc is public-read, so check
             // the member doc itself before writing.
+            if ((g.removedMemberUids || []).indexOf(uid) > -1) {
+              return { ok: false, reason: 'removed', groupId: groupId };
+            }
             return mRef.get().then(function (mSnap) {
               if (mSnap.exists) {
                 return { ok: true, reason: 'already-member', healed: false,
@@ -384,7 +387,8 @@
       });
     }
 
-    // Owner assigns/removes a mod. The member update rule is
+    // Host assigns/removes a co-host (stored role stays 'mod' — see
+    // HOST MODEL note below). The member update rule is
     // owner-only and role-only; this also refuses touching the
     // owner row or oneself client-side.
     function setMemberRole(actorUid, groupId, targetUid, role) {
@@ -404,6 +408,224 @@
       });
     }
 
+
+    /* ---- HOST MODEL (2026-12-17) ----
+       One model every room: the owner is the HOST, mods are
+       CO-HOSTS. Stored roles deliberately stay 'owner'/'mod' —
+       every existing member doc, rule, and cached page already
+       speaks those values, so the rename is display + powers, not
+       a data migration that could strand a room mid-rollout.
+       'cohost' is accepted as an alias wherever a role is read.
+       Co-host powers: pin, banner, delete posts/chat, remove
+       members. Host-only: branding, seats, billing, visibility,
+       co-host assign, transfer, delete room. */
+    function isHostRole(role) { return role === 'owner'; }
+    function isCohostRole(role) { return role === 'mod' || role === 'cohost'; }
+    function roleLabel(role) {
+      if (role === 'owner') return 'HOST';
+      if (isCohostRole(role)) return 'CO-HOST';
+      return '';
+    }
+    var QUIET_DAYS = 3;
+    // Host silence from real stamps only: last host visit, else
+    // when this host took over, else room creation. No stamp at
+    // all = unknown, never invented silence.
+    function quietState(group, nowMs) {
+      var g = group || {};
+      var last = Math.max(tsMillis(g.hostLastActiveAt),
+        tsMillis(g.hostSinceAt), tsMillis(g.createdAt));
+      if (!last) return { quiet: false, unknown: true, daysSilent: 0, lastActiveMs: 0 };
+      var days = Math.floor(((nowMs || Date.now()) - last) / 86400000);
+      return { quiet: days >= QUIET_DAYS, unknown: false,
+        daysSilent: Math.max(0, days), lastActiveMs: last };
+    }
+    // Host visit stamp (caller throttles to once a day). Only the
+    // host stamps their own activity — a co-host visit never
+    // covers a silent host.
+    function stampHostActive(uid, groupId, group) {
+      if (!uid || !groupId || !group || group.ownerUid !== uid) {
+        return Promise.resolve(false);
+      }
+      return db.collection('groups').doc(groupId)
+        .update({ hostLastActiveAt: ts() })
+        .then(function () { return true; }).catch(function () { return false; });
+    }
+    function readActorTarget(actorUid, groupId, targetUid) {
+      var gRef = db.collection('groups').doc(groupId);
+      return Promise.all([gRef.get(),
+        gRef.collection('members').doc(actorUid).get(),
+        gRef.collection('members').doc(targetUid).get()
+      ]).then(function (snaps) {
+        return { gRef: gRef,
+          group: snaps[0].exists ? (snaps[0].data() || {}) : null,
+          actor: snaps[1].exists ? (snaps[1].data() || {}) : null,
+          target: snaps[2].exists ? (snaps[2].data() || {}) : null };
+      });
+    }
+    // Transfer host to a co-host/member, then the old host is a
+    // co-host who can leave like anyone. Partner rooms move the
+    // whole tenant in the same batch (partners.ownerUid + the
+    // partner_admin stamps) so billing/seats/branding follow the
+    // host — rules verify the batch cross-doc. Instructor class
+    // rooms refuse: the room id and every enrollment name the
+    // instructor of record, so that handover is an admin action,
+    // never a client write that would strand students.
+    function transferHost(actorUid, groupId, targetUid, opts) {
+      var o = opts || {};
+      if (!actorUid || !groupId || !targetUid || actorUid === targetUid) {
+        return Promise.resolve({ ok: false, reason: 'bad-args' });
+      }
+      return readActorTarget(actorUid, groupId, targetUid).then(function (r) {
+        if (!r.group) return { ok: false, reason: 'no-group' };
+        if (r.group.ownerUid !== actorUid) return { ok: false, reason: 'not-host' };
+        if (!r.target) return { ok: false, reason: 'not-member' };
+        if (r.group.archived === true) return { ok: false, reason: 'archived' };
+        var partnerId = r.group.partnerId || o.partnerId || null;
+        if (r.group.type === 'cohort' && !partnerId) {
+          return { ok: false, reason: 'instructor-room' };
+        }
+        var batch = db.batch();
+        batch.update(r.gRef, {
+          ownerUid: targetUid,
+          ownerName: o.targetName || r.group.ownerName || 'Operator',
+          hostSinceAt: ts(), hostTransferredAt: ts(),
+          hostLastActiveAt: fv().delete ? fv().delete() : null
+        });
+        batch.update(r.gRef.collection('members').doc(targetUid), { role: 'owner' });
+        batch.update(r.gRef.collection('members').doc(actorUid), { role: 'mod' });
+        if (partnerId) {
+          batch.update(db.collection('partners').doc(partnerId),
+            { ownerUid: targetUid, updatedAt: ts() });
+          batch.update(db.collection('users').doc(actorUid),
+            { partnerRole: null, partnerId: null });
+          batch.update(db.collection('users').doc(targetUid),
+            { partnerRole: 'partner_admin', partnerId: partnerId });
+        }
+        return batch.commit().then(function () {
+          return { ok: true, reason: 'transferred', partnerId: partnerId };
+        }).catch(function (err) {
+          return { ok: false, reason: 'write-failed', error: err };
+        });
+      }).catch(function (err) {
+        return { ok: false, reason: 'write-failed', error: err };
+      });
+    }
+    // Remove a member from the room (host or co-host; a co-host
+    // cannot remove a co-host, nobody removes the host here —
+    // transfer first). The uid lands on removedMemberUids so the
+    // heal/join paths cannot quietly walk them back in; the seat
+    // or enrollment record itself is untouched (seats stay
+    // host-only), and allowBack reverses it.
+    function removeMember(actorUid, groupId, targetUid) {
+      if (!actorUid || !groupId || !targetUid || actorUid === targetUid) {
+        return Promise.resolve({ ok: false, reason: 'bad-args' });
+      }
+      return readActorTarget(actorUid, groupId, targetUid).then(function (r) {
+        if (!r.group) return { ok: false, reason: 'no-group' };
+        var actorRole = r.group.ownerUid === actorUid ? 'owner'
+          : (r.actor && r.actor.role);
+        if (!isHostRole(actorRole) && !isCohostRole(actorRole)) {
+          return { ok: false, reason: 'not-host' };
+        }
+        if (!r.target) return { ok: false, reason: 'not-member' };
+        if (r.target.role === 'owner' || r.group.ownerUid === targetUid) {
+          return { ok: false, reason: 'host' };
+        }
+        if (isCohostRole(actorRole) && isCohostRole(r.target.role)) {
+          return { ok: false, reason: 'cohost' };
+        }
+        var batch = db.batch();
+        batch.delete(r.gRef.collection('members').doc(targetUid));
+        var patch = { removedMemberUids: fv().arrayUnion(targetUid) };
+        if (r.group.type !== 'cohort') patch.memberCount = fv().increment(-1);
+        batch.update(r.gRef, patch);
+        return batch.commit().then(function () {
+          return { ok: true, reason: 'removed' };
+        }).catch(function (err) {
+          return { ok: false, reason: 'write-failed', error: err };
+        });
+      }).catch(function (err) {
+        return { ok: false, reason: 'write-failed', error: err };
+      });
+    }
+    function allowBack(actorUid, groupId, targetUid) {
+      if (!actorUid || !groupId || !targetUid) {
+        return Promise.resolve({ ok: false, reason: 'bad-args' });
+      }
+      var gRef = db.collection('groups').doc(groupId);
+      return Promise.all([gRef.get(),
+        gRef.collection('members').doc(actorUid).get()
+      ]).then(function (snaps) {
+        var g = snaps[0].exists ? (snaps[0].data() || {}) : null;
+        if (!g) return { ok: false, reason: 'no-group' };
+        var role = g.ownerUid === actorUid ? 'owner'
+          : (snaps[1].exists ? (snaps[1].data() || {}).role : null);
+        if (!isHostRole(role) && !isCohostRole(role)) {
+          return { ok: false, reason: 'not-host' };
+        }
+        return gRef.update({ removedMemberUids: fv().arrayRemove(targetUid) })
+          .then(function () { return { ok: true, reason: 'allowed-back' }; })
+          .catch(function (err) {
+            return { ok: false, reason: 'write-failed', error: err };
+          });
+      }).catch(function (err) {
+        return { ok: false, reason: 'write-failed', error: err };
+      });
+    }
+    // Pinned announcement bell fan-out. Deterministic id per pin
+    // stamp; rules pin the shape and verify the real pin landed
+    // in the same batch (notifyStamp match), so this cannot be
+    // used as a general spam channel. Cap 120 recipients.
+    function notifyPinned(actorUid, groupId, groupName, memberUids, pinStamp) {
+      var targets = (memberUids || []).filter(function (u) {
+        return u && u !== actorUid;
+      }).slice(0, 120);
+      if (!actorUid || !groupId || !pinStamp || !targets.length) {
+        return Promise.resolve({ sent: 0 });
+      }
+      var batch = db.batch();
+      targets.forEach(function (uid) {
+        batch.set(db.collection('notifications').doc(uid).collection('items')
+          .doc('pin_' + groupId + '_' + pinStamp), {
+          title: 'New pinned announcement',
+          body: ('A new announcement is pinned in ' +
+            (groupName || 'your group') + '.').slice(0, 200),
+          href: roomHref(groupId), kind: 'room-pin',
+          groupId: groupId, pinStamp: String(pinStamp),
+          read: false, createdAt: ts()
+        });
+      });
+      return batch.commit().then(function () {
+        return { sent: targets.length };
+      }).catch(function () { return { sent: 0 }; });
+    }
+    // Quiet-room nudge: a member visit bells the host at most
+    // once a day (deterministic UTC-date id, rules verify the
+    // host really has been silent 3+ days and the sender is a
+    // member). Presence is invited, never policed — one bell,
+    // tied to tonight, then silence until tomorrow.
+    function maybeQuietNudge(actorUid, groupId, group, groupName, challengeName, nowMs) {
+      var g = group || {};
+      if (!actorUid || !groupId || !g.ownerUid || g.ownerUid === actorUid) {
+        return Promise.resolve({ sent: false, reason: 'bad-args' });
+      }
+      var q = quietState(g, nowMs);
+      if (!q.quiet) return Promise.resolve({ sent: false, reason: 'not-quiet' });
+      var d = new Date(nowMs || Date.now());
+      var dayId = 'quiet_' + groupId + '_' + d.getUTCFullYear() + '-' +
+        (d.getUTCMonth() + 1) + '-' + d.getUTCDate();
+      var body = 'Your people are in ' + (groupName || 'your room') + '.' +
+        (challengeName ? ' Tonight: ' + challengeName + '.' : '') +
+        ' Say something.';
+      return db.collection('notifications').doc(g.ownerUid).collection('items')
+        .doc(dayId).set({
+          title: 'Your room misses its host', body: body.slice(0, 200),
+          href: roomHref(groupId), kind: 'room-quiet',
+          groupId: groupId, read: false, createdAt: ts()
+        }).then(function () { return { sent: true, daysSilent: q.daysSilent }; })
+        .catch(function () { return { sent: false, reason: 'already-or-denied' }; });
+    }
+
     return { resolveRooms: resolveRooms,
       ensurePartnerMembership: ensurePartnerMembership,
       ensureForGroup: ensureForGroup,
@@ -411,11 +633,21 @@
       forgetGroup: forgetGroup, unreadForRoom: unreadForRoom,
       unreadForRooms: unreadForRooms, stampWaitlist: stampWaitlist,
       checkWaitlist: checkWaitlist, leaveClub: leaveClub,
-      setMemberRole: setMemberRole };
+      setMemberRole: setMemberRole, isHostRole: isHostRole,
+      isCohostRole: isCohostRole, roleLabel: roleLabel,
+      quietState: quietState, stampHostActive: stampHostActive,
+      transferHost: transferHost, removeMember: removeMember,
+      allowBack: allowBack, notifyPinned: notifyPinned,
+      maybeQuietNudge: maybeQuietNudge };
   }
 
   var api = { createGroupRoom: createGroupRoom, roomHref: roomHref,
-    cohortGroupId: cohortGroupId, badgeText: badgeText };
+    cohortGroupId: cohortGroupId, badgeText: badgeText,
+    roleLabel: function (role) {
+      if (role === 'owner') return 'HOST';
+      if (role === 'mod' || role === 'cohost') return 'CO-HOST';
+      return '';
+    } };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   global.CDGroupRoom = api;
 })(typeof window !== 'undefined' ? window : globalThis);

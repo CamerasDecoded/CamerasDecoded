@@ -1513,7 +1513,7 @@
           item.innerHTML =
             '<div class="pro-req-main">' +
               '<div class="pro-req-email"></div>' +
-              '<div class="pro-req-meta"><span></span><span></span><span></span><span></span><span></span><span></span></div>' +
+              '<div class="pro-req-meta"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>' +
             '</div>' +
             '<div class="pt-controls">' +
               '<button class="btn-approve pt-status-btn" data-status="active">Set Active</button>' +
@@ -1539,6 +1539,27 @@
           meta[3].textContent = 'Billing: ' + (p.billing || 'monthly') + ' · ' + priceTxt;
           meta[4].textContent = 'Mode: ' + (p.mode || 'shared');
           meta[5].textContent = 'Join: ' + (p.joinEnabled === false ? 'paused' : 'open') + (p.joinCode ? ' · ' + p.joinCode : '');
+          /* HOST MODEL silent-partner signal: host activity stamp
+             on the group doc. No stamp = say so, never guess. */
+          meta[6].textContent = 'Host: checking…';
+          if (p.groupId) {
+            db.collection('groups').doc(p.groupId).get().then(function (gs) {
+              var g = gs.exists ? (gs.data() || {}) : {};
+              function ms(v) { return v && v.toMillis ? v.toMillis() : (v && v.seconds ? v.seconds * 1000 : 0); }
+              var last = Math.max(ms(g.hostLastActiveAt), ms(g.hostSinceAt), ms(g.createdAt));
+              if (!last) { meta[6].textContent = 'Host: no activity recorded yet'; return; }
+              var days = Math.floor((Date.now() - last) / 86400000);
+              if (days >= 7) {
+                meta[6].textContent = 'Host: SILENT ' + days + ' days — check in';
+                meta[6].style.color = '#ff8a8a'; meta[6].style.fontWeight = '700';
+              } else if (days >= 3) {
+                meta[6].textContent = 'Host: quiet ' + days + ' days';
+                meta[6].style.color = '#e0b12d';
+              } else {
+                meta[6].textContent = 'Host: active ' + (days === 0 ? 'today' : days + 'd ago');
+              }
+            }).catch(function () { meta[6].textContent = 'Host: could not check'; });
+          } else meta[6].textContent = 'Host: no room yet';
           var statusBtns = item.querySelectorAll('.pt-status-btn');
           statusBtns.forEach(function (b) {
             if (b.getAttribute('data-status') === (p.status || 'active')) b.disabled = true;
@@ -1629,7 +1650,8 @@
           branding: branding,
           town: branding.town || '',
           audience: branding.audience || 'both',
-          createdAt: firebase.firestore.FieldValue.serverTimestamp()
+          createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+          hostSinceAt: firebase.firestore.FieldValue.serverTimestamp()
         });
         batch.set(groupRef.collection('members').doc(ownerUid), {
           role: 'owner',
