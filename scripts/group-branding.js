@@ -55,8 +55,11 @@
       audience: ['students', 'customers', 'both'].indexOf(src.audience) > -1
         ? src.audience : 'both',
       font: FONTS[src.font] ? src.font : 'signal',
-      preset: ['institute', 'printroom', 'retail'].indexOf(src.preset) > -1
-        ? src.preset : '',
+      preset: (function (p) {
+        if (p === 'printroom') p = 'photolab'; /* legacy key */
+        return ['institute', 'club', 'rental', 'photolab', 'retail',
+          'studio', 'brand', 'collective'].indexOf(p) > -1 ? p : '';
+      })(src.preset),
       colors: colors,
       hasLogo: src.hasLogo === true,
       hasBanner: src.hasBanner === true
