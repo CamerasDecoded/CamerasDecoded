@@ -92,6 +92,8 @@ async function main() {
   assert.equal(rx.authorVis, "ana_private");
   assert.equal(db._store.get("roomFlashCounts/ana").count, 1);
   assert.equal(db._store.get("roomFlashCounts/ana").lastKind, "posts");
+  assert.equal([...db._store.keys()].some((k) => k.startsWith("publicFlashReceipts/")), false,
+    "private flash writes no public receipt");
 
   // Un-flash moves the tally back.
   r = await eng.toggleFlash({ groupId: "g1", kind: "post", itemId: "p1",
@@ -126,6 +128,10 @@ async function main() {
     groupVisibility: "public" });
   assert.equal(db._store.get("roomFlashCounts/ana").count, 1);
   assert.equal(db._store.get("roomFlashCounts/ana").lastReplyId, rep2.id);
+  const receipt = db._store.get(
+    "publicFlashReceipts/room_g1_posts_p1_" + rep2.id + "_ben");
+  assert.equal(receipt.authorUid, "ana");
+  assert.equal(receipt.visibility, "public");
   const faces = await eng.loadFlashes("g1", "post", "p1", rep2.id);
   assert.deepEqual(faces, ["ben"]);
 

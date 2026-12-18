@@ -1638,14 +1638,25 @@ async function loadFeed() {
       try {
         const existing = await ref.get();
         let list = commentFlash.get(key) || [];
+        const receiptRef = db.collection('publicFlashReceipts').doc(
+          ['signal', itemId, commentId, u.uid].join('_'));
         if (existing.exists) {
-          await ref.delete();
+          const batch = db.batch();
+          batch.delete(ref);
+          if ((await receiptRef.get()).exists) batch.delete(receiptRef);
+          await batch.commit();
           list = list.filter(function(x){ return x !== u.uid; });
           btn.classList.remove('loved');
         } else {
-          await ref.set({ type: 'flash', source: 'signal_comment',
+          const batch = db.batch();
+          batch.set(ref, { type: 'flash', source: 'signal_comment',
             authorUid: authorUid || '', authorVis: (authorUid || '') + '_public',
             createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+          batch.set(receiptRef, { authorUid: authorUid || '', flasherUid: u.uid,
+            source: 'signal_comment', visibility: 'public',
+            itemId: itemId, commentId: commentId,
+            createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+          await batch.commit();
           list = [u.uid].concat(list.filter(function(x){ return x !== u.uid; }));
           btn.classList.add('loved');
         }
