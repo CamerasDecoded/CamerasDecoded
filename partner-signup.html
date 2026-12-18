@@ -12,7 +12,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
-  <script src="/scripts/group-branding.js?v=20261217e"></script>
+  <script src="/scripts/group-branding.js?v=20261218a"></script>
 
   <style>
     :root {
@@ -378,6 +378,53 @@
       return rec;
     }
 
+    /* Group link reservation: applying reserves /g/<slug> for 14
+       days; approval locks it, decline/expiry frees it. One
+       transaction with the application write, so a taken link
+       fails the submit honestly instead of promising a dead URL.
+       Changing the slug on a pending update releases the old one. */
+    function writeApplicationWithSlug(uid, userPatch, application) {
+      var slug = application.sampleBranding && application.sampleBranding.slug;
+      var userRef = db.collection('users').doc(uid);
+      if (!slug) return userRef.set(userPatch, { merge: true });
+      var slugRef = db.collection('groupSlugs').doc(slug);
+      return db.runTransaction(function (tx) {
+        return Promise.all([tx.get(userRef), tx.get(slugRef)]).then(function (snaps) {
+          var userSnap = snaps[0], slugSnap = snaps[1];
+          var oldSlug = userSnap.exists && userSnap.data().partnerApplication &&
+            userSnap.data().partnerApplication.sampleBranding &&
+            userSnap.data().partnerApplication.sampleBranding.slug;
+          var d = slugSnap.exists ? slugSnap.data() : null;
+          var exp = d && d.expiresAt && d.expiresAt.toMillis ? d.expiresAt.toMillis() : 0;
+          var mine = d && d.status === 'reserved' && d.applicantUid === uid;
+          if (d && !mine && !(d.status === 'reserved' && exp <= Date.now())) {
+            throw new Error('camerasdecoded.com/g/' + slug + ' was just taken. Go back to your sample and pick another group link.');
+          }
+          if (oldSlug && oldSlug !== slug) {
+            var oldRef = db.collection('groupSlugs').doc(oldSlug);
+            return tx.get(oldRef).then(function (oldSnap) {
+              var od = oldSnap.exists ? oldSnap.data() : null;
+              if (od && od.status === 'reserved' && od.applicantUid === uid) tx.delete(oldRef);
+              tx.set(slugRef, {
+                slug: slug, status: 'reserved', applicantUid: uid,
+                groupId: null, partnerId: null,
+                createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+                expiresAt: firebase.firestore.Timestamp.fromMillis(Date.now() + 14 * 24 * 60 * 60 * 1000)
+              });
+              tx.set(userRef, userPatch, { merge: true });
+            });
+          }
+          tx.set(slugRef, {
+            slug: slug, status: 'reserved', applicantUid: uid,
+            groupId: null, partnerId: null,
+            createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+            expiresAt: firebase.firestore.Timestamp.fromMillis(Date.now() + 14 * 24 * 60 * 60 * 1000)
+          });
+          tx.set(userRef, userPatch, { merge: true });
+        });
+      });
+    }
+
     const PARTNER_CALL_URL = 'https://calendly.com/camerasdecoded/20min'; // Owner's Calendly link — empty would fall back to /contact.html
     let partnerSelectedTier = 'signal';
     let partnerIsAnnual = true;
@@ -487,15 +534,15 @@
       userRef.get()
         .then(snap => {
           if (snap.exists) {
-            return userRef.set({
+            return writeApplicationWithSlug(user.uid, {
               companyName: companyName,
               partnerTier: partnerSelectedTier,
               billingInterval: partnerIsAnnual ? 'annual' : 'monthly',
               partnerApplication: application,
               updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-            }, { merge: true });
+            }, application);
           }
-          return userRef.set(userData, { merge: true });
+          return writeApplicationWithSlug(user.uid, userData, application);
         })
         .then(() => db.collection('referralCodes').doc(referralCode).set({ uid: user.uid, createdAt: firebase.firestore.FieldValue.serverTimestamp() }).catch(() => {}))
         .then(() => {
@@ -610,13 +657,14 @@
       if (!partnerAuthUser) { errorEl.textContent = 'Your session expired. Log in again to apply.'; errorEl.style.display = 'block'; return; }
       var label = btn.textContent;
       btn.disabled = true; btn.textContent = 'Submitting\u2026'; spinner.style.display = 'block';
-      db.collection('users').doc(partnerAuthUser.uid).set({
+      var existingApplication = applicationRecord(companyName);
+      writeApplicationWithSlug(partnerAuthUser.uid, {
         companyName: companyName,
         partnerTier: partnerSelectedTier,
         billingInterval: partnerIsAnnual ? 'annual' : 'monthly',
-        partnerApplication: applicationRecord(companyName),
+        partnerApplication: existingApplication,
         updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-      }, { merge: true }).then(function () {
+      }, existingApplication).then(function () {
         btn.disabled = false; btn.textContent = label; spinner.style.display = 'none';
         cdToast('Partner application submitted!');
         window.location.href = 'partner-profile.html?welcome=onboarding';
@@ -672,7 +720,7 @@
             tourCompleted: false
           };
           if (storedReferral) userData.referredBy = storedReferral;
-          return db.collection('users').doc(user.uid).set(userData, { merge: true }).then(() => user);
+          return writeApplicationWithSlug(user.uid, userData, userData.partnerApplication).then(() => user);
         })
         .then(user => db.collection('referralCodes').doc(referralCode).set({ uid: user.uid, createdAt: firebase.firestore.FieldValue.serverTimestamp() }).catch(() => {}))
         .then(() => {
@@ -746,6 +794,8 @@
           (audience ? ' · ' + audience : '') +
           ' · ' + (sample.room === 'private' ? 'Private cohort (members only)' : 'Shared network (readable by anyone; chat and posting members-only)') +
           (sample.tagline ? ' · \u201c' + esc(sample.tagline) + '\u201d' : '') +
+          (sample.hostTitle ? ' · Host title: ' + esc(sample.hostTitle) : '') +
+          (sample.slug ? ' · camerasdecoded.com/g/' + esc(sample.slug) + ' reserved on submit' : '') +
           '. Your colors and type are saved with the application' +
           ((sample.hasLogo || sample.hasBanner) ? '; shared logo/banner preview carried with your application — upload the real files in your dashboard after approval' : '') +
           '. <a href="/sample-group.html" style="color:var(--green);font-weight:700">Review your sample</a>';
