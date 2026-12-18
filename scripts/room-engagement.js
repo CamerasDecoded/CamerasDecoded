@@ -20,7 +20,10 @@
 // the reaction. The rules verify the tally move against the real
 // reaction appearing/disappearing, so the tally cannot be inflated
 // without a real flash. The profile listens to the tally doc;
-// names come only from public-room reactions.
+// names come only from publicFlashReceipts, a top-level mirror
+// written in the same batch for public rooms only (collection-
+// group reaction queries cannot prove the recursive read rule,
+// so the profile never queries reactions directly).
 //
 // Replies: flat storage under the root item, threaded by
 // parentReplyId. Replying to a reply keeps the chain (parent link +
@@ -91,8 +94,15 @@
         lastReplyId: opts.replyId || "",
         updatedAt: FV().serverTimestamp(),
       };
+      var isPublic = opts.groupVisibility === "public";
+      var receiptRef = db.collection("publicFlashReceipts").doc(
+        ["room", opts.groupId, rootCollection(opts.kind), opts.itemId,
+         opts.replyId || "root", opts.flasherUid].join("_"));
       if (existing.exists) {
         batch.delete(ref);
+        // Pre-receipt flashes have no mirror doc; deleting a
+        // missing receipt would fail the batch, so check first.
+        if (isPublic && (await receiptRef.get()).exists) batch.delete(receiptRef);
         tallyMove.count = FV().increment(-1);
         batch.set(tallyRef, tallyMove, { merge: true });
         await batch.commit();
@@ -108,6 +118,19 @@
           (opts.groupVisibility === "public" ? "public" : "private"),
         createdAt: FV().serverTimestamp(),
       });
+      if (isPublic) {
+        batch.set(receiptRef, {
+          authorUid: opts.authorUid,
+          flasherUid: opts.flasherUid,
+          source: "room",
+          visibility: "public",
+          groupId: opts.groupId,
+          kind: rootCollection(opts.kind),
+          itemId: opts.itemId,
+          replyId: opts.replyId || "",
+          createdAt: FV().serverTimestamp(),
+        });
+      }
       tallyMove.count = FV().increment(1);
       batch.set(tallyRef, tallyMove, { merge: true });
       await batch.commit();

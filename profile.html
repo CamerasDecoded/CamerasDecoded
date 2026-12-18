@@ -2396,32 +2396,38 @@
         if (_flashWatch.unsubSignalComments) { try { _flashWatch.unsubSignalComments(); } catch (e) {} }
         Object.keys(_flashWatch.unsubs).forEach(function (k) { try { _flashWatch.unsubs[k](); } catch (e) {} });
       }
-      var st = { uid: uid, elId: elId, unsubItems: null, unsubLikes: null, unsubRoom: null, unsubSignalComments: null, unsubs: {}, counts: {}, profileCount: 0, roomCount: 0, signalCommentCount: 0 };
+      var st = { uid: uid, elId: elId, unsubItems: null, unsubLikes: null, unsubRoom: null, unsubSignalComments: null, unsubs: {}, counts: {}, profileCount: 0, roomCount: 0, signalCommentCount: 0, failed: {} };
       _flashWatch = st;
       function render() {
         var total = (st.profileCount || 0) + Math.max(0, st.roomCount || 0) + Math.max(0, st.signalCommentCount || 0);
         Object.keys(st.counts).forEach(function (k) { total += st.counts[k]; });
         var el = document.getElementById(st.elId);
-        if (el) el.textContent = total;
+        if (el) {
+          var partial = Object.keys(st.failed).length > 0;
+          el.textContent = partial ? total + '+' : total;
+          el.title = partial ? 'Some flash sources could not be loaded' : '';
+        }
       }
       try {
         st.unsubLikes = db.collection('profileLikes').where('targetUid', '==', uid)
           .onSnapshot(function (snap) {
-            st.profileCount = snap.size;
+            st.profileCount = snap.size; delete st.failed.likes;
             render();
-          }, function () {});
+          }, function () { st.failed.likes = true; render(); });
         st.unsubRoom = db.collection('roomFlashCounts').doc(uid)
           .onSnapshot(function (snap) {
             st.roomCount = snap.exists ? (snap.data().count || 0) : 0;
+            delete st.failed.room;
             render();
-          }, function () {});
-        st.unsubSignalComments = db.collectionGroup('reactions')
-          .where('authorVis', '==', uid + '_public')
+          }, function () { st.failed.room = true; render(); });
+        st.unsubSignalComments = db.collection('publicFlashReceipts')
+          .where('authorUid', '==', uid)
+          .where('visibility', '==', 'public')
           .where('source', '==', 'signal_comment')
           .onSnapshot(function (snap) {
-            st.signalCommentCount = snap.size;
+            st.signalCommentCount = snap.size; delete st.failed.signalComments;
             render();
-          }, function () {});
+          }, function () { st.failed.signalComments = true; render(); });
         st.unsubItems = db.collection('feedItems').where('actorUid', '==', uid)
           .onSnapshot(function (snap) {
             var seen = {};
@@ -2430,17 +2436,17 @@
               if (!st.unsubs[doc.id]) {
                 st.counts[doc.id] = 0;
                 st.unsubs[doc.id] = doc.ref.collection('reactions').onSnapshot(function (rs) {
-                  st.counts[doc.id] = rs.size;
+                  st.counts[doc.id] = rs.size; delete st.failed['post_' + doc.id];
                   render();
-                }, function () {});
+                }, function () { st.failed['post_' + doc.id] = true; render(); });
               }
             });
             Object.keys(st.unsubs).forEach(function (id) {
               if (!seen[id]) { try { st.unsubs[id](); } catch (e) {} delete st.unsubs[id]; delete st.counts[id]; }
             });
             render();
-          }, function () {});
-      } catch (e) {}
+          }, function () { st.failed.items = true; render(); });
+      } catch (e) { st.failed.setup = true; render(); }
     }
     // One-shot flasher list for the tappable stat sheet: unique flashers
     // from Signal posts, the profile, and PUBLIC rooms, most recent
@@ -2467,13 +2473,15 @@
           if (d.likerUid) note(d.likerUid, d.createdAt);
         });
       }).catch(function () {});
-      var roomJob = db.collectionGroup('reactions')
-        .where('authorVis', '==', uid + '_public').get().then(function (qs) {
+      var roomJob = db.collection('publicFlashReceipts')
+        .where('authorUid', '==', uid)
+        .where('visibility', '==', 'public').get().then(function (qs) {
           qs.forEach(function (doc) {
             var d = doc.data() || {};
-            if (d.source === 'room' || d.source === 'signal_comment') note(doc.id, d.createdAt);
+            if ((d.source === 'room' || d.source === 'signal_comment') && d.flasherUid)
+              note(d.flasherUid, d.createdAt);
           });
-        }).catch(function () {});
+        }).catch(function (e) { fetchFlashers.partial = true; });
       return Promise.all([postsJob, likesJob, roomJob]).then(function () {
         return Object.keys(byUser).sort(function (a, b) { return byUser[b] - byUser[a]; }).slice(0, 60);
       }).catch(function () { return []; });
