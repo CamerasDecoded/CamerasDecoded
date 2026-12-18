@@ -21,6 +21,8 @@
   <script src="/scripts/cd-upload.js?v=20261014b"></script>
   <script src="/scripts/group-room.js?v=20261217b"></script>
   <script src="/scripts/group-branding.js?v=20261217e"></script>
+  <script src="/scripts/partner-proof.js?v=20261217a"></script>
+  <script src="/scripts/winner-spotlight.js?v=20261217a"></script>
 
   <!-- ===== SHARED COMPONENT SCRIPTS (header logic, sidebar injection & toggle) ===== -->
   <script src="/header.js?v=20261109a"></script>
@@ -666,7 +668,43 @@
     .pd-sig-sm img{height:20px;width:auto;max-width:min(72vw,300px);min-width:0;display:block;object-fit:contain;object-position:left center}
     .commission-section .header h3.pd-sig-sm{margin-bottom:0}
     @media(max-width:600px){.referral-section .stats{flex-direction:row;justify-content:space-between;gap:12px}.referral-section .stats .stat{text-align:left}}
+
+    /* Winner spotlight row (PART 3, 2026-12-17): command surface —
+       latest member win on record (30-day window), room + share
+       doors. Honest empty row when no win is on record. */
+    .pd-spot{display:flex;gap:16px;align-items:center;padding:17px 0;border-bottom:1px solid rgba(255,255,255,.09)}
+    .pd-spot-thumb{width:84px;height:84px;border-radius:14px;object-fit:cover;flex:none;border:1px solid rgba(224,177,45,.5);display:block}
+    .pd-spot-main{flex:1;min-width:0}
+    .pd-spot-main b{font-size:18px;overflow-wrap:anywhere}
+    .pd-spot-main p{color:rgba(255,255,255,.62);margin-top:4px;line-height:1.45;font-size:14px}
+    .pd-spot-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+    .pd-spot-status{font:11px 'Space Mono',monospace;color:var(--green);margin-top:10px;min-height:14px}
+    .pd-spot-manual{display:none;width:100%;margin-top:10px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.14);border-radius:10px;color:#fff;font:12px 'Space Mono',monospace;padding:11px 12px}
+    .pd-spot-manual.show{display:block}
+    @media(max-width:600px){.pd-spot{align-items:flex-start}.pd-spot-thumb{width:64px;height:64px}}
     @media(max-width:600px){.stat-grid{grid-template-columns:1fr 1fr}.profile-section{grid-template-columns:1fr 1fr}.pd-hero{min-height:max(56svh,500px)}}
+    /* Proof panel (PART 1, 2026-12-17): the dashboard command surface.
+       Accent rule + wash sets it apart; flat divider cells, no card
+       boxes on phones. Numbers are real member counts or an honest
+       unavailable mark — never a placeholder zero. */
+    .proof-band{margin:4px 0 10px;padding:22px 0 8px;border-top:2px solid var(--partner-accent,#8deb00);background:linear-gradient(180deg,rgba(141,235,0,.07),transparent 72%)}
+    .proof-head{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+    .proof-head .pd-sig{margin:0}
+    .proof-live{font:700 10px 'Space Mono',monospace;letter-spacing:.22em;text-transform:uppercase;color:var(--green);display:inline-flex;align-items:center;gap:8px}
+    .proof-sub{color:rgba(255,255,255,.66);font-size:13.5px;line-height:1.5;margin:8px 0 4px;max-width:640px}
+    .proof-grid{display:grid;grid-template-columns:repeat(4,1fr);margin-top:14px;border-top:1px solid rgba(255,255,255,.09);border-bottom:1px solid rgba(255,255,255,.09)}
+    .proof-cell{padding:18px 14px 16px;min-width:0}
+    .proof-cell + .proof-cell{border-left:1px solid rgba(255,255,255,.07)}
+    .proof-cell .plabel{font:700 10px 'Space Mono',monospace;letter-spacing:.22em;text-transform:uppercase;color:var(--green)}
+    .proof-cell .pvalue{font-size:clamp(34px,6vw,46px);font-weight:800;letter-spacing:-.02em;line-height:1.05;margin:6px 0 2px;color:#fff}
+    .proof-cell .psub{color:rgba(255,255,255,.55);font-size:12px;line-height:1.45}
+    .proof-rows{margin-top:2px}
+    .proof-row{display:flex;justify-content:space-between;align-items:baseline;gap:18px;padding:13px 0;border-bottom:1px solid rgba(255,255,255,.07)}
+    .proof-row b{font-size:15px;white-space:nowrap}
+    .proof-row p{color:rgba(255,255,255,.62);font-size:13.5px;line-height:1.5;text-align:right;min-width:0;overflow-wrap:anywhere}
+    .proof-note{color:rgba(255,255,255,.48);font-size:12px;line-height:1.6;padding:12px 0 6px;max-width:760px}
+    .proof-note .pd-pilot{display:inline}
+    @media(max-width:600px){.proof-grid{grid-template-columns:1fr 1fr}.proof-cell:nth-child(3){border-left:0}.proof-cell:nth-child(n+3){border-top:1px solid rgba(255,255,255,.07)}.proof-row{flex-direction:column;gap:3px}.proof-row p{text-align:left}}
   </style>
 </head>
 <body>
@@ -724,6 +762,25 @@
       <!-- Partner seats (tenant pilot) — shown only when a partners
            record exists for this account; hidden otherwise. -->
       <div id="seatSections" style="display:none;">
+        <!-- Proof panel (PART 1): real member counts from public
+             records — see scripts/partner-proof.js for sources and
+             honest limits. A dash means unavailable, never zero. -->
+        <section class="proof-band reveal" id="proofSection" aria-label="Your proof">
+          <div class="proof-head">
+            <h2 class="pd-sig"><img src="/custom-site-titles/your-proof.png?v=20261217a" alt="Your Proof" onerror="this.style.display='none';this.nextElementSibling.hidden=false"><span hidden>Your Proof</span></h2>
+            <span class="proof-live"><span class="pd-live" aria-hidden="true"></span>Live counts</span>
+          </div>
+          <p class="proof-sub" id="proofSub">Counting your members from their public Arena entries, posts, wins, and streaks.</p>
+          <div class="proof-grid">
+            <div class="proof-cell"><div class="plabel">Active this week</div><div class="pvalue" id="proofActive">—</div><div class="psub" id="proofActiveSub">entered or posted, last 7 days</div></div>
+            <div class="proof-cell"><div class="plabel">Entered tonight</div><div class="pvalue" id="proofEntered">—</div><div class="psub" id="proofEnteredSub">in tonight's daily round</div></div>
+            <div class="proof-cell"><div class="plabel">Arena wins</div><div class="pvalue" id="proofWins">—</div><div class="psub" id="proofWinsSub">crowns your members hold</div></div>
+            <div class="proof-cell"><div class="plabel">Longest streak</div><div class="pvalue" id="proofStreak">—</div><div class="psub" id="proofStreakSub">days, best current run</div></div>
+          </div>
+          <div class="proof-rows" id="proofRows"></div>
+          <p class="proof-note" id="proofNote"></p>
+        </section>
+
         <div class="section-header reveal"><h2 class="pd-sig"><img src="/custom-site-titles/your-people.png?v=20261217a" alt="Your People" onerror="this.style.display='none';this.nextElementSibling.hidden=false"><span hidden>Your People</span></h2></div>
 
         <div class="seat-section reveal">
@@ -824,8 +881,13 @@
         <h2 class="pd-sig"><span class="pd-live" aria-hidden="true"></span><img src="/custom-site-titles/tonight.png?v=20261217a" alt="Tonight" onerror="this.style.display='none';this.nextElementSibling.hidden=false"><span hidden>Tonight</span></h2>
         <a class="pd-row" href="/missions.html" aria-label="Open tonight in the Arena"><div><b id="tonightName">Tonight</b><p id="tonightBrief">One photo, judged blind.</p><p class="pd-next" id="tonightCountdown">Tap to open the Arena</p></div><div class="pd-val"><strong id="tonightClose">7 PM</strong><span>Entries close CST</span></div></a>
         <div class="pd-row"><div><b>Winner crowned</b><p>Judged blind. Proven nightly.</p></div><div class="pd-val"><strong>11 PM</strong><span>CST</span></div></div>
-        <div class="pd-row"><div><b>Activity reporting</b><p class="pd-pilot">Rolling out with founding partners — built during pilot, not switched on today</p></div><div class="pd-val"><strong>—</strong><span>Pilot</span></div></div>
+        <div class="pd-row"><div><b>Your members tonight</b><p id="tonightProofNote">Counting entries from your members.</p></div><div class="pd-val"><strong id="tonightProofCount">—</strong><span>Entered</span></div></div>
       </section>
+      <section class="pd-sec reveal" id="spotlightSection" style="display:none">
+        <h2 class="pd-sig"><img src="/custom-site-titles/winner-spotlight.png?v=20261217a" alt="Winner Spotlight" onerror="this.style.display='none';this.nextElementSibling.hidden=false"><span hidden>Winner Spotlight</span></h2>
+        <div class="pd-spot" id="spotRow"></div>
+      </section>
+
       <div class="section-header reveal"><h2 class="pd-sig"><img src="/custom-site-titles/grow.png?v=20261217a" alt="Grow" onerror="this.style.display='none';this.nextElementSibling.hidden=false"><span hidden>Grow</span></h2></div>
       <!-- Referral -->
       <div class="referral-section reveal" id="referralSection">
@@ -1063,6 +1125,8 @@
     var seatPartner = null;      // partners/{id} data
     var seatPartnerId = null;
     var seatCurrentUser = null;
+    var seatMembers = null;      // roster rows from loadSeatMembers (proof reuses)
+    var seatProfiles = {};       // uid -> publicProfile, same load
     var seatAddCount = 10;       // Add Seats picker value (min 1)
 
     function seatSetText(id, value) {
@@ -1085,12 +1149,12 @@
     async function loadSeatSections(user, userData) {
       seatCurrentUser = user;
       var partnerId = userData && userData.partnerId;
-      if (!partnerId) return; // legacy partner account: no tenant record yet
+      if (!partnerId) { proofNoTenant(); return; } // legacy partner account: no tenant record yet
       try {
         var snap = await db.collection('partners').doc(partnerId).get();
-        if (!snap.exists) return;
+        if (!snap.exists) { proofNoTenant(); return; }
         var p = snap.data() || {};
-        if (p.ownerUid !== user.uid && userData.partnerRole !== 'partner_admin') return;
+        if (p.ownerUid !== user.uid && userData.partnerRole !== 'partner_admin') { proofNoTenant(); return; }
         seatPartner = p;
         seatPartnerId = partnerId;
         // GROUP LOOP FIX 2026-12-17: the hero link pointed at the
@@ -1119,6 +1183,7 @@
         renderPartnerBanner();
         renderBrandingEditor();
         renderPackGrid();
+        loadSpotlightRow();
         await loadSeatMembers();
         await loadSeatWaitlist();
         await loadSeatRequests();
@@ -1126,7 +1191,117 @@
         // Rules not pasted yet or offline: seat sections stay hidden,
         // the rest of the dashboard is unaffected.
         console.warn('Seat sections unavailable:', err && err.message);
+        proofNoTenant();
       }
+    }
+    // No tenant record (or it could not be read): the proof panel
+    // stays hidden with the seat sections, and Tonight says so
+    // plainly instead of counting forever.
+    function proofNoTenant() {
+      seatSetText('tonightProofNote', 'Member counts start once your partner group is set up.');
+    }
+
+
+    /* ---- Winner spotlight row (PART 3, 2026-12-17) ----
+       Latest member win on real record (scripts/winner-spotlight.js:
+       arenaRounds winnerUid in the group, or a group duel with
+       groupId == this group), 30-day window. No win = honest empty
+       row with the next chance named. Never an invented winner. */
+    async function loadSpotlightRow() {
+      var sec = document.getElementById('spotlightSection');
+      var row = document.getElementById('spotRow');
+      if (!sec || !row || !seatPartner || !seatPartner.groupId ||
+          !window.CDWinnerSpotlight) return;
+      var WS = window.CDWinnerSpotlight;
+      var gid = seatPartner.groupId;
+      var groupName = (seatPartner.branding && seatPartner.branding.name) ||
+        seatPartner.companyName || 'your group';
+      var win = null;
+      try {
+        win = await WS.createWinnerSpotlight({ db: db })
+          .load({ groupId: gid, maxAgeDays: 30 });
+      } catch (e) { win = null; }
+      row.innerHTML = '';
+      var main = document.createElement('div');
+      main.className = 'pd-spot-main';
+      var title = document.createElement('b');
+      var sub = document.createElement('p');
+      var actions = document.createElement('div');
+      actions.className = 'pd-spot-actions';
+      var status = document.createElement('div');
+      status.className = 'pd-spot-status';
+      status.setAttribute('aria-live', 'polite');
+      var manual = document.createElement('input');
+      manual.className = 'pd-spot-manual'; manual.readOnly = true;
+      manual.setAttribute('aria-label', 'Copy this link');
+      function showManual(url) {
+        manual.value = url; manual.classList.add('show');
+        manual.focus(); manual.select();
+        status.textContent = 'Copy this link to share it.';
+      }
+      function roomDoor(label) {
+        var a = document.createElement('a');
+        a.className = 'btn-sm'; a.href = WS.roomPath(gid);
+        a.textContent = label;
+        return a;
+      }
+      if (!win) {
+        title.textContent = 'No member win on record yet';
+        sub.textContent = 'When someone from ' + groupName +
+          ' takes the Arena or a group duel, the crown lands here. ' +
+          'Tonight is the next chance — entries close 7 PM CST, winner 11 PM CST.';
+        actions.appendChild(roomDoor('Open your group room'));
+        var arena = document.createElement('a');
+        arena.className = 'btn-sm'; arena.href = '/missions.html';
+        arena.textContent = 'Tonight in the Arena';
+        actions.appendChild(arena);
+      } else {
+        if (win.imageUrl) {
+          var img = document.createElement('img');
+          img.className = 'pd-spot-thumb'; img.alt = '';
+          img.loading = 'lazy'; img.src = win.imageUrl;
+          img.onerror = function () { img.remove(); };
+          row.appendChild(img);
+        }
+        var tonight = WS.isTonight(win.closedMs, Date.now());
+        title.textContent = win.winnerName + ' — latest member win';
+        sub.textContent = (win.kind === 'duel'
+          ? 'Won the group duel "' + win.title + '"' +
+            (win.loserName ? ' against ' + win.loserName : '') + '.'
+          : 'Won the Arena — "' + win.title + '". Judged blind, proven nightly.') +
+          ' ' + (tonight ? 'Crowned tonight.' : 'Crowned ' + WS.fmtDate(win.closedMs) + '.');
+        var shareBtn = document.createElement('button');
+        shareBtn.type = 'button'; shareBtn.className = 'btn-sm';
+        shareBtn.textContent = 'Share the win';
+        shareBtn.onclick = async function () {
+          var r = await WS.shareWin(win, groupName, gid, {});
+          if (r.method === 'share') status.textContent = 'Shared.';
+          else if (r.method === 'copy') status.textContent = 'Win copied — paste it anywhere.';
+          else if (r.method === 'manual') showManual(r.payload.url);
+          else status.textContent = '';
+        };
+        var roomBtn = document.createElement('button');
+        roomBtn.type = 'button'; roomBtn.className = 'btn-sm';
+        roomBtn.textContent = 'Copy room link';
+        roomBtn.onclick = async function () {
+          var r = await WS.copyRoomLink(gid, {});
+          if (r.method === 'copy') status.textContent = 'Room link copied.';
+          else showManual(r.url);
+        };
+        var result = document.createElement('a');
+        result.className = 'btn-sm'; result.href = WS.resultPath(win);
+        result.textContent = win.kind === 'duel' ? 'See the duel' : 'See the crown';
+        actions.appendChild(shareBtn);
+        actions.appendChild(roomDoor('Open room'));
+        actions.appendChild(roomBtn);
+        actions.appendChild(result);
+      }
+      main.appendChild(title); main.appendChild(sub);
+      main.appendChild(actions); main.appendChild(status);
+      main.appendChild(manual);
+      row.appendChild(main);
+      sec.style.display = '';
+      sec.classList.add('visible');
     }
 
     function renderSeatCounter() {
@@ -1447,17 +1622,25 @@
           .collection('members').orderBy('claimedAt', 'asc').limit(200).get();
         var members = [];
         snap.forEach(function (d) { var m = d.data() || {}; m.uid = d.id; members.push(m); });
+        seatMembers = members;
         if (!members.length) {
+          seatProfiles = {};
           list.innerHTML = '<div class="member-empty">No members yet. Share your join link to fill your first seats.</div>';
+          loadProofPanel();
           return;
         }
         // Names/avatars come from publicProfiles (world-readable).
+        // The proof panel reuses this exact roster + profile load —
+        // the instructor dashboard pattern (one roster read feeds the
+        // stats strip and the table), no second sweep.
         var profiles = {};
         await Promise.all(members.map(function (m) {
           return db.collection('publicProfiles').doc(m.uid).get().then(function (s) {
             if (s.exists) profiles[m.uid] = s.data() || {};
           }).catch(function () {});
         }));
+        seatProfiles = profiles;
+        loadProofPanel();
         list.innerHTML = '';
         var stack=document.getElementById('memberStack');
         if(stack){
@@ -1502,7 +1685,110 @@
         });
       } catch (err) {
         console.warn('Could not load members:', err && err.message);
+        renderProofUnavailable();
       }
+    }
+
+    // ---- Proof panel (PART 1) ----
+    // Counts come from scripts/partner-proof.js: public feed entry
+    // announcements + room posts for activity, publicProfiles for
+    // Arena wins/streaks, duelRecords for duel wins. Blind-judging
+    // markers (arenaRounds entrants) are never read — see the module
+    // header. Null renders as an unavailable dash, never a zero.
+    function proofRow(label, text) {
+      var row = document.createElement('div');
+      row.className = 'proof-row';
+      var b = document.createElement('b'); b.textContent = label;
+      var p = document.createElement('p'); p.textContent = text;
+      row.appendChild(b); row.appendChild(p);
+      return row;
+    }
+    function renderProofUnavailable() {
+      seatSetText('proofSub', 'Your member counts could not be loaded. Check your connection and reload — nothing here is estimated.');
+      seatSetText('proofNote', '');
+      seatSetText('tonightProofNote', 'Member entries could not be counted right now.');
+    }
+    function renderProof(proof) {
+      var n = proof.memberCount;
+      function val(v, capped) {
+        if (v === null || v === undefined) return '—';
+        return String(v) + (capped ? '+' : '');
+      }
+      seatSetText('proofActive', val(proof.activeThisWeek, proof.activityCapped));
+      seatSetText('proofActiveSub', proof.activeThisWeek === null
+        ? 'activity could not be counted right now'
+        : 'of ' + n + (n === 1 ? ' member' : ' members') + ' · entered or posted, last 7 days' +
+          (proof.activityPartial ? ' · some sources unavailable, count is a floor' : '') +
+          (proof.activityCapped ? ' · at least this many' : ''));
+      seatSetText('proofEntered', val(proof.enteredTonight, proof.enteredCapped));
+      seatSetText('proofEnteredSub', proof.enteredTonight === null
+        ? 'tonight\u2019s entries could not be counted right now'
+        : 'in tonight\u2019s daily round · entries close 7 PM CST');
+      seatSetText('proofWins', val(proof.arenaWins, false));
+      seatSetText('proofWinsSub', 'Arena crowns held · from ' + proof.arenaWinsCounted +
+        ' of ' + n + ' member profiles');
+      seatSetText('proofStreak', proof.longestStreak ? String(proof.longestStreak.days) : '—');
+      seatSetText('proofStreakSub', proof.longestStreak
+        ? 'days · ' + proof.longestStreak.name + ' holds the longest current run'
+        : (n ? 'no member is on a streak of 2+ days yet' : 'days, best current run'));
+
+      seatSetText('proofSub', n === 0
+        ? 'No members yet. Share your join link — the first seat claimed starts your proof.'
+        : 'Real counts from your ' + n + (n === 1 ? ' member' : ' members') +
+          ' — their public Arena entries, posts, wins, and streaks.');
+
+      var rows = document.getElementById('proofRows');
+      if (rows) {
+        rows.innerHTML = '';
+        if (n > 0) {
+          rows.appendChild(proofRow('Entered tonight',
+            proof.enteredTonight === null ? 'Could not be counted right now.'
+              : proof.enteredNames.length ? proof.enteredNames.slice(0, 8).join(', ') +
+                  (proof.enteredNames.length > 8 ? ' and ' + (proof.enteredNames.length - 8) + ' more' : '')
+              : 'No member has entered tonight yet. Entries close 7 PM CST.'));
+          rows.appendChild(proofRow('On a streak',
+            proof.onStreak
+              ? proof.onStreak + (proof.onStreak === 1 ? ' member' : ' members') + ' at 2+ days — ' +
+                proof.streakHolders.map(function (h) { return h.name + ' (' + h.days + 'd)'; }).join(', ')
+              : 'Nobody is on a streak of 2+ days yet.'));
+          rows.appendChild(proofRow('Duel wins',
+            proof.duelWins + ' duel ' + (proof.duelWins === 1 ? 'win' : 'wins') +
+            ' across your members' +
+            (proof.duelCounted < n ? ' · counted from ' + proof.duelCounted + ' of ' + n + ' records' : '') +
+            (proof.topArenaWinner ? ' · most Arena crowns: ' + proof.topArenaWinner.name +
+              ' (' + proof.topArenaWinner.wins + ')' : '')));
+        }
+      }
+      var note = document.getElementById('proofNote');
+      if (note) {
+        note.textContent = '';
+        if (n > 0) {
+          note.appendChild(document.createTextNode(
+            'How this counts: entered tonight reads the public entry announcements for tonight\u2019s round; ' +
+            'active reads public entries and posts plus your group room, last 7 days; wins and streaks read ' +
+            'member public profiles, which update when a member opens their profile. '));
+          var pilot = document.createElement('span');
+          pilot.className = 'pd-pilot';
+          pilot.textContent = 'Quiet learning activity is not counted yet — that reporting is still in pilot.';
+          note.appendChild(pilot);
+        }
+      }
+      // Tonight section row mirrors the same real count; the old
+      // pilot label is gone because this number is now sourced.
+      seatSetText('tonightProofCount', val(proof.enteredTonight, proof.enteredCapped));
+      seatSetText('tonightProofNote', proof.enteredTonight === null
+        ? 'Member entries could not be counted right now.'
+        : n === 0 ? 'No members yet — share your join link to fill your first seats.'
+        : proof.enteredTonight === 0 ? 'No member has entered tonight yet. Entries close 7 PM CST.'
+        : 'Your members are on tonight\u2019s wall, judged blind.');
+    }
+    function loadProofPanel() {
+      if (!window.CDPartnerProof || !seatMembers) { renderProofUnavailable(); return; }
+      window.CDPartnerProof.loadProof({ db: db, firebase: firebase }, {
+        groupId: seatPartner && seatPartner.groupId,
+        memberUids: seatMembers.map(function (m) { return m.uid; }),
+        profiles: seatProfiles
+      }).then(renderProof).catch(renderProofUnavailable);
     }
     function removeSeatMember(memberUid, label, btn) {
       if (!confirm('Remove ' + label + ' from your group? Their seat returns to your pool. Their Cameras Decoded account stays theirs.')) return;

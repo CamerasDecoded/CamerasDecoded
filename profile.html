@@ -25,6 +25,7 @@
   <script src="/scripts/gear-share.js?v=20261014a"></script>
   <script src="/scripts/social.js?v=20261217a"></script>
   <script src="/scripts/duel-themes.js?v=20261203a"></script>
+  <script src="/scripts/group-rivalry.js?v=20261217b"></script>
 
   <!-- ===== SHARED COMPONENT SCRIPTS ===== -->
   <script src="/header.js?v=20261109a"></script>
@@ -2827,6 +2828,56 @@
       setTimeout(function () { mo.disconnect(); if (!document.getElementById('cdBootVeil')) open(); }, 30000);
     }
 
+    /* Group rivalry deep link (PART 2, 2026-12-17): the room's
+       Challenge button lands here as
+       /profile.html?u=<uid>&challenge=1&group=<gid>&groupName=<name>
+       and opens this same challenge sheet with the group stamp
+       attached, so the duel created from it carries groupId +
+       groupName and rides the room feed. The group name is re-read
+       from the group doc before the sheet opens (the URL copy is
+       only a fallback); membership itself is enforced by the duel
+       create rule, which requires both duelists to be members. */
+    var ppGroupChallenge = (function () {
+      try {
+        var q = new URLSearchParams(window.location.search);
+        if (q.get('challenge') !== '1' || !q.get('group')) return null;
+        return { groupId: q.get('group'),
+                 groupName: (q.get('groupName') || '').slice(0, 80) };
+      } catch (e) { return null; }
+    })();
+    function ppWhenVeilGone(fn) {
+      if (!document.getElementById('cdBootVeil')) { fn(); return; }
+      var mo = new MutationObserver(function () {
+        if (!document.getElementById('cdBootVeil')) { mo.disconnect(); fn(); }
+      });
+      mo.observe(document.documentElement, { childList: true });
+      setTimeout(function () { mo.disconnect(); if (!document.getElementById('cdBootVeil')) fn(); }, 30000);
+    }
+    var ppGroupChallengeDone = false;
+    function ppMaybeOpenGroupChallenge(info, viewerUid) {
+      if (ppGroupChallengeDone || !ppGroupChallenge || !info) return;
+      if (!viewerUid || viewerUid === info.uid) return;
+      ppGroupChallengeDone = true;
+      var target = Object.assign({}, info, {
+        groupId: ppGroupChallenge.groupId,
+        groupName: ppGroupChallenge.groupName
+      });
+      function open() { try { ppOpenChallengeSheet(target); } catch (e) {} }
+      if (db) {
+        db.collection('groups').doc(target.groupId).get().then(function (snap) {
+          if (snap && snap.exists && snap.data()) {
+            if (snap.data().name) target.groupName = String(snap.data().name).slice(0, 80);
+            /* Private room = private duel: stamp the room mode so
+               rules lock the duel to members and no Signal post
+               ever carries it. Shared room stays open. */
+            target.groupVisibility = snap.data().visibility === 'public' ? 'public' : 'private';
+          }
+        }).catch(function () {}).then(function () { ppWhenVeilGone(open); });
+      } else {
+        ppWhenVeilGone(open);
+      }
+    }
+
     function renderProfile(data) {
       // Update shared components
       if (window.Header && typeof window.Header.setUserData === 'function') {
@@ -5329,7 +5380,12 @@ var _pfProCache = null;
       var nameEl = document.getElementById('ppChallengeName');
       if (nameEl) nameEl.textContent = isOpen ? 'anyone' : (info.displayName || info.username || 'Operator');
       var subEl = document.getElementById('ppChallengeSub');
-      if (subEl) subEl.textContent = isOpen ? PP_CHALLENGE_SUB_OPEN : PP_CHALLENGE_SUB_NAMED;
+      if (subEl) subEl.textContent = isOpen ? PP_CHALLENGE_SUB_OPEN
+        : (info && info.groupId
+          ? 'Group duel' + (info.groupName ? ' for ' + info.groupName : '') +
+            ' — it rides the room feed, the group votes on the winner, and the result moves the standings. ' +
+            PP_CHALLENGE_SUB_NAMED
+          : PP_CHALLENGE_SUB_NAMED);
       var sendBtn = document.getElementById('ppChallengeSend');
       if (sendBtn) sendBtn.textContent = isOpen ? 'Post open challenge' : 'Send challenge';
       var input = document.getElementById('ppThemeInput');
@@ -5620,18 +5676,30 @@ var _pfProCache = null;
         var q2 = col.where('challengerUid', '==', opp.uid).get().catch(function () { return null; });
         return Promise.all([q1, q2]).then(function (res) {
           var now = Date.now();
-          var live = null;
+          var all = [];
           res.forEach(function (snap) {
             if (!snap) return;
             snap.forEach(function (d) {
-              var data = d.data();
-              var pair = (data.challengerUid === me.uid && data.opponentUid === opp.uid) ||
-                         (data.challengerUid === opp.uid && data.opponentUid === me.uid);
-              if (pair && !ppIsDuelTerminal(data, now)) live = live || d.id;
+              var data = d.data(); data.id = d.id; all.push(data);
             });
           });
+          /* Group challenge: only a live duel in this same group
+             blocks — a plain duel between the pair does not stop
+             the room rivalry. Plain challenges keep the old guard. */
+          var live = null;
+          if (window.CDGroupRivalry) {
+            var hit = window.CDGroupRivalry.livePairDuel(
+              all, me.uid, opp.uid, opp.groupId || '', now);
+            if (hit) live = hit.id;
+          } else {
+            all.forEach(function (data) {
+              var pair = (data.challengerUid === me.uid && data.opponentUid === opp.uid) ||
+                         (data.challengerUid === opp.uid && data.opponentUid === me.uid);
+              if (pair && !ppIsDuelTerminal(data, now)) live = live || data.id;
+            });
+          }
           if (live) { window.location.href = '/duel.html?d=' + live; return null; }
-          return ppAddDuel(col, {
+          var payload = {
             challengerUid: me.uid,
             challengerName: myName,
             challengerAvatar: myAvatar,
@@ -5647,7 +5715,15 @@ var _pfProCache = null;
             declinedAt: null,
             voteBy: null,
             winnerUid: null
-          });
+          };
+          /* Challenged from the room: stamp the group so the duel
+             rides the room feed and moves its standings. */
+          if (opp.groupId) {
+            payload.groupId = opp.groupId;
+            payload.groupName = String(opp.groupName || '').slice(0, 80);
+            payload.groupVisibility = opp.groupVisibility === 'public' ? 'public' : 'private';
+          }
+          return ppAddDuel(col, payload);
         });
       }).then(function (ref) {
         if (ref) window.location.href = '/duel.html?d=' + ref.id;
@@ -6481,7 +6557,15 @@ var _pfProCache = null;
       if (challengeBtn) {
         challengeBtn.onclick = function () {
           if (needAuth('Sign in to challenge operators')) return;
-          ppOpenChallengeSheet(info);
+          /* Arrived from a group room: the manual tap keeps the
+             group stamp the deep link carried. */
+          var target = (ppGroupChallenge && viewerUid && viewerUid !== info.uid)
+            ? Object.assign({}, info, {
+                groupId: ppGroupChallenge.groupId,
+                groupName: ppGroupChallenge.groupName
+              })
+            : info;
+          ppOpenChallengeSheet(target);
         };
       }
     }
@@ -6500,6 +6584,7 @@ var _pfProCache = null;
             return;
           }
           renderPublicView(info, viewerUid);
+          ppMaybeOpenGroupChallenge(info, viewerUid);
         } catch (err) {
           document.getElementById('loadingState').innerHTML = '<p>Could not load profile.</p>';
         }
