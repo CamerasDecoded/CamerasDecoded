@@ -423,7 +423,7 @@
   <script src="/scripts/firebase-init.js?v=20261007b"></script>
   <script src="/scripts/cd-upload.js?v=20261014b"></script>
   <script src="/scripts/duel-themes.js?v=20261203a"></script>
-  <script src="/scripts/group-rivalry.js?v=20261217a"></script>
+  <script src="/scripts/group-rivalry.js?v=20261217b"></script>
   <script>
   (function () {
     'use strict';
@@ -993,6 +993,15 @@
         }, Date.now(), function (ms) { return clientTs(ms); },
           firebase.firestore.FieldValue.serverTimestamp());
         if (!payload) throw new Error('bad-rematch');
+        if (payload.groupId) {
+          return db.collection('groups').doc(payload.groupId).get()
+            .then(function (snap) {
+              var vis = snap && snap.exists && snap.data() &&
+                snap.data().visibility === 'public' ? 'public' : 'private';
+              payload.groupVisibility = vis;
+              return col.add(payload);
+            });
+        }
         return col.add(payload);
       }).then(function (ref) {
         if (ref) window.location.href = '/duel.html?d=' + encodeURIComponent(ref.id);
@@ -1078,7 +1087,13 @@
             notifyGroupVoteMembers();
           }
         });
-      }).catch(function () {
+      }).catch(function (err) {
+        if (err && (err.code === 'permission-denied' ||
+            /permission/i.test(String(err.message || '')))) {
+          showError('Private group duel',
+            'This duel belongs to a private group. Members of that group can open it from their room.');
+          return;
+        }
         showError('Could not load the duel', 'The duel is on record, but it would not load. Check your connection and reload.');
       });
     }

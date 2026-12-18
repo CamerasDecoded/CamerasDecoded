@@ -221,6 +221,9 @@
     if (old.groupId) {
       payload.groupId = old.groupId;
       payload.groupName = String(old.groupName || '').slice(0, 80);
+      /* Carry the room mode; duel.html re-reads the group doc and
+         overrides with the CURRENT mode before creating. */
+      payload.groupVisibility = old.groupVisibility === 'public' ? 'public' : 'private';
     }
     if (!payload.theme) return null;
     return payload;

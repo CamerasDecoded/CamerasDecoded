@@ -161,6 +161,7 @@ async function main() {
     assert.equal(p.brief, base.brief);
     assert.equal(p.groupId, "grp1");
     assert.equal(p.groupName, "Night Crew");
+    assert.equal(p.groupVisibility, "private"); // unstamped legacy group duel rematches private
     assert.equal(p.rematchOf, "duel42");
     assert.equal(p.acceptBy.__ms, NOW + R.DAY_MS);
     assert.equal(p.acceptedAt, null);
@@ -173,6 +174,7 @@ async function main() {
     const p2 = R.rematchPayload(plain, "duel9",
       { uid: "maya", name: "Maya" }, NOW, makeTs, "SERVER_TS");
     assert.equal("groupId" in p2, false);
+    assert.equal("groupVisibility" in p2, false);
   });
 
   await check("duplicate guard is group-scoped for group challenges", () => {
