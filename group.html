@@ -11,7 +11,7 @@
   <script src="/scripts/firebase-init.js?v=20261007b"></script>
   <script src="/scripts/user-state.js?v=20261204a"></script>
   <script src="/scripts/cd-upload.js?v=20261014b"></script>
-  <script src="/scripts/group-room.js?v=20261217d"></script>
+  <script src="/scripts/group-room.js?v=20261218a"></script>
   <script src="/scripts/group-branding.js?v=20261217e"></script>
   <script src="/scripts/group-rivalry.js?v=20261217b"></script>
   <script src="/scripts/winner-spotlight.js?v=20261217a"></script>
@@ -424,6 +424,25 @@ border-radius:999px;padding:5px 10px}
 .spot-manual{display:none;width:100%;margin-top:10px;background:var(--surface-2);border:1px solid var(--border);border-radius:10px;color:var(--text);font-family:var(--font-d);font-size:12px;padding:11px 12px}
 .spot-manual.show{display:block}
 @media(min-width:900px){.spot-card{grid-template-columns:1.1fr .9fr;align-items:center}.spot-photo{max-height:480px}}
+/* ---- Request to join (2026-12-18): private gate + pending wall.
+   Flat divider rows, partner accent, no identity on the gate. ---- */
+.private-gate{max-width:560px;margin:24px auto 0;padding:8px 4px 40px;text-align:left}
+.private-gate-title{font-size:clamp(30px,7vw,44px);font-weight:900;line-height:1.02;text-transform:uppercase;margin-bottom:12px}
+.private-gate p{font-size:15px;color:#d7e2d0;font-weight:600;line-height:1.6;margin-bottom:20px}
+.private-gate-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.private-gate .gate-status{font-family:var(--font-d);font-size:12px;color:var(--muted);margin-top:14px;line-height:1.6}
+.btn-gate{background:var(--group-accent);border:none;color:#071007;border-radius:999px;padding:13px 24px;font-family:var(--font-b);font-size:14px;font-weight:900;cursor:pointer;text-decoration:none;display:inline-block}
+.btn-gate:disabled{opacity:.5;cursor:default}
+.btn-gate-ghost{background:transparent;border:1px solid var(--border);color:var(--text);border-radius:999px;padding:12px 20px;font-family:var(--font-d);font-size:12px;font-weight:700;cursor:pointer;text-decoration:none;display:inline-block}
+.pending-requests{margin-bottom:8px}
+.pending-head{font-family:var(--font-d);font-size:11px;letter-spacing:.18em;color:var(--group-accent);padding:14px 0 4px}
+.request-row{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--border)}
+.request-actions{margin-left:auto;display:flex;gap:8px;flex-shrink:0}
+.request-approve{background:var(--group-accent);border:none;color:#071007;border-radius:999px;padding:9px 16px;font:900 12px var(--font-b);cursor:pointer}
+.request-decline{background:transparent;border:1px solid var(--border);color:var(--muted);border-radius:999px;padding:8px 14px;font:700 12px var(--font-b);cursor:pointer}
+.request-approve:disabled,.request-decline:disabled{opacity:.5;cursor:default}
+.request-status{font-family:var(--font-d);font-size:11px;color:var(--muted-2);margin-top:3px}
+
 
 
   </style>
@@ -482,6 +501,7 @@ border-radius:999px;padding:5px 10px}
       <div class="sec-title"><img src="/custom-site-titles/members.png?v=20261217a" alt="Members"
         onerror="this.style.display='none';this.nextElementSibling.hidden=false" /><span class="title-fallback" hidden>MEMBERS</span><span class="sec-count" id="membersCount"></span></div>
       <input class="member-search" id="memberSearch" type="search" placeholder="Find a member…" aria-label="Find a member" style="display:none" />
+      <div id="pendingRequests" class="pending-requests" style="display:none"></div>
       <div id="memberList"><div class="loading">Loading members…</div></div>
       <button class="member-more" id="btnMembersMore" type="button" style="display:none">Show everyone</button>
     </section>
@@ -1125,6 +1145,195 @@ function renderWelcome(){
   }
 }
 
+
+/* ---- Request to join (2026-12-18) ----
+   A private room link reveals nothing: no name, banner, members,
+   or contents, and a private room looks like a room that does not
+   exist. The gate is the whole page — log in and return, or ask
+   the host. The stuck loading shell clears with it. */
+function clearRoomShell(){
+  ['hostNudgeSection','pinnedSection','spotlightSection','tonightSection',
+   'rivalrySection','welcomeCard','bannerRow','membersSection','wallTitle',
+   'btnPostToggle','composer','conversationList','chatSection','roomRail',
+   'chatComposer','removedSection','roomAdminRow'].forEach(function(id){
+    var el=document.getElementById(id);
+    if(el){ el.style.display='none'; el.classList.remove('open'); }
+  });
+  joinRow.innerHTML='';
+}
+function myRequestProfile(u){
+  return firebase.firestore().collection('publicProfiles').doc(u.uid).get()
+    .then(function(snap){
+      var p=snap.exists?(snap.data()||{}):{};
+      return { name:p.displayName||p.username||
+          (window.USER&&window.USER.name)||u.displayName||'Operator',
+        handle:p.username||'',
+        avatarUrl:p.avatarUrl||stampAvatar(u)||null };
+    }).catch(function(){
+      return { name:(window.USER&&window.USER.name)||u.displayName||'Operator',
+        handle:'', avatarUrl:stampAvatar(u)||null };
+    });
+}
+function gateStatusHtml(req){
+  if(!req) return '';
+  var api=groupRoomApi();
+  var state=api?api.joinRequestState(req,Date.now()):{status:req.status};
+  if(state.status==='pending')
+    return 'Your request is with the host. Track it on your dashboard under Your Group.';
+  if(state.status==='waitlisted')
+    return 'Approved — every seat is taken right now. Your seat claims itself from your dashboard when one opens.';
+  if(state.status==='approved')
+    return 'You are approved. Opening the room…';
+  if(state.status==='declined'&&!state.canRequest){
+    var d=new Date(state.cooldownUntilMs);
+    return 'You can request again after '+d.toLocaleDateString(undefined,
+      {month:'long',day:'numeric'})+'.';
+  }
+  return '';
+}
+/* Request controls shared by the private gate and the shared-room
+   join row. States: none/withdrawn/declined-past-cooldown can ask;
+   pending can withdraw; declined in cooldown waits; waitlisted
+   tries promotion; approved reloads into the room. */
+async function renderRequestControls(box){
+  if(!box) return;
+  var u=firebase.auth().currentUser;
+  var api=groupRoomApi();
+  if(!api){ box.innerHTML=''; return; }
+  if(!u){
+    box.innerHTML='<div class="private-gate-actions">'+
+      '<button class="btn-gate" id="btnGateLogin" type="button">Log in to request</button>'+
+      '<a class="btn-gate-ghost" href="/signup.html?next='+
+        encodeURIComponent('/group.html?id='+gid)+'">Create account</a></div>';
+    var lb=box.querySelector('#btnGateLogin');
+    if(lb) lb.onclick=function(){
+      try{ sessionStorage.setItem('cd_post_login_redirect',
+        '/group.html?id='+gid); }catch(e){}
+      location.href='/login.html';
+    };
+    return;
+  }
+  box.innerHTML='<div class="gate-status">Checking your request…</div>';
+  var req=await api.getJoinRequest(u.uid,gid);
+  if(req&&req.status==='approved'){
+    var flag='cd_join_approved_reload_'+gid;
+    var tried=false;
+    try{ tried=sessionStorage.getItem(flag)==='1';
+      sessionStorage.setItem(flag,'1'); }catch(e){}
+    if(!tried){ location.reload(); return; }
+    box.innerHTML='<div class="gate-status">You are approved, but the room '+
+      'has not opened yet. Give it a moment, then reopen this link.</div>';
+    return;
+  }
+  if(req&&req.status==='waitlisted'&&window.CDPartner){
+    var promo=await api.promoteWaitlistedRequest(u.uid,gid,
+      function(code,usr){ return window.CDPartner.claimSeat(code,usr); });
+    if(promo.state==='promoted'){ location.reload(); return; }
+  }
+  var state=api.joinRequestState(req,Date.now());
+  var status=gateStatusHtml(req);
+  var actions='';
+  if(state.canRequest)
+    actions='<button class="btn-gate" id="btnRequestJoin" type="button">Request to join</button>';
+  else if(state.status==='pending')
+    actions='<button class="btn-gate-ghost" id="btnWithdrawRequest" type="button">Withdraw request</button>';
+  box.innerHTML='<div class="private-gate-actions">'+actions+'</div>'+
+    (status?'<div class="gate-status">'+esc(status)+'</div>':'')+
+    '<div class="gate-status" id="requestNote"></div>';
+  var note=box.querySelector('#requestNote');
+  var rb=box.querySelector('#btnRequestJoin');
+  if(rb) rb.onclick=async function(){
+    rb.disabled=true; rb.textContent='Sending…';
+    try{
+      var prof=await myRequestProfile(u);
+      var r=await api.requestToJoin(u.uid,gid,prof);
+      if(r.ok){ renderRequestControls(box); return; }
+      if(note) note.textContent=(r.reason==='declined')
+        ? 'You can request again after the cooldown ends.'
+        : 'That request could not be sent. Try again in a moment.';
+      rb.disabled=false; rb.textContent='Request to join';
+    }catch(e){
+      if(note) note.textContent='That request could not be sent. Try again in a moment.';
+      rb.disabled=false; rb.textContent='Request to join';
+    }
+  };
+  var wb=box.querySelector('#btnWithdrawRequest');
+  if(wb) wb.onclick=async function(){
+    wb.disabled=true;
+    var r=await api.withdrawJoinRequest(u.uid,gid);
+    if(r.ok){ renderRequestControls(box); return; }
+    if(note) note.textContent='Could not withdraw just now. Try again.';
+    wb.disabled=false;
+  };
+}
+function renderPrivateGate(){
+  clearRoomShell();
+  document.title='Private room — Cameras Decoded';
+  var u=firebase.auth().currentUser;
+  hero.innerHTML='<div class="private-gate">'+
+    '<span class="mode-chip">PRIVATE ROOM</span>'+
+    '<div class="private-gate-title">Members only.</div>'+
+    '<p>This is a private room. Only its members can see it. '+
+    (u?'Ask the host to let you in — they approve or decline, and your dashboard tracks the answer.'
+       :'Log in to request to join, and you will land right back here.')+
+    '</p><div id="gateActions"></div></div>';
+  renderRequestControls(document.getElementById('gateActions'));
+}
+/* Pending requests on the member wall — host/co-host only. The
+   bell taps their shoulder; this wall is where the decision lands. */
+async function renderPendingRequests(){
+  var box=document.getElementById('pendingRequests');
+  var api=groupRoomApi();
+  if(!box||!api||!(isOwner||isMod)||isArchived){ if(box) box.style.display='none'; return; }
+  var rows=await api.listPendingJoinRequests(gid);
+  if(!rows.length){ box.style.display='none'; box.innerHTML=''; return; }
+  var sec=document.getElementById('membersSection');
+  if(sec) sec.classList.add('open');
+  box.style.display='block';
+  box.innerHTML='<div class="pending-head">JOIN REQUESTS · '+rows.length+'</div>';
+  var me=firebase.auth().currentUser;
+  rows.forEach(function(req){
+    var row=document.createElement('div'); row.className='request-row';
+    var main=document.createElement('a'); main.className='member-main';
+    main.href='/profile.html?u='+encodeURIComponent(req.uid);
+    var av=document.createElement('span'); av.className='member-avatar';
+    fillAvatar(av,{authorAvatar:req.avatarUrl,authorName:req.name});
+    var who=document.createElement('span'); who.className='member-who';
+    var nm=document.createElement('div'); nm.className='member-name';
+    nm.textContent=req.name||'Operator'; who.appendChild(nm);
+    var sub=document.createElement('div'); sub.className='request-status';
+    sub.textContent=(req.handle?'@'+req.handle+' · ':'')+
+      'asked '+timeAgo(req.requestedAt);
+    who.appendChild(sub);
+    main.appendChild(av); main.appendChild(who); row.appendChild(main);
+    var actions=document.createElement('span'); actions.className='request-actions';
+    var approve=document.createElement('button'); approve.type='button';
+    approve.className='request-approve'; approve.textContent='Approve';
+    var decline=document.createElement('button'); decline.type='button';
+    decline.className='request-decline'; decline.textContent='Decline';
+    function decide(decision,btn){
+      approve.disabled=true; decline.disabled=true;
+      btn.textContent=decision==='approve'?'Approving…':'Declining…';
+      api.decideJoinRequest(me.uid,gid,req.uid,decision).then(function(r){
+        if(r.ok){ loadMembers(); return; }
+        approve.disabled=false; decline.disabled=false;
+        approve.textContent='Approve'; decline.textContent='Decline';
+        sub.textContent=(r.reason==='closed')
+          ? 'This group is not accepting members right now.'
+          : 'That decision could not land. Try again.';
+      }).catch(function(){
+        approve.disabled=false; decline.disabled=false;
+        approve.textContent='Approve'; decline.textContent='Decline';
+        sub.textContent='That decision could not land. Try again.';
+      });
+    }
+    approve.onclick=function(){ decide('approve',approve); };
+    decline.onclick=function(){ decide('decline',decline); };
+    actions.appendChild(approve); actions.appendChild(decline);
+    row.appendChild(actions); box.appendChild(row);
+  });
+}
+
 async function init(){
   if(!gid){ hero.innerHTML='<div class="empty">No club selected.</div>'; return; }
   if(typeof firebase==='undefined'||!firebase.apps||!firebase.apps.length){
@@ -1152,7 +1361,7 @@ async function init(){
         const heal=await window.CDGroupRoom.createGroupRoom({db:db,firebase:firebase})
           .ensureForGroup(u0.uid,gid);
         if(heal && heal.ok){ init(); return; }
-        if(heal && (heal.reason==='write-failed')){
+        if(heal && (heal.reason==='write-failed')){ clearRoomShell();
           hero.innerHTML='<div class="empty">Your seat is claimed, but your room access could not be set up yet. '+
             '<button class="btn-join" id="btnHealRetry" type="button">Retry</button>'+
             '<div style="margin-top:12px">If it keeps failing, let your group know — your seat itself is safe.</div></div>';
@@ -1162,10 +1371,10 @@ async function init(){
         }
       }catch(e2){}
     }
-    hero.innerHTML='<div class="empty">This is a private room. Only its members can see it.</div>';
+    renderPrivateGate();
     return;
   }
-  if(!doc.exists){ hero.innerHTML='<div class="empty">Club not found.</div>'; return; }
+  if(!doc.exists){ renderPrivateGate(); return; }
   clubData=doc.data();
   isCohort=clubData.type==='cohort';
   isShared=window.CDGroupBranding?window.CDGroupBranding.isSharedGroup(clubData):clubData.visibility==='public';
@@ -1746,6 +1955,10 @@ async function loadMembers(){
       }
     }
     renderMembers(''); renderPresence(); renderHostRow(); renderRemoved();
+    renderPendingRequests();
+    var meSync=firebase.auth().currentUser;
+    if(meSync&&(isOwner||isMod)&&groupRoomApi())
+      groupRoomApi().syncJoinRouting(meSync.uid,gid,clubData,memberRows);
     if(rivalLoaded){ renderRivalry(); maybeNotifyGroupVotes(); }
   }catch(e){
     list.innerHTML='<div class="empty">Could not load members.</div>';
@@ -2060,7 +2273,9 @@ function renderJoin(){
       ? '<span class="room-note">Shared group — you can read the room, wall, and posts. Chat and posting are members-only. Hold a seat with this group?</span> '
       : '<span class="room-note">Private group room — members only. Hold a seat with this group?</span> ')+
       '<button class="btn-join" id="btnHealRoom" type="button">Set up my room access</button>'+
-      '<div class="room-note" id="healRoomNote" style="margin-top:8px"></div>';
+      '<div class="room-note" id="healRoomNote" style="margin-top:8px"></div>'+
+      '<div id="sharedRequestBox" style="margin-top:14px"></div>';
+    renderRequestControls(document.getElementById('sharedRequestBox'));
     const hb=document.getElementById('btnHealRoom');
     if(hb) hb.onclick=async function(){
       hb.disabled=true;
@@ -2077,7 +2292,9 @@ function renderJoin(){
       }finally{ hb.disabled=false; }
     };
   }else if(isCohort && !isMember){
-    joinRow.innerHTML='<span class="room-note">Private class room — invite only. Students join by enrolling with the instructor.</span>';
+    joinRow.innerHTML='<span class="room-note">Class room — students join by enrolling with the instructor, or ask the host.</span>'+
+      '<div id="sharedRequestBox" style="margin-top:14px"></div>';
+    renderRequestControls(document.getElementById('sharedRequestBox'));
   }else{
     joinRow.innerHTML=isMember
       ? '<span class="btn-joined">Member</span>'
