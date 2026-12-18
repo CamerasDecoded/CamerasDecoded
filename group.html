@@ -12,7 +12,7 @@
   <script src="/scripts/user-state.js?v=20261204a"></script>
   <script src="/scripts/cd-upload.js?v=20261014b"></script>
   <script src="/scripts/group-room.js?v=20261218a"></script>
-  <script src="/scripts/group-branding.js?v=20261217e"></script>
+  <script src="/scripts/group-branding.js?v=20261218a"></script>
   <script src="/scripts/group-rivalry.js?v=20261217b"></script>
   <script src="/scripts/winner-spotlight.js?v=20261217a"></script>
   <script src="/scripts/room-engagement.js?v=20261217b"></script>
@@ -1073,7 +1073,8 @@ function renderHostRow(){
   var who=document.createElement('span'); who.className='host-who';
   var nm=document.createElement('div'); nm.className='host-name'; nm.textContent=name;
   var meta=document.createElement('div'); meta.className='host-meta';
-  meta.textContent='HOST · '+activeTxt;
+  var hostTitle=(clubData&&clubData.hostTitle)||(clubData&&clubData.branding&&clubData.branding.hostTitle)||'';
+  meta.textContent='HOST'+(hostTitle?' · '+hostTitle:'')+' · '+activeTxt;
   who.appendChild(nm); who.appendChild(meta);
   a.appendChild(av); a.appendChild(who); row.appendChild(a);
   if(cohosts.length){
@@ -2037,7 +2038,7 @@ function renderMembers(filter){
     if(m.role==='owner'||m.role==='mod'||m.role==='cohost'){
       var badge=document.createElement('span');
       badge.className='role-badge'+(m.role==='owner'?'':' mod');
-      badge.textContent=m.role==='owner'?'HOST':'CO-HOST';
+      badge.textContent=m.role==='owner'?('HOST'+(((clubData&&clubData.hostTitle)||(clubData&&clubData.branding&&clubData.branding.hostTitle))?' · '+((clubData&&clubData.hostTitle)||clubData.branding.hostTitle):'')):'CO-HOST';
       a.appendChild(badge);
     }
     /* Group rivalry: challenge this member from the room. The deep
@@ -2694,11 +2695,42 @@ document.getElementById('btnDeleteRoom').onclick=async()=>{
   }
 };
 
+/* Group link: /g/<slug> lands here as ?slug=. Resolve the locked
+   slug to its room, then load normally — a private room still
+   gates exactly as the id link does, revealing nothing. Reserved,
+   expired, or unknown slugs get the same generic gate. The join
+   link stays separate; this address never claims a seat. */
+var slugResolved=false;
+function resolveSlugThenInit(){
+  var slug=new URLSearchParams(location.search).get('slug');
+  if(gid||!slug){ init(); return; }
+  if(slugResolved){ init(); return; }
+  firebase.firestore().collection('groupSlugs').doc(slug).get().then(function(snap){
+    var d=snap.exists?snap.data():null;
+    slugResolved=true;
+    if(d&&d.status==='locked'&&d.groupId){
+      location.replace('/group.html?id='+encodeURIComponent(d.groupId));
+      return;
+    }
+    clearRoomShell();
+    document.title='Private room — Cameras Decoded';
+    hero.innerHTML='<div class="private-gate">'+
+      '<span class="mode-chip">PRIVATE ROOM</span>'+
+      '<div class="private-gate-title">Members only.</div>'+
+      '<p>This is a private room. Only its members can see it.</p></div>';
+  }).catch(function(){
+    clearRoomShell();
+    hero.innerHTML='<div class="private-gate">'+
+      '<span class="mode-chip">PRIVATE ROOM</span>'+
+      '<div class="private-gate-title">Members only.</div>'+
+      '<p>This is a private room. Only its members can see it.</p></div>';
+  });
+}
 function boot(){
   if(typeof firebase==='undefined'||!firebase.apps||!firebase.apps.length){
     setTimeout(boot, 500); return;
   }
-  firebase.auth().onAuthStateChanged(()=>init());
+  firebase.auth().onAuthStateChanged(()=>resolveSlugThenInit());
 }
 boot();
 })();

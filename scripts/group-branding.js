@@ -37,6 +37,31 @@
     return (typeof v === 'string' && /^https:\/\//i.test(v)) ? v.slice(0, 600) : '';
   }
 
+  // Group link slug: camerasdecoded.com/g/<slug>. Lowercase
+  // letters, numbers, single hyphens; 3-32 chars. Reserved words
+  // can never be claimed (routes, brand, system surfaces).
+  var RESERVED_SLUGS = ['admin','api','app','arena','blog','camerasdecoded',
+    'cd','dashboard','feed','g','group','groups','help','join','login',
+    'partners','partner','practice','profile','settings','signal',
+    'signup','support','www'];
+  function normalizeSlug(v) {
+    return String(v || '').toLowerCase().normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .replace(/-{2,}/g, '-')
+      .slice(0, 32).replace(/-+$/, '');
+  }
+  function slugFromName(name) { return normalizeSlug(name); }
+  function validSlug(v) {
+    return typeof v === 'string' && v === normalizeSlug(v) &&
+      /^[a-z0-9](?:[a-z0-9-]{1,30}[a-z0-9])$/.test(v) &&
+      RESERVED_SLUGS.indexOf(v) === -1;
+  }
+  function groupLink(slug) {
+    return validSlug(slug) ? 'camerasdecoded.com/g/' + slug : '';
+  }
+
   // Sanitize anything shaped like the sample editor state (or a
   // stored sampleBranding) into the application record. Unknown
   // fields and local image data never pass through.
@@ -49,6 +74,8 @@
     });
     return {
       name: str(src.name, 32),
+      hostTitle: str(src.hostTitle, 40),
+      slug: validSlug(normalizeSlug(src.slug)) ? normalizeSlug(src.slug) : '',
       tagline: str(src.tagline, 48),
       town: str(src.town, 32),
       room: src.room === 'private' ? 'private' : 'shared',
@@ -72,6 +99,8 @@
     var s = normalizeSample(sample) || normalizeSample({});
     return {
       name: str(companyName, 60) || s.name,
+      hostTitle: s.hostTitle,
+      slug: s.slug,
       tagline: s.tagline,
       town: s.town,
       audience: s.audience,
@@ -93,6 +122,8 @@
     });
     return {
       name: str(b.name, 60) || str(fallbackName, 60),
+      hostTitle: str(b.hostTitle, 40),
+      slug: validSlug(normalizeSlug(b.slug)) ? normalizeSlug(b.slug) : '',
       tagline: str(b.tagline, 80),
       town: str(b.town, 40),
       audience: ['students', 'customers', 'both'].indexOf(b.audience) > -1
@@ -241,6 +272,11 @@
     normalizeSample: normalizeSample,
     brandingFromSample: brandingFromSample,
     normalizeBranding: normalizeBranding,
+    normalizeSlug: normalizeSlug,
+    slugFromName: slugFromName,
+    validSlug: validSlug,
+    groupLink: groupLink,
+    RESERVED_SLUGS: RESERVED_SLUGS,
     visibilityForMode: visibilityForMode,
     modeForGroup: modeForGroup,
     isSharedGroup: isSharedGroup,

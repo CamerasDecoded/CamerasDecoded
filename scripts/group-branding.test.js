@@ -48,7 +48,7 @@ assert.strictEqual(B.canPost(shared, nonmember), false);
 
 // Branding carry: sample choices survive, local images do not.
 const sample = B.normalizeSample({
-  name: 'Riverbend Photo', tagline: 'Shoot. Prove it.', town: 'Riverbend',
+  name: 'Riverbend Photo', hostTitle: ' Lead Instructor ', slug: 'Riverbend Photo!', tagline: 'Shoot. Prove it.', town: 'Riverbend',
   room: 'private', audience: 'students', font: 'editorial',
   preset: 'institute',
   colors: { primary: '#2E7D5B', accent: 'red; } body{display:none',
@@ -57,6 +57,8 @@ const sample = B.normalizeSample({
   logoDataUrl: 'data:image/png;base64,AAAA', evil: 'x'
 });
 assert.strictEqual(sample.room, 'private');
+assert.strictEqual(sample.hostTitle, 'Lead Instructor');
+assert.strictEqual(sample.slug, 'riverbend-photo');
 assert.strictEqual(sample.colors.primary, '#2e7d5b');
 assert.strictEqual(sample.colors.accent, '#8deb00'); // invalid -> default
 assert.strictEqual(sample.hasLogo, true);
@@ -69,6 +71,8 @@ assert.strictEqual(branding.tagline, 'Shoot. Prove it.');
 assert.strictEqual(branding.town, 'Riverbend');
 assert.strictEqual(branding.audience, 'students');
 assert.strictEqual(branding.font, 'editorial');
+assert.strictEqual(branding.hostTitle, 'Lead Instructor');
+assert.strictEqual(branding.slug, 'riverbend-photo');
 assert.strictEqual(branding.logoUrl, '');   // local-only, honest
 assert.strictEqual(branding.bannerUrl, '');
 assert.strictEqual(branding.colors.background, '#101410');
@@ -121,3 +125,16 @@ B.applyBrandingVars({ documentElement: { style: { setProperty: (k, v) => { gradV
 assert.ok(gradVars['--group-gradient'].indexOf('gradient') > -1);
 assert.ok(gradVars['--group-hero-gradient'].indexOf('gradient') > -1);
 console.log('group-branding gradient: fixtures pass');
+
+// Group link slugs.
+assert.strictEqual(B.normalizeSlug('Northside Shooters!'), 'northside-shooters');
+assert.strictEqual(B.slugFromName('Hartwell Institute'), 'hartwell-institute');
+assert.strictEqual(B.validSlug('northside-shooters'), true);
+assert.strictEqual(B.validSlug('admin'), false);       // reserved
+assert.strictEqual(B.validSlug('ab'), false);          // too short
+assert.strictEqual(B.validSlug('-northside'), false);
+assert.strictEqual(B.validSlug('northside-'), false);
+assert.strictEqual(B.validSlug('north--side'), false);
+assert.strictEqual(B.groupLink('northside-shooters'), 'camerasdecoded.com/g/northside-shooters');
+assert.strictEqual(B.normalizeSample({ slug: 'admin' }).slug, '');
+console.log('group-branding slug tests passed');

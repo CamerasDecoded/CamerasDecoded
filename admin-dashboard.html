@@ -15,7 +15,7 @@
 
   <!-- ===== FIREBASE INIT ===== -->
   <script src="/scripts/firebase-init.js"></script>
-  <script src="/scripts/group-branding.js?v=20261217e"></script>
+  <script src="/scripts/group-branding.js?v=20261218a"></script>
 
   <!-- ===== SHARED COMPONENT SCRIPTS (header logic, sidebar injection & toggle) ===== -->
   <script src="/header.js?v=20261109a"></script>
@@ -1604,6 +1604,24 @@
           : { name: company, tagline: '', town: '', audience: 'both',
               font: 'signal', preset: '', logoUrl: '', bannerUrl: '',
               colors: { primary: '#8deb00', accent: '#8deb00', background: '#08080a', nameText: '#ffffff' } };
+        /* Group link: lock the reserved slug to this tenant in
+           the same batch. A slug locked to someone else, or
+           reserved unexpired by another applicant, blocks approval
+           honestly instead of stealing the address. */
+        var slug = branding.slug || '';
+        var slugRef = slug ? db.collection('groupSlugs').doc(slug) : null;
+        if (slugRef) {
+          var slugSnap = await slugRef.get();
+          if (slugSnap.exists) {
+            var sd = slugSnap.data() || {};
+            var sExp = sd.expiresAt && sd.expiresAt.toMillis ? sd.expiresAt.toMillis() : 0;
+            var slugMine = sd.status === 'reserved' && sd.applicantUid === ownerUid;
+            var slugExpired = sd.status === 'reserved' && sExp <= Date.now();
+            if (!slugMine && !slugExpired) {
+              throw new Error('camerasdecoded.com/g/' + slug + ' is not available to lock (' + (sd.status || 'taken') + '). Nothing created.');
+            }
+          }
+        }
         var groupRef = db.collection('groups').doc();
         var ownerName = ownerData.displayName || ownerData.username || company;
         var batch = db.batch();
@@ -1622,6 +1640,8 @@
           joinCode: joinCode,
           joinEnabled: true,
           groupId: groupRef.id,
+          groupSlug: slug || null,
+          hostTitle: branding.hostTitle || '',
           branding: branding,
           createdAt: firebase.firestore.FieldValue.serverTimestamp(),
           createdBy: currentUser ? currentUser.uid : null,
@@ -1647,12 +1667,23 @@
           mode: mode,
           visibility: mode === 'shared' ? 'public' : 'private',
           partnerId: partnerId,
+          groupSlug: slug || null,
+          hostTitle: branding.hostTitle || '',
           branding: branding,
           town: branding.town || '',
           audience: branding.audience || 'both',
           createdAt: firebase.firestore.FieldValue.serverTimestamp(),
           hostSinceAt: firebase.firestore.FieldValue.serverTimestamp()
         });
+        if (slugRef) {
+          batch.set(slugRef, {
+            slug: slug, status: 'locked', applicantUid: ownerUid,
+            groupId: groupRef.id, partnerId: partnerId,
+            createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+            lockedAt: firebase.firestore.FieldValue.serverTimestamp(),
+            expiresAt: null
+          });
+        }
         batch.set(groupRef.collection('members').doc(ownerUid), {
           role: 'owner',
           joinedAt: firebase.firestore.FieldValue.serverTimestamp()
@@ -1668,7 +1699,7 @@
         }
         batch.update(db.collection('users').doc(ownerUid), userPatch);
         await batch.commit();
-        return { partnerId: partnerId, joinCode: joinCode };
+        return { partnerId: partnerId, joinCode: joinCode, slug: slug };
     }
 
     async function createPartnerTenant() {
@@ -1765,7 +1796,9 @@
         meta[1].textContent = 'Billing: ' + (app.billingInterval || 'monthly') +
           (sb ? ' · ' + (sb.room === 'private' ? 'Private cohort' : 'Shared network') +
             (sb.town ? ' · ' + sb.town : '') +
-            ((sb.hasLogo || sb.hasBanner) ? ' · logo/banner to upload after approval' : '')
+            ((sb.hasLogo || sb.hasBanner) ? ' · logo/banner to upload after approval' : '') +
+            (sb.hostTitle ? ' · Host: ' + sb.hostTitle : '') +
+            (sb.slug ? ' · /g/' + sb.slug : '')
           : ' · no sample look');
         meta[2].textContent = when;
         var approveBtn = item.querySelector('.btn-approve');
@@ -1824,11 +1857,22 @@
         if (app.status !== 'pending') {
           throw new Error('This application was already ' + (app.status || 'handled') + '. Nothing changed.');
         }
-        await userRef.update({
+        var declineBatch = db.batch();
+        declineBatch.update(userRef, {
           'partnerApplication.status': 'declined',
           'partnerApplication.declinedAt': firebase.firestore.FieldValue.serverTimestamp(),
           'partnerApplication.declinedBy': currentUser ? currentUser.uid : null
         });
+        var declineSlug = app.sampleBranding && app.sampleBranding.slug;
+        if (declineSlug) {
+          var declineSlugRef = db.collection('groupSlugs').doc(declineSlug);
+          var declineSlugSnap = await declineSlugRef.get();
+          var dsd = declineSlugSnap.exists ? declineSlugSnap.data() : null;
+          if (dsd && dsd.status === 'reserved' && dsd.applicantUid === uid) {
+            declineBatch.delete(declineSlugRef);
+          }
+        }
+        await declineBatch.commit();
         cdToast('Application declined', 'success');
       } catch (e) {
         approveBtn.disabled = false; declineBtn.disabled = false;
