@@ -435,6 +435,20 @@ font-family:var(--font-d);font-size:11px;color:var(--green);overflow:hidden}
 .comment-form{display:flex;gap:8px;margin-top:8px}
 .comment-form input{flex:1;background:var(--surface-2);border:1px solid var(--border);
 border-radius:20px;color:var(--text);font-size:13px;padding:9px 14px;font-family:var(--font-b)}
+.comment-quote{border-left:2px solid var(--green-border);padding:2px 8px;margin:4px 0 6px;color:var(--muted);font-size:11px;line-height:1.35}
+.comment-acts{display:flex;align-items:center;gap:12px;margin-top:6px}
+.comment-act{background:none;border:none;color:var(--muted-2);font-family:var(--font-d);font-size:10px;cursor:pointer;padding:2px 0;display:inline-flex;align-items:center;gap:4px}
+.comment-act svg{width:12px;height:12px;fill:currentColor}
+.comment-act.loved{color:var(--green)}
+.comment-act:hover{color:var(--green)}
+.comment-faces{display:inline-flex;align-items:center}
+.comment-faces .ff{width:16px;height:16px;font-size:8px}
+a.comment-av,a.feed-avatar,a.spot-avatar{text-decoration:none}
+a.comment-name,a.feed-actor,a.spot-name{color:inherit;text-decoration:none;display:block}
+a.ff{text-decoration:none}
+.reply-chip{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:11px;color:var(--muted)}
+.reply-chip button{background:none;border:1px solid var(--border);color:var(--muted);border-radius:12px;padding:2px 8px;cursor:pointer;font-size:10px}
+.comments-more{width:100%;margin-top:8px;background:none;border:1px solid var(--border);color:var(--green);border-radius:16px;padding:8px;font-family:var(--font-d);font-size:11px;cursor:pointer}
 .comment-form button{background:var(--green-soft);border:1px solid var(--green-border);
 color:var(--green);border-radius:20px;padding:9px 16px;font-family:var(--font-d);
 font-size:11px;cursor:pointer}
@@ -1377,7 +1391,7 @@ async function loadFeed() {
         ? `<button class="feed-act feed-del" data-act="delete" data-id="${d._id}">${TRASH_ICON}<span class="del-label">Delete</span></button>` : '';
       return `<div class="feed-actions">` +
         `<button class="feed-act" data-act="flash" data-id="${d._id}">${FLASH_ICON}<span class="cnt" data-flash-cnt="${d._id}"></span><span>Flash</span></button>` +
-        `<button class="feed-act" data-act="comment" data-id="${d._id}">${COMMENT_ICON}<span>Comment</span></button>` +
+        `<button class="feed-act" data-act="comment" data-id="${d._id}">${COMMENT_ICON}<span class="cnt" data-comment-cnt="${d._id}"></span><span>Comment</span></button>` +
         `<button class="feed-act" data-act="share" data-id="${d._id}">${SHARE_ICON}<span>Share</span></button>` +
         delBtn +
       `</div>` +
@@ -1414,6 +1428,10 @@ async function loadFeed() {
        old loader's traffic, and it runs for signed-out viewers too:
        reactions are public-read. */
     const flashState = new Map();
+    function profileHref(uid){ return uid ? '/profile.html?u=' + encodeURIComponent(uid) : ''; }
+    function actorLink(uid, cls, inner){
+      return uid ? `<a class="${cls}" href="${profileHref(uid)}">${inner}</a>` : `<div class="${cls}">${inner}</div>`;
+    }
     function setFlashCount(itemId, n){
       const cntEl = document.querySelector(`[data-flash-cnt="${itemId}"]`);
       if (cntEl) cntEl.textContent = n > 0 ? n : '';
@@ -1427,9 +1445,9 @@ async function loadFeed() {
       if (!uids.length) { span.innerHTML = ''; return; }
       const faces = await Promise.all(uids.map(async function(uid){
         const p = await loadPublicProfile(db, uid);
-        if (p && p.avatarUrl) return `<span class="ff"><img src="${esc(p.avatarUrl)}" alt=""/></span>`;
+        if (p && p.avatarUrl) return `<a class="ff" href="${profileHref(uid)}" aria-label="View profile"><img src="${esc(p.avatarUrl)}" alt=""/></a>`;
         const nm = (p && p.displayName) || '';
-        return `<span class="ff">${esc((nm || '?')[0].toUpperCase())}</span>`;
+        return `<a class="ff" href="${profileHref(uid)}" aria-label="View profile">${esc((nm || '?')[0].toUpperCase())}</a>`;
       }));
       span.innerHTML = faces.join('');
     }
@@ -1456,37 +1474,186 @@ async function loadFeed() {
       });
       await Promise.all(jobs);
     }
+    /* --- Signal comments: nested replies, flash, pagination ---
+       Comments stay one flat collection; parentId/rootId/depth carry
+       the thread, quote carries context if the parent is deleted or
+       on an earlier page. Pages of 20 oldest-first, Show more lifts
+       the old hard cap. Flash on a comment stamps authorUid +
+       authorVis so the profile Flashes count picks it up. */
+    const commentState = new Map(); /* itemId -> {docs:[], cursor, done, replyTo} */
+    const commentFlash = new Map(); /* itemId/commentId -> [uid] */
+    function setCommentCount(itemId, n){
+      const el = document.querySelector(`[data-comment-cnt="${itemId}"]`);
+      if (el) el.textContent = n > 0 ? n : '';
+    }
+    async function loadCommentCounts(){
+      const jobs = [];
+      document.querySelectorAll('[data-comment-cnt]').forEach(function(el){
+        const itemId = el.dataset.commentCnt;
+        jobs.push((async function(){
+          try {
+            const col = db.collection('feedItems').doc(itemId).collection('comments');
+            let n = null;
+            if (col.count) { const agg = await col.count().get(); n = agg.data().count; }
+            else { const snap = await col.get(); n = snap.size; }
+            setCommentCount(itemId, n);
+          } catch (e) {}
+        })());
+      });
+      await Promise.all(jobs);
+    }
+    function commentHTML(itemId, c, depth, replyCount){
+      const u = firebase.auth().currentUser;
+      const av = c.actorAvatar ? `<img src="${esc(c.actorAvatar)}" alt=""/>` : esc((c.actorName||'?')[0].toUpperCase());
+      const cDel = (u && c.actorUid === u.uid)
+        ? `<button class="comment-del" data-act="del-comment" data-id="${c._id}" data-item="${itemId}">Delete</button>` : '';
+      const quote = c.quote && c.quote.text
+        ? `<div class="comment-quote">${esc(c.quote.name || 'Operator')}: ${esc(c.quote.text)}</div>` : '';
+      const indent = Math.min(depth || 0, 2) * 18;
+      const key = itemId + '/' + c._id;
+      const flashers = commentFlash.get(key) || [];
+      const loved = u && flashers.includes(u.uid) ? ' loved' : '';
+      return `<div class="comment" data-comment-id="${c._id}" style="margin-left:${indent}px">` +
+        actorLink(c.actorUid, 'comment-av', av) +
+        `<div class="comment-body">` +
+        (c.actorUid ? `<a class="comment-name" href="${profileHref(c.actorUid)}">${esc(c.actorName||'Operator')}</a>`
+                    : `<div class="comment-name">${esc(c.actorName||'Operator')}</div>`) +
+        quote +
+        `<div class="comment-text">${esc(c.text||'')}</div>` +
+        `<div class="comment-acts">` +
+          `<button class="comment-act${loved}" data-act="flash-comment" data-id="${c._id}" data-item="${itemId}" data-author="${esc(c.actorUid||'')}">${FLASH_ICON}<span data-cflash-cnt="${key}">${flashers.length || ''}</span><span>Flash</span></button>` +
+          `<span class="comment-faces" data-cflash-faces="${key}"></span>` +
+          (u ? `<button class="comment-act" data-act="reply-comment" data-id="${c._id}" data-item="${itemId}">Reply${replyCount ? ' (' + replyCount + ')' : ''}</button>` : (replyCount ? `<span class="comment-act">${replyCount} ${replyCount === 1 ? 'reply' : 'replies'}</span>` : '')) +
+          `<span class="comment-time" style="margin-top:0">${timeAgo(c.createdAt)}${cDel}</span>` +
+        `</div></div></div>`;
+    }
+    async function renderCommentFaces(itemId, commentId){
+      const key = itemId + '/' + commentId;
+      const span = document.querySelector(`[data-cflash-faces="${key}"]`);
+      if (!span) return;
+      const uids = (commentFlash.get(key) || []).slice(0, 3);
+      const faces = await Promise.all(uids.map(async function(uid){
+        const p = await loadPublicProfile(db, uid);
+        if (p && p.avatarUrl) return `<a class="ff" href="${profileHref(uid)}" aria-label="View profile"><img src="${esc(p.avatarUrl)}" alt=""/></a>`;
+        const nm = (p && p.displayName) || '';
+        return `<a class="ff" href="${profileHref(uid)}" aria-label="View profile">${esc((nm || '?')[0].toUpperCase())}</a>`;
+      }));
+      span.innerHTML = faces.join('');
+    }
+    function renderComments(itemId){
+      const box = document.querySelector(`[data-comments="${itemId}"]`);
+      const st = commentState.get(itemId);
+      if (!box || !st) return;
+      const u = firebase.auth().currentUser;
+      const byId = new Map(st.docs.map(function(c){ return [c._id, c]; }));
+      const kids = new Map();
+      st.docs.forEach(function(c){
+        const pid = c.parentId && byId.has(c.parentId) ? c.parentId : null;
+        if (!kids.has(pid)) kids.set(pid, []);
+        kids.get(pid).push(c);
+      });
+      let h = '';
+      const seen = new Set();
+      function walk(c, depth){
+        if (seen.has(c._id)) return;
+        seen.add(c._id);
+        const childList = kids.get(c._id) || [];
+        h += commentHTML(itemId, c, depth, childList.length);
+        childList.forEach(function(k){ walk(k, depth + 1); });
+      }
+      (kids.get(null) || []).forEach(function(c){ walk(c, 0); });
+      st.docs.forEach(function(c){ if (!seen.has(c._id)) walk(c, 0); });
+      if (!st.done) h += `<button class="comments-more" data-act="more-comments" data-id="${itemId}">Show more comments</button>`;
+      if (st.replyTo) {
+        h += `<div class="reply-chip"><span>Replying to ${esc(st.replyTo.name || 'Operator')}</span>` +
+          `<button data-act="cancel-reply" data-id="${itemId}">Cancel</button></div>`;
+      }
+      if (u) {
+        h += `<div class="comment-form"><input type="text" placeholder="${st.replyTo ? 'Write a reply…' : 'Write a comment…'}" data-cinput="${itemId}" maxlength="300"/>` +
+          `<button data-csend="${itemId}">Send</button></div>`;
+      }
+      box.innerHTML = h || '<div style="color:var(--muted-2);font-size:12px">No comments yet.</div>';
+      st.docs.forEach(function(c){ renderCommentFaces(itemId, c._id); });
+    }
+    async function loadCommentPage(itemId){
+      const st = commentState.get(itemId);
+      let q = db.collection('feedItems').doc(itemId).collection('comments')
+        .orderBy('createdAt','asc');
+      if (st.cursor) q = q.startAfter(st.cursor);
+      const snap = await q.limit(21).get();
+      const docs = snap.docs.slice(0, 20);
+      st.done = snap.docs.length <= 20;
+      if (docs.length) st.cursor = docs[docs.length - 1];
+      const fresh = docs.map(function(doc){ return Object.assign({ _id: doc.id }, doc.data()); });
+      const known = new Set(st.docs.map(function(c){ return c._id; }));
+      fresh.forEach(function(c){ if (!known.has(c._id)) st.docs.push(c); });
+      await Promise.all(fresh.map(async function(c){
+        try {
+          const rs = await db.collection('feedItems').doc(itemId).collection('comments')
+            .doc(c._id).collection('reactions').get();
+          const list = [];
+          rs.forEach(function(r){ list.push(r.id); });
+          commentFlash.set(itemId + '/' + c._id, list);
+        } catch (e) {}
+      }));
+    }
     async function toggleComments(itemId, btn){
       const box = document.querySelector(`[data-comments="${itemId}"]`);
       if(btn){ btn.classList.remove('anim-comment'); void btn.offsetWidth; btn.classList.add('anim-comment');
         setTimeout(()=>btn.classList.remove('anim-comment'), 450); }
       if(box.classList.contains('open')){ box.classList.remove('open'); return; }
-      const db = firebase.firestore();
-      const u = firebase.auth().currentUser;
       box.classList.add('open');
       box.innerHTML = '<div class="feed-loading" style="padding:16px">Loading…</div>';
       try{
-        const snap = await db.collection('feedItems').doc(itemId).collection('comments')
-          .orderBy('createdAt','asc').limit(20).get();
-        let h = '';
-        snap.forEach(doc => {
-          const c = doc.data();
-          const av = c.actorAvatar ? `<img src="${esc(c.actorAvatar)}" alt=""/>` : esc((c.actorName||'?')[0].toUpperCase());
-          const cDel = (u && c.actorUid === u.uid)
-            ? `<button class="comment-del" data-act="del-comment" data-id="${doc.id}" data-item="${itemId}">Delete</button>` : '';
-          h += `<div class="comment"><div class="comment-av">${av}</div>` +
-            `<div class="comment-body"><div class="comment-name">${esc(c.actorName||'Operator')}</div>` +
-            `<div class="comment-text">${esc(c.text||'')}</div>` +
-            `<div class="comment-time">${timeAgo(c.createdAt)}${cDel}</div></div></div>`;
-        });
-        if(u){
-          h += `<div class="comment-form"><input type="text" placeholder="Write a comment…" data-cinput="${itemId}" maxlength="300"/>` +
-            `<button data-csend="${itemId}">Send</button></div>`;
-        }
-        box.innerHTML = h || '<div style="color:var(--muted-2);font-size:12px">No comments yet.</div>';
+        commentState.set(itemId, { docs: [], cursor: null, done: false, replyTo: null });
+        await loadCommentPage(itemId);
+        renderComments(itemId);
+        setCommentCount(itemId, commentState.get(itemId).docs.length +
+          (commentState.get(itemId).done ? 0 : 0));
+        loadCommentCounts();
       }catch(e){
         box.innerHTML = '<div style="color:var(--muted-2);font-size:12px">Could not load comments.</div>';
       }
+    }
+    async function moreComments(itemId){
+      try { await loadCommentPage(itemId); renderComments(itemId); } catch (e) {}
+    }
+    function replyToComment(itemId, commentId){
+      const st = commentState.get(itemId);
+      if (!st) return;
+      const c = st.docs.find(function(x){ return x._id === commentId; });
+      if (!c) return;
+      st.replyTo = { id: c._id, rootId: c.rootId || c._id, depth: (c.depth || 0) + 1,
+        name: c.actorName || 'Operator', text: (c.text || '').slice(0, 120), uid: c.actorUid || '' };
+      renderComments(itemId);
+      const input = document.querySelector(`[data-cinput="${itemId}"]`);
+      if (input) input.focus();
+    }
+    async function flashComment(itemId, commentId, authorUid, btn){
+      const u = firebase.auth().currentUser;
+      if (!u) return;
+      const ref = db.collection('feedItems').doc(itemId).collection('comments')
+        .doc(commentId).collection('reactions').doc(u.uid);
+      const key = itemId + '/' + commentId;
+      try {
+        const existing = await ref.get();
+        let list = commentFlash.get(key) || [];
+        if (existing.exists) {
+          await ref.delete();
+          list = list.filter(function(x){ return x !== u.uid; });
+          btn.classList.remove('loved');
+        } else {
+          await ref.set({ type: 'flash', source: 'signal_comment',
+            authorUid: authorUid || '', authorVis: (authorUid || '') + '_public',
+            createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+          list = [u.uid].concat(list.filter(function(x){ return x !== u.uid; }));
+          btn.classList.add('loved');
+        }
+        commentFlash.set(key, list);
+        const cnt = document.querySelector(`[data-cflash-cnt="${key}"]`);
+        if (cnt) cnt.textContent = list.length || '';
+        renderCommentFaces(itemId, commentId);
+      } catch (e) {}
     }
     async function sendComment(itemId){
       const input = document.querySelector(`[data-cinput="${itemId}"]`);
@@ -1495,12 +1662,20 @@ async function loadFeed() {
       const u = firebase.auth().currentUser;
       if(!u) return;
       const userName = (window.USER&&window.USER.name)||u.displayName||'Operator';
+      const st = commentState.get(itemId);
       try{
         const doc = { actorUid: u.uid, actorName: userName, text: text,
           createdAt: firebase.firestore.FieldValue.serverTimestamp() };
         const av = getActorAvatar();
         if(av) doc.actorAvatar = av;
+        if (st && st.replyTo) {
+          doc.parentId = st.replyTo.id;
+          doc.rootId = st.replyTo.rootId;
+          doc.depth = st.replyTo.depth;
+          doc.quote = { name: st.replyTo.name, text: st.replyTo.text, uid: st.replyTo.uid };
+        }
         await firebase.firestore().collection('feedItems').doc(itemId).collection('comments').add(doc);
+        if (st) st.replyTo = null;
         toggleComments(itemId); // close
         setTimeout(() => toggleComments(itemId), 100); // reopen
       }catch(e){}
@@ -1508,6 +1683,13 @@ async function loadFeed() {
     async function deleteFeedItem(itemId){
       const db = firebase.firestore();
       const ref = db.collection('feedItems').doc(itemId);
+      const commentSnap = await ref.collection('comments').get();
+      for(const cdoc of commentSnap.docs){
+        const rs = await cdoc.ref.collection('reactions').get();
+        let b2 = db.batch(); let m = 0;
+        for(const rdoc of rs.docs){ b2.delete(rdoc.ref); m++; if(m === 450){ await b2.commit(); b2 = db.batch(); m = 0; } }
+        if(m) await b2.commit();
+      }
       for(const sub of ['comments','reactions']){
         const snap = await ref.collection(sub).get();
         let batch = db.batch(); let n = 0;
@@ -1700,11 +1882,15 @@ async function loadFeed() {
       var ref = db.collection('feedItems').doc(itemId);
       var itemSnap = await ref.get();
       if(!itemSnap.exists) throw new Error('missing');
-      var snap = { itemId: itemId, item: itemSnap.data(), comments: [], reactions: [] };
+      var snap = { itemId: itemId, item: itemSnap.data(), comments: [], reactions: [], commentReactions: [] };
       for(var i = 0; i < 2; i++){
         var name = i === 0 ? 'comments' : 'reactions';
         var qs = await ref.collection(name).get();
         qs.forEach(function(d){ snap[name].push({ id: d.id, data: d.data() }); });
+      }
+      for(var ci = 0; ci < snap.comments.length; ci++){
+        var crs = await ref.collection('comments').doc(snap.comments[ci].id).collection('reactions').get();
+        crs.forEach(function(r){ snap.commentReactions.push({ commentId: snap.comments[ci].id, id: r.id, data: r.data() }); });
       }
       return snap;
     }
@@ -1721,6 +1907,9 @@ async function loadFeed() {
         await put(ref.collection('comments').doc(snap.comments[i].id), snap.comments[i].data);
       for(var j = 0; j < snap.reactions.length; j++)
         await put(ref.collection('reactions').doc(snap.reactions[j].id), snap.reactions[j].data);
+      for(var k = 0; k < (snap.commentReactions || []).length; k++)
+        await put(ref.collection('comments').doc(snap.commentReactions[k].commentId)
+          .collection('reactions').doc(snap.commentReactions[k].id), snap.commentReactions[k].data);
       if(n) await batch.commit();
     }
     async function delSnapshotComment(itemId, commentId){
@@ -1833,7 +2022,11 @@ async function loadFeed() {
         const card = act.closest('.feed-card');
         // find the data object - stored on element
         const d = card && card._feedData;
-        if(act.dataset.act === 'flash') doFlash(itemId, act);
+        if(act.dataset.act === 'flash-comment') flashComment(act.dataset.item, act.dataset.id, act.dataset.author, act);
+        else if(act.dataset.act === 'reply-comment') replyToComment(act.dataset.item, act.dataset.id);
+        else if(act.dataset.act === 'more-comments') moreComments(act.dataset.id);
+        else if(act.dataset.act === 'cancel-reply'){ const st = commentState.get(act.dataset.id); if (st) { st.replyTo = null; renderComments(act.dataset.id); } }
+        else if(act.dataset.act === 'flash') doFlash(itemId, act);
         else if(act.dataset.act === 'comment') toggleComments(itemId, act);
         else if(act.dataset.act === 'share' && d) sharePost(itemId, d, act);
         else if(act.dataset.act === 'delete') handleDelete(act, itemId, card);
@@ -1842,6 +2035,8 @@ async function loadFeed() {
       }
       /* Expired open challenge: the action no longer navigates — a tap
          informs instead of dead-ending. */
+      const csBtn = e.target.closest('[data-csend]');
+      if(csBtn){ sendComment(csBtn.dataset.csend); return; }
       if(e.target.closest('[data-duel-expired]')){ showExpiredDuelToast(); return; }
       /* Plasma (PR B): a tap on a transmission card's body opens that
          transmission in the Cynetis plasma modal. Interactive elements
@@ -1853,8 +2048,6 @@ async function loadFeed() {
       /* Same for the expired card's body: a tap anywhere on it (outside
          the action bar / comments, which returned above) informs. */
       if(e.target.closest('.feed-card.duel-expired')){ showExpiredDuelToast(); return; }
-      const cs = e.target.closest('[data-csend]');
-      if(cs){ sendComment(cs.dataset.csend); return; }
     };
     feedList.addEventListener('click', feedList._clickHandler);
     if (feedList._keyHandler) feedList.removeEventListener('keypress', feedList._keyHandler);
@@ -1892,7 +2085,7 @@ async function loadFeed() {
             if (empty) feedList.innerHTML = '';
             card = renderCard(Object.assign({ _id: doc.id }, dd));
             feedList.prepend(card);
-            if (typeof loadFlashData === 'function') loadFlashData();
+            if (typeof loadFlashData === 'function') loadFlashData(); loadCommentCounts();
             if (typeof initCarousels === 'function') initCarousels(feedList);
             if (typeof initCynLoops === 'function') initCynLoops(feedList);
             fillLinkCards(feedList);
@@ -1942,8 +2135,8 @@ async function loadFeed() {
         else if (kind === 'badge') sub = 'BADGE UNLOCKED';
         el.innerHTML =
           `<div class="feed-card-header">` +
-            `<div class="feed-avatar">${avatarHtml}</div>` +
-            `<div class="feed-meta"><div class="feed-actor">${esc(d.actorName||'Operator')}</div>` +
+            actorLink(d.actorUid, 'feed-avatar', avatarHtml) +
+            `<div class="feed-meta">` + (d.actorUid ? `<a class="feed-actor" href="${profileHref(d.actorUid)}">${esc(d.actorName||'Operator')}</a>` : `<div class="feed-actor">${esc(d.actorName||'Operator')}</div>`) +
             `<div class="feed-time">${timeAgo(d.createdAt)}</div></div>` +
             `<div class="feed-type">Milestone</div>` +
           `</div>` +
@@ -1973,9 +2166,9 @@ async function loadFeed() {
         el.className = 'feed-card spotlight';
         const av = d.actorAvatar ? `<img src="${esc(d.actorAvatar)}" alt=""/>` : esc((d.actorName||'?')[0].toUpperCase());
         el.innerHTML =
-          `<div class="spot-head"><div class="spot-avatar">${av}</div>`+
+          `<div class="spot-head">` + actorLink(d.actorUid, 'spot-avatar', av) +
           `<div><div class="spot-label">Featured Operator</div>`+
-          `<div class="spot-name">${esc(d.actorName||'Operator')}</div></div></div>`+
+          (d.actorUid ? `<a class="spot-name" href="${profileHref(d.actorUid)}">${esc(d.actorName||'Operator')}</a>` : `<div class="spot-name">${esc(d.actorName||'Operator')}</div>`) + `</div></div>`+
           (d.text ? `<div class="feed-text">${esc(d.text)}</div>` : '')+
           carouselHTML(getImageUrls(d))+
           (d.actionUrl ? `<a class="feed-action" href="${esc(d.actionUrl)}">${esc(d.actionLabel||'View Profile')}</a>` : '')+
@@ -1991,8 +2184,8 @@ async function loadFeed() {
       const avatarHtml = d.actorAvatar ? `<img src="${esc(d.actorAvatar)}" alt=""/>` : esc((d.actorName||'?')[0].toUpperCase());
       const headerHtml =
         `<div class="feed-card-header">` +
-          `<div class="feed-avatar">${avatarHtml}</div>` +
-          `<div class="feed-meta"><div class="feed-actor">${esc(d.actorName||'Operator')}</div>` +
+          actorLink(d.actorUid, 'feed-avatar', avatarHtml) +
+          `<div class="feed-meta">` + (d.actorUid ? `<a class="feed-actor" href="${profileHref(d.actorUid)}">${esc(d.actorName||'Operator')}</a>` : `<div class="feed-actor">${esc(d.actorName||'Operator')}</div>`) +
           `<div class="feed-time">${timeAgo(d.createdAt)}</div></div>` +
           (d.type === 'post' ? '' : `<div class="${typeCls}">${esc(typeLabel)}</div>`) +
         `</div>`;
@@ -2044,7 +2237,7 @@ async function loadFeed() {
       const empty = feedList.querySelector('.feed-empty');
       if (empty) empty.remove();
       feedList.insertBefore(frag, feedList.firstChild);
-      loadFlashData();
+      loadFlashData(); loadCommentCounts();
       initCarousels(feedList);
       initCynLoops(feedList);
       fillLinkCards(feedList);
@@ -2202,7 +2395,7 @@ async function loadFeed() {
         feedList.classList.remove('cd-stagger-in');
       }, 1500);
     }
-    loadFlashData();
+    loadFlashData(); loadCommentCounts();
     initCarousels(feedList);
     initCynLoops(feedList);
     fillLinkCards(feedList);
