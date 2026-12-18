@@ -102,4 +102,27 @@ assert.equal(L.shouldCountWin(null), false);
 assert.equal(L.shouldCountWin(undefined), false);
 console.log("wins counter: uncounted crown counts, already-counted crown never recounts — OK");
 
+// ---- example guide entries never compete ----
+assert.equal(L.isExampleEntry({ isExample: true }), true);
+assert.equal(L.isExampleEntry({ example: true }), true);
+assert.equal(L.isExampleEntry({ isExample: false, example: false }), false);
+assert.equal(L.isExampleEntry({}), false);
+assert.equal(L.isExampleEntry(null), false);
+const mixed = [
+  { entryId: "ex1", submittedAtMs: 1, isExample: true },
+  { entryId: "real1", submittedAtMs: 2 },
+  { entryId: "ex2", submittedAtMs: 3, example: true },
+  { entryId: "real2", submittedAtMs: 4 },
+];
+assert.deepEqual(L.competitorEntries(mixed).map((e) => e.entryId), ["real1", "real2"]);
+// an example with the most votes still cannot take the crown
+const mixedTallies = L.tallyWeightedVotes(L.competitorEntries(mixed), {
+  ex1: [{ voterWeight: 3 }, { voterWeight: 3 }],
+  real1: [{ voterWeight: 1 }],
+  real2: [],
+});
+assert.equal(L.pickWinner(mixedTallies), "real1");
+assert.deepEqual(L.competitorEntries([]), []);
+console.log("examples: labeled guide entries excluded from competitors and crown — OK");
+
 console.log("\nALL SELF-TESTS PASSED");

@@ -413,9 +413,10 @@ button{font-family:inherit;cursor:pointer}
   border-radius:7px;padding:5px 8px;
 }
 .am-card .example-chip{
-  top:auto;bottom:8px;left:8px;
+  top:auto;bottom:40px;left:8px;max-width:calc(100% - 16px);
   color:var(--green);border-color:rgba(141,235,0,.35);
-  background:rgba(8,10,8,.75);
+  background:rgba(8,10,8,.82);
+  letter-spacing:.06em;text-transform:none;white-space:normal;line-height:1.25;
 }
 .am-card .voted{
   position:absolute;top:8px;right:8px;
@@ -1378,7 +1379,7 @@ button{font-family:inherit;cursor:pointer}
       for (var i = 0; i < st.entries.length; i++) if (st.entries[i].id === entryId) e = st.entries[i];
       if (!e) return;
       lbCtx = { laneKey: laneKey, entryId: entryId };
-      setText('amLbAlias', st.phase === 'closed' ? (e.authorName || aliasOf(entryId)) : aliasOf(entryId));
+      setText('amLbAlias', e.example ? 'Cameras Decoded example' : (st.phase === 'closed' ? (e.authorName || aliasOf(entryId)) : aliasOf(entryId)));
       var img = el('amLbImg');
       if (img) { img.removeAttribute('src'); if (e.imgUrl) img.src = e.imgUrl; }
       renderLbBody(st, e);
@@ -1390,7 +1391,16 @@ button{font-family:inherit;cursor:pointer}
       if (!meta || !vote) return;
       meta.innerHTML = ''; vote.innerHTML = '';
       var phase = st.phase;
-      if (phase === 'closed') {
+      if (e.example) {
+        var exWho = document.createElement('span'); exWho.className = 'who';
+        exWho.textContent = 'Cameras Decoded example';
+        var exNote = document.createElement('span'); exNote.className = 'votes';
+        exNote.textContent = 'Guide entry — not competing';
+        meta.appendChild(exWho); meta.appendChild(exNote);
+        var exView = document.createElement('div'); exView.className = 'am-lb-voted';
+        exView.textContent = 'This frame shows what the challenge asks for. It cannot be voted on or crowned.';
+        vote.appendChild(exView);
+      } else if (phase === 'closed') {
         var t = st.tallies[e.id] || { weighted: 0 };
         var rank = e.rank || 0;
         var who = document.createElement('span'); who.className = 'who';
@@ -1705,7 +1715,7 @@ button{font-family:inherit;cursor:pointer}
         return;
       }
       if (st.phase === 'voting') {
-        if (st.entries.length) ctaSet('vote', 'Vote now', CTA_ICONS.check);
+        if (st.entries.some(function (e) { return !e.example; })) ctaSet('vote', 'Vote now', CTA_ICONS.check);
         else ctaSet('hidden', '');
         return;
       }
@@ -2258,7 +2268,7 @@ button{font-family:inherit;cursor:pointer}
                  is already public then. */
               authorName: closed ? (data.authorName || null) : null,
               authorUid: closed ? (data.authorUid || (d.id.length > 20 ? d.id : null)) : null,
-              example: data.example === true,
+              example: data.example === true || data.isExample === true,
               swept: !!data.swept
             });
           });
@@ -2275,7 +2285,12 @@ button{font-family:inherit;cursor:pointer}
              to, and the winner announcement. Fire-and-forget — the wall
              renders without it, and the links appear when it resolves. */
           loadSignalLinks(laneKey);
-          if (cnt) cnt.textContent = list.length === 1 ? '1 entry' : list.length + ' entries';
+          if (cnt) {
+            var exN = list.filter(function (e) { return e.example; }).length;
+            var compN = list.length - exN;
+            cnt.textContent = (compN === 1 ? '1 entry' : compN + ' entries') +
+              (exN ? ' \u00b7 ' + exN + (exN === 1 ? ' example' : ' examples') : '');
+          }
           if (st.phase === 'closed') return loadTallies(laneKey).then(function () { renderFeed(laneKey); });
           if (st.phase === 'voting' && user) return loadMyVotes(laneKey).then(function () { renderFeed(laneKey); });
           renderFeed(laneKey);
@@ -2457,7 +2472,7 @@ button{font-family:inherit;cursor:pointer}
       var st = lanes[laneKey];
       var line = el('amFirst' + cap(laneKey));
       if (!line) return;
-      line.hidden = !(st.round && !st.empty && !st.fallback && !st.wallDoor && st.phase === 'open' && !st.entries.length);
+      line.hidden = !(st.round && !st.empty && !st.fallback && !st.wallDoor && st.phase === 'open' && !st.entries.some(function (e) { return !e.example; }));
     }
 
     /* ---------- entry sharing ---------- */
@@ -2541,6 +2556,7 @@ button{font-family:inherit;cursor:pointer}
       if (st.phase === 'closed' && st.talliesState === 'ok') {
         /* ranked: weighted votes desc, ties break to earliest submission */
         list.sort(function (a, b) {
+          if (!!a.example !== !!b.example) return a.example ? 1 : -1;
           var wa = (st.tallies[a.id] || { weighted: 0 }).weighted;
           var wb = (st.tallies[b.id] || { weighted: 0 }).weighted;
           if (wb !== wa) return wb - wa;
@@ -2548,7 +2564,8 @@ button{font-family:inherit;cursor:pointer}
           var tb = b.submittedAt && b.submittedAt.toMillis ? b.submittedAt.toMillis() : 0;
           return ta - tb;
         });
-        list.forEach(function (e, i) { e.rank = i + 1; });
+        var rankN = 0;
+        list.forEach(function (e) { e.rank = e.example ? 0 : ++rankN; });
       } else if (st.phase === 'closed') {
         /* Tallies untrusted (unreadable or partial): show the field in
            submission order and crown nobody — a fabricated winner is worse
@@ -2578,16 +2595,17 @@ button{font-family:inherit;cursor:pointer}
         wrap.className = 'am-cardwrap';
         var card = document.createElement('button');
         card.type = 'button'; card.className = 'am-card';
-        card.setAttribute('aria-label', (st.phase === 'closed' ? (e.authorName || aliasOf(e.id)) : aliasOf(e.id)) + ' entry');
+        card.setAttribute('aria-label', e.example ? 'Cameras Decoded example entry' : (st.phase === 'closed' ? (e.authorName || aliasOf(e.id)) : aliasOf(e.id)) + ' entry');
         var img = document.createElement('img');
         img.alt = ''; img.loading = 'lazy'; img.decoding = 'async';
         if (e.imgUrl) img.src = e.imgUrl;
         card.appendChild(img);
-        // Example entries (seeded demos, stamped example:true by the
-        // seeding tools) get an EXAMPLE chip — not competition.
+        // Cameras Decoded example entries: planned guide frames, labeled
+        // even while blind — the label is the point. Not competition:
+        // no votes, no rank, no crown.
         if (e.example === true) {
           var ex = document.createElement('span'); ex.className = 'entry-chip example-chip';
-          ex.setAttribute('aria-hidden', 'true'); ex.textContent = 'EXAMPLE';
+          ex.setAttribute('aria-hidden', 'true'); ex.textContent = 'Cameras Decoded example';
           card.appendChild(ex);
         }
         if (st.phase === 'closed' && st.talliesState === 'ok' && e.rank === 1) {
@@ -2599,7 +2617,7 @@ button{font-family:inherit;cursor:pointer}
           var rk2 = document.createElement('span'); rk2.className = 'rank'; rk2.textContent = '#' + e.rank;
           card.appendChild(rk2);
         }
-        if (st.phase !== 'closed') {
+        if (st.phase !== 'closed' && !e.example) {
           var chip = document.createElement('span'); chip.className = 'entry-chip'; chip.setAttribute('aria-hidden', 'true');
           chip.textContent = 'ENTRY ' + (i < 9 ? '0' + (i + 1) : String(i + 1));
           card.appendChild(chip);
@@ -2609,7 +2627,7 @@ button{font-family:inherit;cursor:pointer}
           vd.textContent = 'MARKED';
           card.appendChild(vd);
         }
-        if (st.phase === 'voting' && user && !st.myVotes[e.id] && !(st.myEntry && st.myEntry.id === e.id)) {
+        if (st.phase === 'voting' && user && !e.example && !st.myVotes[e.id] && !(st.myEntry && st.myEntry.id === e.id)) {
           var vh = document.createElement('span'); vh.className = 'votehint'; vh.textContent = 'Tap to vote';
           card.appendChild(vh);
         }
@@ -2619,9 +2637,9 @@ button{font-family:inherit;cursor:pointer}
         }
         var meta = document.createElement('span'); meta.className = 'meta';
         var al = document.createElement('span'); al.className = 'alias';
-        al.textContent = st.phase === 'closed' ? (e.authorName || aliasOf(e.id)) : aliasOf(e.id);
+        al.textContent = e.example ? 'Cameras Decoded example' : (st.phase === 'closed' ? (e.authorName || aliasOf(e.id)) : aliasOf(e.id));
         meta.appendChild(al);
-        if (st.phase === 'closed' && st.talliesState === 'ok') {
+        if (st.phase === 'closed' && st.talliesState === 'ok' && !e.example) {
           var vc = document.createElement('span'); vc.className = 'votecount';
           vc.textContent = String((st.tallies[e.id] || { weighted: 0 }).weighted);
           meta.appendChild(vc);
@@ -2646,7 +2664,9 @@ button{font-family:inherit;cursor:pointer}
           var link = 'https://camerasdecoded.com/missions.html?round=' +
             encodeURIComponent(st.round._id) + '&entry=' + encodeURIComponent(e.id);
           var where = laneKey === 'mission' ? 'Arena Mission' : 'Arena';
-          var text = st.phase === 'closed'
+          var text = e.example
+            ? 'A Cameras Decoded example for the ' + where + ': "' + name + '" — a guide frame showing what the challenge asks for. Enter yours on Cameras Decoded.'
+            : st.phase === 'closed'
             ? 'This shot entered the ' + where + ': "' + name + '" — judged blind. See the results on Cameras Decoded.'
             : 'This shot is in ' + (laneKey === 'mission' ? 'this week\'s ' : 'tonight\'s ') + where +
               ': "' + name + '" — judged blind. Vote for it on Cameras Decoded.';
@@ -2674,6 +2694,7 @@ button{font-family:inherit;cursor:pointer}
 
     /* ---------- voting (upvote-only, one per entry, no self-votes by rule) ---------- */
     function castVote(st, e, btn) {
+      if (e && e.example) { toast('Example entries are guides — they cannot be voted on.'); return; }
       if (!user || !hasFirebase) { toast('Sign in to vote.'); return; }
       var btnOrig = null;
       if (btn) {

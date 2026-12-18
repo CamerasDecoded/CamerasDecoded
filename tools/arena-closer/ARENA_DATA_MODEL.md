@@ -49,7 +49,7 @@ the rules dual-accept that path until the tightening paste.
 | `roundId` | string | parent round id (rules-checked against the path) |
 | `lane` | string | `"daily"` or `"mission"` (entry vocabulary; round docs say `challenge`/`mission`) |
 | `swept` | boolean | `true` once the 24h sweep has run on this entry |
-| `example` | boolean | optional, Admin-seeded demo entries only (EXAMPLE chip); clients cannot write it |
+| `isExample` / `example` | boolean | optional, Admin-stamped Cameras Decoded example guide entries only (labeled on the wall even while blind, no votes, excluded from crown/scores/history); clients cannot write either key. `isExample` is current, `example` the legacy stamp |
 | `authorUid` / `authorName` | string | **stamped by the closer at close only** (the reveal); absent while blind |
 
 Public doc carries **no author fields before close** — submissions are
