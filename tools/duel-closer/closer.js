@@ -185,7 +185,30 @@ async function processDuel(db, duelRef, duel, duelId, now, nowMs, stats) {
     stats.backstopped++;
     log(`duel ${duelId}: voteBy backstop set (2nd submitter write missed)`);
   }
-  if (bothIn && duel.voteBy && !duel.votingPostsAt && nowMs <= logic.tsMs(duel.voteBy)) {
+  const isPrivateGroupDuel = duel.groupVisibility === "private";
+  if (bothIn && duel.voteBy && !duel.votingPostsAt && nowMs <= logic.tsMs(duel.voteBy) && isPrivateGroupDuel) {
+    /* Private room duel: no Signal posts, ever. Stamp the markers so
+       this never reprocesses; bell the duelists to the duel page. */
+    const batch = db.batch();
+    notifyItem(db, batch, duel.challengerUid, {
+      title: "Voting is open on your group duel",
+      body: oName + "'s shot is in — voting stays inside your group.",
+      href: duelHref(duelId),
+    });
+    notifyItem(db, batch, duel.opponentUid, {
+      title: "Voting is open on your group duel",
+      body: cName + "'s shot is in — voting stays inside your group.",
+      href: duelHref(duelId),
+    });
+    batch.update(duelRef, {
+      votingPostsAt: FieldValue.serverTimestamp(),
+      votingNotifiedAt: FieldValue.serverTimestamp(),
+    });
+    await batch.commit();
+    stats.notified += 2;
+    log(`duel ${duelId}: private group duel — Signal posts skipped`);
+  }
+  if (bothIn && duel.voteBy && !duel.votingPostsAt && nowMs <= logic.tsMs(duel.voteBy) && !isPrivateGroupDuel) {
     /* Entry posts go out only while voting is still open — a duel whose
        window already passed (backstop case) goes straight to settlement
        below, with only the result post. Posting "Vote on the duel" after
@@ -307,7 +330,8 @@ async function processDuel(db, duelRef, duel, duelId, now, nowMs, stats) {
     const scoreLine = "Final " + st.tallyC + " – " + st.tallyO + ".";
 
     const batch = db.batch();
-    const resultPostId = signalPost(db, batch, {
+    /* Private group duel: result stays in the room — no Signal post. */
+    const resultPostId = isPrivateGroupDuel ? null : signalPost(db, batch, {
       type: "duel_result",
       actorUid: winnerUid,
       actorName: winnerName,
@@ -327,7 +351,7 @@ async function processDuel(db, duelRef, duel, duelId, now, nowMs, stats) {
       closeReason: isDefault ? "default" : "votes",
       winnerUid,
       closedAt: FieldValue.serverTimestamp(),
-      "signalPostIds.result": resultPostId,
+      ...(resultPostId ? { "signalPostIds.result": resultPostId } : {}),
     });
     updateRecord(db, batch, winnerUid, true);
     updateRecord(db, batch, loserUid, false);
@@ -349,18 +373,18 @@ async function processDuel(db, duelRef, duel, duelId, now, nowMs, stats) {
     notifyItem(db, batch, winnerUid, {
       title: "You won the duel",
       body: "You beat " + loserName + " on '" + theme + "'. +" + DUEL_WIN_XP + " XP.",
-      href: postHref(resultPostId),
+      href: resultPostId ? postHref(resultPostId) : duelHref(duelId),
     });
     notifyItem(db, batch, loserUid, {
       title: winnerName + " won the duel",
       body: isDefault
         ? winnerName + " takes '" + theme + "' by default."
         : scoreLine + " on '" + theme + "'.",
-      href: postHref(resultPostId),
+      href: resultPostId ? postHref(resultPostId) : duelHref(duelId),
     });
     await batch.commit();
     stats.closed++;
-    stats.posts++;
+    if (resultPostId) stats.posts++;
     stats.notified += 2;
     stats.xpAwarded += DUEL_WIN_XP;
     log(`duel ${duelId}: closed ${isDefault ? "default" : "votes"} — winner ${winnerUid} (${winnerName}), ${st.tallyC}-${st.tallyO}`);

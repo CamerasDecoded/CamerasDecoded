@@ -25,7 +25,7 @@
   <script src="/scripts/gear-share.js?v=20261014a"></script>
   <script src="/scripts/social.js?v=20261217a"></script>
   <script src="/scripts/duel-themes.js?v=20261203a"></script>
-  <script src="/scripts/group-rivalry.js?v=20261217a"></script>
+  <script src="/scripts/group-rivalry.js?v=20261217b"></script>
 
   <!-- ===== SHARED COMPONENT SCRIPTS ===== -->
   <script src="/header.js?v=20261109a"></script>
@@ -2865,8 +2865,12 @@
       function open() { try { ppOpenChallengeSheet(target); } catch (e) {} }
       if (db) {
         db.collection('groups').doc(target.groupId).get().then(function (snap) {
-          if (snap && snap.exists && snap.data() && snap.data().name) {
-            target.groupName = String(snap.data().name).slice(0, 80);
+          if (snap && snap.exists && snap.data()) {
+            if (snap.data().name) target.groupName = String(snap.data().name).slice(0, 80);
+            /* Private room = private duel: stamp the room mode so
+               rules lock the duel to members and no Signal post
+               ever carries it. Shared room stays open. */
+            target.groupVisibility = snap.data().visibility === 'public' ? 'public' : 'private';
           }
         }).catch(function () {}).then(function () { ppWhenVeilGone(open); });
       } else {
@@ -5717,6 +5721,7 @@ var _pfProCache = null;
           if (opp.groupId) {
             payload.groupId = opp.groupId;
             payload.groupName = String(opp.groupName || '').slice(0, 80);
+            payload.groupVisibility = opp.groupVisibility === 'public' ? 'public' : 'private';
           }
           return ppAddDuel(col, payload);
         });
