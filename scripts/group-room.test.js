@@ -90,6 +90,7 @@ class FakeDb {
     const ops = [];
     return {
       delete: (ref) => ops.push(() => ref.delete()),
+      set: (ref, data) => ops.push(() => ref.set(data)),
       update: (ref, patch) => ops.push(() => ref.update(patch)),
       commit: async () => { for (const op of ops) await op(); },
     };
@@ -289,6 +290,90 @@ async function main() {
   r = await room.leaveClub("owner1", "crew1");
   assert.equal(r.ok, false); assert.equal(r.reason, "owner");
   console.log("leave: crew member leaves clean, cohort + owner refused — OK");
+
+
+  // HOST MODEL: labels, quiet state, transfer, remove, pin/quiet bells.
+  const { roleLabel } = require("./group-room");
+  assert.equal(roleLabel("owner"), "HOST");
+  assert.equal(roleLabel("mod"), "CO-HOST");
+  assert.equal(roleLabel("cohost"), "CO-HOST");
+  assert.equal(roleLabel("member"), "");
+  db = new FakeDb({
+    "groups/club1": { type: "club", ownerUid: "owner1", ownerName: "Old Host",
+      memberCount: 3, hostLastActiveAt: tsAt(1000) },
+    "groups/club1/members/owner1": { role: "owner" },
+    "groups/club1/members/mod1": { role: "mod" },
+    "groups/club1/members/member1": { role: "member" },
+  }, "owner1");
+  room = createGroupRoom({ db, firebase: fakeFirebase });
+  const DAY = 86400000;
+  assert.equal(room.quietState({ hostLastActiveAt: tsAt(DAY) }, 3 * DAY).quiet, false);
+  assert.equal(room.quietState({ hostLastActiveAt: tsAt(DAY) }, 5 * DAY).quiet, true);
+  assert.equal(room.quietState({}, 4 * DAY).unknown, true);
+  assert.equal(room.quietState({ hostSinceAt: tsAt(3 * DAY) }, 4 * DAY).quiet, false);
+  // Cohost removes a member; removed list + count move; host/cohost protected.
+  r = await room.removeMember("mod1", "club1", "member1");
+  assert.equal(r.ok, true);
+  assert.equal(db._store.has("groups/club1/members/member1"), false);
+  assert.deepEqual(db._store.get("groups/club1").removedMemberUids, ["member1"]);
+  assert.equal(db._store.get("groups/club1").memberCount, 2);
+  r = await room.removeMember("mod1", "club1", "owner1");
+  assert.equal(r.ok, false); assert.equal(r.reason, "host");
+  db._store.set("groups/club1/members/mod2", { role: "mod" });
+  r = await room.removeMember("mod1", "club1", "mod2");
+  assert.equal(r.ok, false); assert.equal(r.reason, "cohost");
+  r = await room.allowBack("mod1", "club1", "member1");
+  assert.equal(r.ok, true);
+  assert.deepEqual(db._store.get("groups/club1").removedMemberUids, []);
+  // Transfer club host to cohost; old host becomes cohost and can leave.
+  r = await room.transferHost("owner1", "club1", "mod1", { targetName: "New Host" });
+  assert.equal(r.ok, true);
+  assert.equal(db._store.get("groups/club1").ownerUid, "mod1");
+  assert.equal(db._store.get("groups/club1").ownerName, "New Host");
+  assert.equal(db._store.get("groups/club1/members/mod1").role, "owner");
+  assert.equal(db._store.get("groups/club1/members/owner1").role, "mod");
+  r = await room.leaveClub("owner1", "club1");
+  assert.equal(r.ok, true);
+  // Non-host transfer refused; instructor room transfer refused.
+  r = await room.transferHost("mod2", "club1", "mod2", {});
+  assert.equal(r.ok, false);
+  db._store.set("groups/cohort_i1", { type: "cohort", ownerUid: "inst1" });
+  db._store.set("groups/cohort_i1/members/stu1", { role: "member" });
+  db._store.set("groups/cohort_i1/members/inst1", { role: "owner" });
+  db._uid = "inst1";
+  r = await room.transferHost("inst1", "cohort_i1", "stu1", {});
+  assert.equal(r.ok, false); assert.equal(r.reason, "instructor-room");
+  // Partner transfer moves tenant + admin stamps in the same batch.
+  db = new FakeDb({
+    "groups/grp1": { type: "cohort", ownerUid: "owner1", partnerId: "PART-1" },
+    "groups/grp1/members/owner1": { role: "owner" },
+    "groups/grp1/members/member1": { role: "member" },
+    "partners/PART-1": { ownerUid: "owner1", groupId: "grp1" },
+    "users/owner1": { partnerRole: "partner_admin", partnerId: "PART-1" },
+    "users/member1": { partnerRole: "member", partnerId: "PART-1" },
+  }, "owner1");
+  room = createGroupRoom({ db, firebase: fakeFirebase });
+  r = await room.transferHost("owner1", "grp1", "member1", { targetName: "New Partner Host" });
+  assert.equal(r.ok, true);
+  assert.equal(db._store.get("partners/PART-1").ownerUid, "member1");
+  assert.equal(db._store.get("users/member1").partnerRole, "partner_admin");
+  assert.equal(db._store.get("users/owner1").partnerRole, null);
+  assert.equal(db._store.get("users/owner1").partnerId, null);
+  assert.equal(db._store.get("groups/grp1/members/owner1").role, "mod");
+  // Pin bell fan-out + quiet nudge shape.
+  r = await room.notifyPinned("member1", "grp1", "Acme", ["member1", "owner1", "x1"], "12345");
+  assert.equal(r.sent, 2);
+  const pin = db._store.get("notifications/owner1/items/pin_grp1_12345");
+  assert.equal(pin.kind, "room-pin"); assert.equal(pin.href, "/group.html?id=grp1");
+  const quietGroup = { ownerUid: "member1", hostLastActiveAt: tsAt(DAY) };
+  r = await room.maybeQuietNudge("owner1", "grp1", quietGroup, "Acme", "Wrapped", 6 * DAY);
+  assert.equal(r.sent, true);
+  const qn = [...db._store.entries()].find(([k]) => k.includes("/quiet_grp1_"));
+  assert.ok(qn); assert.equal(qn[1].kind, "room-quiet");
+  assert.ok(qn[1].body.includes("Tonight: Wrapped"));
+  r = await room.maybeQuietNudge("member1", "grp1", quietGroup, "Acme", "Wrapped", 6 * DAY);
+  assert.equal(r.sent, false);
+  console.log("host model: labels, quiet, remove/allow-back, club+partner transfer, pin/quiet bells — OK");
 
   console.log("group-room.test.js: all checks passed");
 }
