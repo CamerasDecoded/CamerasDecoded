@@ -2375,10 +2375,14 @@
     let userDocRef = null;
 
     // ---- Flashes: every flash this operator has received ----
-    // One system, two sources, both counted from their records (no
-    // counter field is trusted): flash reactions on the operator's
-    // Signal posts (feedItems/{id}/reactions) plus Flash-button taps on
-    // the profile itself (profileLikes where targetUid == uid).
+    // One system, three sources: flash reactions on the operator's
+    // Signal posts (feedItems/{id}/reactions), Flash-button taps on
+    // the profile itself (profileLikes where targetUid == uid), and
+    // room flashes (posts/chat/replies in group rooms). Room flashes
+    // count through roomFlashCounts/{uid}, a tally the rules tie to
+    // the real reaction doc appearing/disappearing in the same
+    // batch — private-room flashes count toward the number without
+    // exposing who flashed inside a private room.
     // Aggregated live: a listener on the operator's posts, one per post
     // on its reactions, one on the profile-flash query. Any flash or
     // un-flash ticks the number within a second, no reload.
@@ -2388,12 +2392,13 @@
       if (_flashWatch) {
         if (_flashWatch.unsubItems) { try { _flashWatch.unsubItems(); } catch (e) {} }
         if (_flashWatch.unsubLikes) { try { _flashWatch.unsubLikes(); } catch (e) {} }
+        if (_flashWatch.unsubRoom) { try { _flashWatch.unsubRoom(); } catch (e) {} }
         Object.keys(_flashWatch.unsubs).forEach(function (k) { try { _flashWatch.unsubs[k](); } catch (e) {} });
       }
-      var st = { uid: uid, elId: elId, unsubItems: null, unsubLikes: null, unsubs: {}, counts: {}, profileCount: 0 };
+      var st = { uid: uid, elId: elId, unsubItems: null, unsubLikes: null, unsubRoom: null, unsubs: {}, counts: {}, profileCount: 0, roomCount: 0 };
       _flashWatch = st;
       function render() {
-        var total = st.profileCount || 0;
+        var total = (st.profileCount || 0) + Math.max(0, st.roomCount || 0);
         Object.keys(st.counts).forEach(function (k) { total += st.counts[k]; });
         var el = document.getElementById(st.elId);
         if (el) el.textContent = total;
@@ -2402,6 +2407,11 @@
         st.unsubLikes = db.collection('profileLikes').where('targetUid', '==', uid)
           .onSnapshot(function (snap) {
             st.profileCount = snap.size;
+            render();
+          }, function () {});
+        st.unsubRoom = db.collection('roomFlashCounts').doc(uid)
+          .onSnapshot(function (snap) {
+            st.roomCount = snap.exists ? (snap.data().count || 0) : 0;
             render();
           }, function () {});
         st.unsubItems = db.collection('feedItems').where('actorUid', '==', uid)
@@ -2425,7 +2435,9 @@
       } catch (e) {}
     }
     // One-shot flasher list for the tappable stat sheet: unique flashers
-    // from both sources (posts + profile), most recent first.
+    // from Signal posts, the profile, and PUBLIC rooms, most recent
+    // first. Private-room flashers are counted in the number but
+    // never named here.
     function fetchFlashers(uid) {
       var byUser = {};
       function note(uid2, t) {
@@ -2447,7 +2459,14 @@
           if (d.likerUid) note(d.likerUid, d.createdAt);
         });
       }).catch(function () {});
-      return Promise.all([postsJob, likesJob]).then(function () {
+      var roomJob = db.collectionGroup('reactions')
+        .where('authorVis', '==', uid + '_public').get().then(function (qs) {
+          qs.forEach(function (doc) {
+            var d = doc.data() || {};
+            if (d.source === 'room') note(doc.id, d.createdAt);
+          });
+        }).catch(function () {});
+      return Promise.all([postsJob, likesJob, roomJob]).then(function () {
         return Object.keys(byUser).sort(function (a, b) { return byUser[b] - byUser[a]; }).slice(0, 60);
       }).catch(function () { return []; });
     }

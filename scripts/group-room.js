@@ -222,12 +222,13 @@
         .then(function () { return true; }).catch(function () { return false; });
     }
 
-    // Unread in one room since lastSeenMs: chat + posts (own
-    // excluded, each capped at 20 reads) + a pinned announcement
+    // Unread in one room since lastSeenMs: chat + posts + replies
+    // (root lastReplyAt stamp, own excluded, each capped at 20
+    // reads) + a pinned announcement
     // newer than lastSeen. A denied/failed read counts 0 for that
     // lane — a badge never guesses.
     function unreadForRoom(uid, groupId, lastSeenMs) {
-      var zero = { chat: 0, posts: 0, announcement: 0, total: 0 };
+      var zero = { chat: 0, posts: 0, replies: 0, announcement: 0, total: 0 };
       if (!uid || !groupId || !lastSeenMs) return Promise.resolve(zero);
       var gRef = db.collection('groups').doc(groupId);
       var since = firebase.firestore.Timestamp
@@ -249,10 +250,24 @@
         var at = pin && typeof pin === 'object' ? tsMillis(pin.updatedAt) : 0;
         return at > lastSeenMs ? 1 : 0;
       }).catch(function () { return 0; });
-      return Promise.all([countLane('messages'), countLane('posts'), pinLane])
+      function countReplyLane(sub) {
+        return gRef.collection(sub).where('lastReplyAt', '>', since)
+          .orderBy('lastReplyAt', 'desc').limit(20).get()
+          .then(function (snap) {
+            var n = 0;
+            snap.forEach(function (doc) {
+              if ((doc.data() || {}).lastReplyBy !== uid) n++;
+            });
+            return n;
+          }).catch(function () { return 0; });
+      }
+      return Promise.all([countLane('messages'), countLane('posts'),
+        countReplyLane('posts'), countReplyLane('messages'), pinLane])
         .then(function (parts) {
-          return { chat: parts[0], posts: parts[1], announcement: parts[2],
-            total: parts[0] + parts[1] + parts[2] };
+          var replies = parts[2] + parts[3];
+          return { chat: parts[0], posts: parts[1], replies: replies,
+            announcement: parts[4],
+            total: parts[0] + parts[1] + replies + parts[4] };
         });
     }
 

@@ -11,10 +11,11 @@
   <script src="/scripts/firebase-init.js?v=20261007b"></script>
   <script src="/scripts/user-state.js?v=20261204a"></script>
   <script src="/scripts/cd-upload.js?v=20261014b"></script>
-  <script src="/scripts/group-room.js?v=20261217b"></script>
+  <script src="/scripts/group-room.js?v=20261217c"></script>
   <script src="/scripts/group-branding.js?v=20261217e"></script>
   <script src="/scripts/group-rivalry.js?v=20261217b"></script>
   <script src="/scripts/winner-spotlight.js?v=20261217a"></script>
+  <script src="/scripts/room-engagement.js?v=20261217a"></script>
   <script src="header.js?v=20261109a"></script>
   <script src="/scripts/desktop-sidebar.js?v=20261217a"></script>
   <link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Montserrat:wght@400;600;700;800&display=swap" rel="stylesheet" />
@@ -296,6 +297,56 @@ backdrop-filter:blur(18px) saturate(1.4);-webkit-backdrop-filter:blur(18px) satu
 #chatComposer #btnChatSend:disabled{opacity:.32;cursor:default}
 #chatComposer #btnChatSend:not(:disabled):active{transform:scale(.92)}
 @media(prefers-reduced-motion:reduce){.conv-item,.post{animation:none}}
+/* ---- Room Flash + replies (2026-12-17): flash is the CD like.
+   Partner accent carries the active state; threads indent at most
+   two levels so mobile never squeezes, quote line keeps chain. ---- */
+.avatar-link{text-decoration:none;cursor:pointer;flex-shrink:0}
+.avatar-link:active{transform:scale(.94)}
+.conv-actions{display:flex;align-items:center;gap:6px;margin-top:8px;flex-wrap:wrap}
+.conv-act{display:inline-flex;align-items:center;gap:6px;background:none;border:1px solid transparent;
+border-radius:999px;padding:6px 11px;color:var(--muted);font:700 12px var(--font-b);cursor:pointer;
+min-height:34px;transition:color .15s,border-color .15s,background .15s}
+.conv-act svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round}
+.conv-act:active{transform:scale(.95)}
+.conv-act.flash-on{color:var(--group-accent);border-color:color-mix(in srgb,var(--group-accent) 45%,transparent);
+background:color-mix(in srgb,var(--group-accent) 12%,transparent)}
+.conv-act.flash-on svg{fill:var(--group-accent);stroke:var(--group-accent)}
+.conv-act .cnt{font-family:var(--font-d);font-size:11px}
+.flash-faces{display:inline-flex;align-items:center;margin-left:2px}
+.flash-face{width:24px;height:24px;border-radius:50%;border:2px solid #08080a;margin-left:-7px;
+background:var(--surface-2);color:var(--group-primary);display:flex;align-items:center;justify-content:center;
+font:800 10px var(--font-b);overflow:hidden;text-decoration:none;flex-shrink:0}
+.flash-face:first-child{margin-left:0}
+.flash-face img{width:100%;height:100%;object-fit:cover;display:block}
+.thread{margin-top:10px;border-left:2px solid color-mix(in srgb,var(--group-accent) 30%,transparent);
+padding-left:14px}
+.thread[hidden]{display:none}
+.reply-item{display:flex;gap:10px;padding:10px 0;border-bottom:1px solid rgba(255,255,255,.05)}
+.reply-item:last-of-type{border-bottom:none}
+.reply-avatar{width:30px;height:30px;border-radius:50%;background:var(--surface-2);
+border:1px solid var(--group-accent);display:flex;align-items:center;justify-content:center;
+font:700 12px var(--font-d);color:var(--green);overflow:hidden}
+.reply-avatar img{width:100%;height:100%;object-fit:cover;display:block}
+.reply-body{flex:1;min-width:0}
+.reply-quote{font-size:12px;color:var(--muted);border-left:2px solid var(--group-accent);
+padding:2px 0 2px 9px;margin:4px 0 6px;line-height:1.45;overflow-wrap:anywhere}
+.reply-quote b{color:var(--text)}
+.reply-text{font-size:14px;line-height:1.5;overflow-wrap:anywhere;white-space:pre-wrap}
+.reply-composer{margin-top:10px}
+.reply-context{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);
+margin-bottom:8px;overflow-wrap:anywhere}
+.reply-context button{background:none;border:none;color:var(--group-accent);font:700 12px var(--font-b);
+cursor:pointer;padding:4px}
+.reply-composer textarea{width:100%;background:rgba(255,255,255,.045);
+border:1px solid rgba(255,255,255,.12);border-radius:16px;color:var(--text);
+padding:11px 14px;font:600 16px/1.4 var(--font-b);resize:none;min-height:44px;max-height:120px;outline:none}
+.reply-composer textarea:focus{border-color:var(--group-accent)}
+.reply-composer .row{display:flex;justify-content:flex-end;gap:8px;margin-top:8px;align-items:center}
+.reply-status{font:11px var(--font-d);color:var(--muted-2);margin-right:auto}
+.reply-send{background:var(--group-accent);border:none;color:#071007;border-radius:999px;
+padding:10px 20px;font:900 13px var(--font-b);cursor:pointer}
+.reply-send:disabled{opacity:.4;cursor:default}
+@media(max-width:640px){.thread{padding-left:10px}.conv-act{padding:6px 9px}}
 /* ---- Group rivalry (PART 2, 2026-12-17): duels challenged from
    the room ride a rivalry feed band above the conversation —
    live rows, result rows, the member vote prompt, and honest
@@ -591,6 +642,247 @@ function convTime(d){
   var ts=d&&d.createdAt; if(!ts) return Date.now();
   return ts.toMillis?ts.toMillis():(ts.seconds?ts.seconds*1000:Date.now());
 }
+
+/* ---- Room Flash + threaded replies (2026-12-17) ----
+   Flash = the CD like, on posts, chat, and replies. Replies nest
+   by parent link with quoted context; visual indent caps at two
+   levels. Data ops live in scripts/room-engagement.js. */
+var _eng=null;
+function eng(){
+  if(!_eng&&window.CDRoomEngagement)
+    _eng=window.CDRoomEngagement.createRoomEngagement({db:firebase.firestore(),firebase:firebase});
+  return _eng;
+}
+var FLASH_SVG='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>';
+var REPLY_SVG='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17l-5-5 5-5"/><path d="M4 12h9a7 7 0 0 1 7 7v1"/></svg>';
+var _faceCache={};
+function faceProfile(uid){
+  if(_faceCache[uid]) return _faceCache[uid];
+  _faceCache[uid]=firebase.firestore().collection('publicProfiles').doc(uid).get()
+    .then(function(snap){ return snap.exists?snap.data():null; })
+    .catch(function(){ return null; });
+  return _faceCache[uid];
+}
+function renderFaces(span,uids){
+  span.innerHTML='';
+  uids.slice(0,3).forEach(function(uid){
+    var a=document.createElement('a');
+    a.className='flash-face'; a.href='/profile.html?u='+encodeURIComponent(uid);
+    a.title='View profile'; a.textContent='?';
+    span.appendChild(a);
+    faceProfile(uid).then(function(prof){
+      if(prof&&prof.avatarUrl&&/^https?:\/\//i.test(prof.avatarUrl)){
+        a.innerHTML=''; var img=document.createElement('img');
+        img.alt=''; img.loading='lazy'; img.src=prof.avatarUrl;
+        img.onerror=function(){ a.textContent=((prof.displayName||'?')[0]).toUpperCase(); };
+        a.appendChild(img);
+      }else{
+        a.textContent=(((prof&&prof.displayName)||'?')[0]).toUpperCase();
+      }
+    });
+  });
+}
+/* Flash button + count + faces for one item or reply. Members can
+   flash; everyone who can read the room sees count and faces. */
+function flashControl(kind,itemId,replyId,authorUid){
+  var wrap=document.createElement('span');
+  wrap.style.display='inline-flex'; wrap.style.alignItems='center';
+  var btn=document.createElement('button');
+  btn.type='button'; btn.className='conv-act';
+  btn.innerHTML=FLASH_SVG+'<span>Flash</span><span class="cnt"></span>';
+  var faces=document.createElement('span'); faces.className='flash-faces';
+  wrap.appendChild(btn); wrap.appendChild(faces);
+  var me=firebase.auth().currentUser;
+  var state={uids:[]};
+  function paint(){
+    btn.querySelector('.cnt').textContent=state.uids.length||'';
+    btn.classList.toggle('flash-on',!!(me&&state.uids.indexOf(me.uid)!==-1));
+    renderFaces(faces,state.uids);
+  }
+  if(eng()) eng().loadFlashes(gid,kind,itemId,replyId).then(function(uids){
+    state.uids=uids; paint();
+  }).catch(function(){});
+  btn.onclick=async function(){
+    var u=firebase.auth().currentUser;
+    if(!u||!isMember&&!isOwner){ location.href='/login.html'; return; }
+    if(!eng()) return;
+    btn.disabled=true;
+    try{
+      var res=await eng().toggleFlash({groupId:gid,kind:kind,itemId:itemId,
+        replyId:replyId||null,authorUid:authorUid,flasherUid:u.uid,
+        groupVisibility:isShared?'public':'private'});
+      if(res.flashed) state.uids=[u.uid].concat(state.uids.filter(function(x){return x!==u.uid;}));
+      else state.uids=state.uids.filter(function(x){return x!==u.uid;});
+      paint();
+    }catch(e){}
+    btn.disabled=false;
+  };
+  return wrap;
+}
+function attachEngagement(el,it){
+  var body=el.querySelector('.conv-body'); if(!body||!eng()) return;
+  var d=it.d, kind=it.kind, itemId=it.doc.id;
+  var actions=document.createElement('div'); actions.className='conv-actions';
+  actions.appendChild(flashControl(kind,itemId,null,d.authorUid));
+  var replyBtn=document.createElement('button');
+  replyBtn.type='button'; replyBtn.className='conv-act';
+  var knownCount=typeof d.replyCount==='number'?d.replyCount:0;
+  function replyLabel(){ replyBtn.innerHTML=REPLY_SVG+'<span>Reply'+(knownCount?' · '+knownCount:'')+'</span>'; }
+  replyLabel();
+  actions.appendChild(replyBtn);
+  body.appendChild(actions);
+
+  var thread=document.createElement('div');
+  thread.className='thread'; thread.hidden=true;
+  var listEl=document.createElement('div');
+  thread.appendChild(listEl);
+  body.appendChild(thread);
+
+  var target=null; /* null = reply to root item */
+  var composer=null, contextEl=null, textEl=null, statusEl=null, sendBtn=null;
+  function rootTarget(){
+    return {parentReplyId:'',parentAuthorUid:d.authorUid||'',
+      parentAuthorName:d.authorName||'Operator',
+      quoteText:d.text||'',quoteImageUrl:d.imageUrl||'',parentDepth:0};
+  }
+  function paintContext(){
+    if(!contextEl) return;
+    var t=target||rootTarget();
+    contextEl.innerHTML='';
+    var span=document.createElement('span');
+    span.textContent='Replying to '+(t.parentAuthorName||'Operator')+
+      (t.quoteText?': “'+window.CDRoomEngagement.snippet(t.quoteText,t.quoteImageUrl)+'”':'');
+    contextEl.appendChild(span);
+    if(target){
+      var cancel=document.createElement('button');
+      cancel.type='button'; cancel.textContent='Cancel';
+      cancel.onclick=function(){ target=null; paintContext(); };
+      contextEl.appendChild(cancel);
+    }
+  }
+  function buildComposer(){
+    if(composer||!(isMember||isOwner)||isArchived) return;
+    composer=document.createElement('div'); composer.className='reply-composer';
+    contextEl=document.createElement('div'); contextEl.className='reply-context';
+    textEl=document.createElement('textarea');
+    textEl.placeholder='Write a reply…'; textEl.maxLength=1000;
+    var row=document.createElement('div'); row.className='row';
+    statusEl=document.createElement('span'); statusEl.className='reply-status';
+    sendBtn=document.createElement('button');
+    sendBtn.type='button'; sendBtn.className='reply-send'; sendBtn.textContent='Post reply';
+    row.appendChild(statusEl); row.appendChild(sendBtn);
+    composer.appendChild(contextEl); composer.appendChild(textEl); composer.appendChild(row);
+    thread.appendChild(composer);
+    paintContext();
+    sendBtn.onclick=async function(){
+      var u=firebase.auth().currentUser; if(!u) return;
+      var text=textEl.value.trim(); if(!text) return;
+      var t=target||rootTarget();
+      sendBtn.disabled=true; statusEl.textContent='Posting…';
+      try{
+        await eng().createReply({groupId:gid,kind:kind,itemId:itemId,
+          authorUid:u.uid,
+          authorName:(window.USER&&(window.USER.name||window.USER.username))||u.displayName||'Operator',
+          authorAvatar:stampAvatar(u),text:text,
+          parentReplyId:t.parentReplyId,parentAuthorUid:t.parentAuthorUid,
+          parentAuthorName:t.parentAuthorName,quoteText:t.quoteText,
+          quoteImageUrl:t.quoteImageUrl,parentDepth:t.parentDepth});
+        textEl.value=''; target=null; paintContext();
+        statusEl.textContent='';
+        knownCount+=1; replyLabel();
+        await loadThread();
+      }catch(e){ statusEl.textContent='Could not post. Try again.'; }
+      sendBtn.disabled=false;
+    };
+  }
+  function renderReplies(replies){
+    listEl.innerHTML='';
+    knownCount=replies.length; replyLabel();
+    if(!replies.length){
+      listEl.innerHTML='<div class="room-note" style="padding:6px 0">No replies yet.</div>';
+      return;
+    }
+    var me=firebase.auth().currentUser;
+    replies.forEach(function(r){
+      var rd=r.d;
+      var item=document.createElement('div'); item.className='reply-item';
+      var indent=window.CDRoomEngagement.visualDepth(rd.depth-1)*18;
+      if(indent) item.style.marginLeft=indent+'px';
+      var av=document.createElement('a');
+      av.className='reply-avatar avatar-link';
+      av.href='/profile.html?u='+encodeURIComponent(rd.authorUid||'');
+      av.title='View profile';
+      fillAvatar(av,rd);
+      var rb=document.createElement('div'); rb.className='reply-body';
+      var head=document.createElement('div'); head.className='conv-head';
+      var nm=document.createElement('a');
+      nm.href='/profile.html?u='+encodeURIComponent(rd.authorUid||'');
+      nm.style.cssText='color:var(--text);text-decoration:none;font-weight:700;font-size:13px';
+      nm.textContent=rd.authorName||'Operator';
+      var tm=document.createElement('span'); tm.className='post-time';
+      tm.textContent=timeAgo(rd.createdAt);
+      head.appendChild(nm); head.appendChild(tm);
+      rb.appendChild(head);
+      if(rd.parentReplyId&&rd.quoteText){
+        var q=document.createElement('div'); q.className='reply-quote';
+        var qb=document.createElement('b');
+        qb.textContent=(rd.parentAuthorName||'Operator')+': ';
+        q.appendChild(qb);
+        q.appendChild(document.createTextNode('“'+rd.quoteText+'”'));
+        rb.appendChild(q);
+      }
+      var tx=document.createElement('div'); tx.className='reply-text';
+      tx.textContent=rd.text||'';
+      rb.appendChild(tx);
+      var acts=document.createElement('div'); acts.className='conv-actions';
+      acts.appendChild(flashControl(kind,itemId,r.id,rd.authorUid));
+      if((isMember||isOwner)&&!isArchived){
+        var rb2=document.createElement('button');
+        rb2.type='button'; rb2.className='conv-act';
+        rb2.innerHTML=REPLY_SVG+'<span>Reply</span>';
+        rb2.onclick=function(){
+          target={parentReplyId:r.id,parentAuthorUid:rd.authorUid||'',
+            parentAuthorName:rd.authorName||'Operator',quoteText:rd.text||'',
+            quoteImageUrl:'',parentDepth:rd.depth||1};
+          buildComposer(); paintContext();
+          if(textEl) textEl.focus();
+          if(composer) composer.scrollIntoView({behavior:'smooth',block:'center'});
+        };
+        acts.appendChild(rb2);
+      }
+      if(me&&(rd.authorUid===me.uid||isOwner||isMod)){
+        var del=document.createElement('button');
+        del.type='button'; del.className='chat-msg-del'; del.textContent='Delete';
+        del.onclick=async function(){
+          if(!confirm('Delete this reply?')) return;
+          try{ await eng().deleteReply(gid,kind,itemId,r.id); await loadThread(); }
+          catch(e){}
+        };
+        acts.appendChild(del);
+      }
+      rb.appendChild(acts);
+      item.appendChild(av); item.appendChild(rb);
+      listEl.appendChild(item);
+    });
+  }
+  var loaded=false;
+  async function loadThread(){
+    try{
+      var replies=await eng().loadReplies(gid,kind,itemId);
+      loaded=true; renderReplies(replies);
+    }catch(e){
+      listEl.innerHTML='<div class="room-note" style="padding:6px 0">Replies could not load.</div>';
+    }
+  }
+  replyBtn.onclick=function(){
+    thread.hidden=!thread.hidden;
+    if(!thread.hidden){
+      buildComposer();
+      if(!loaded) loadThread();
+      if(textEl&&(isMember||isOwner)) textEl.focus();
+    }
+  };
+}
 function renderConversation(){
   var list=document.getElementById('conversationList');
   if(!list) return;
@@ -610,7 +902,7 @@ function renderConversation(){
     var canDelete=me&&(d.authorUid===me.uid||isOwner||isMod);
     var nameHtml=d.authorUid?('<a href="/profile.html?u='+encodeURIComponent(d.authorUid)+'" style="color:var(--text);text-decoration:none">'+esc(d.authorName||'Operator')+'</a>'):esc(d.authorName||'Operator');
     if(it.kind==='post'){
-      el.innerHTML='<div class="post-avatar"></div><div class="conv-body post">'+
+      el.innerHTML='<a class="post-avatar avatar-link" title="View profile" href="/profile.html?u='+encodeURIComponent(d.authorUid||'')+'"></a><div class="conv-body post">'+
         '<div class="conv-head"><span class="post-name">'+nameHtml+'</span><span class="post-time">'+timeAgo(d.createdAt)+'</span></div>'+
         (d.text?'<div class="post-text">'+esc(d.text)+'</div>':'')+
         (canDelete?'<button class="chat-msg-del" type="button">Delete post</button>':'')+'</div>';
@@ -633,7 +925,7 @@ function renderConversation(){
         };
       }
     }else{
-      el.innerHTML='<div class="chat-avatar"></div><div class="conv-body chat-msg">'+
+      el.innerHTML='<a class="chat-avatar avatar-link" title="View profile" href="/profile.html?u='+encodeURIComponent(d.authorUid||'')+'"></a><div class="conv-body chat-msg">'+
         '<div class="conv-head"><span class="chat-msg-name">'+nameHtml+'</span><span class="chat-msg-time">'+timeAgo(d.createdAt)+'</span></div>'+
         '<div class="chat-msg-text">'+esc(d.text||'')+'</div>'+
         (canDelete?'<div><button class="chat-msg-del" type="button">Delete</button></div>':'')+'</div>';
@@ -645,6 +937,7 @@ function renderConversation(){
         };
       }
     }
+    attachEngagement(el,it);
     list.appendChild(el);
   });
 }
