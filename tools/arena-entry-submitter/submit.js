@@ -13,8 +13,10 @@
  *      sweepFailed, sweepError, example? } + _private/data =
  *      { authorUid, authorName, publicId: null, deleteUrl: null }.
  *      The entry id is random so the wall never maps shot -> author.
- *      `example: true` in the input stamps the EXAMPLE chip field —
- *      Admin-only; clients cannot write that key under the rules.
+ *      `example: true` (or `isExample: true`) in the input stamps the
+ *      Cameras Decoded example guide-entry fields — Admin-only; clients
+ *      cannot write those keys under the rules. Examples are labeled on
+ *      the wall, cannot be voted on, and are excluded from the crown.
  *
  * Note: deleteUrl is null because images are hosted on GitHub (not imgbb),
  * and there is no Cloudinary publicId either — these entries have NO delete
@@ -137,7 +139,8 @@ async function main() {
         sweepFailed: true, // no delete handle exists for repo-hosted seed images — see header
         sweepError: "seed entry (arena entry submitter): image is repo-hosted on GitHub — no Cloudinary publicId or imgbb deleteUrl exists; nothing for the sweep to burn",
       };
-      if (entry.example === true) entryDoc.example = true;
+      const isExample = entry.example === true || entry.isExample === true;
+      if (isExample) { entryDoc.example = true; entryDoc.isExample = true; }
       const batch = db.batch();
       batch.set(markerRef, {
         entryId: entryRef.id,
@@ -146,13 +149,13 @@ async function main() {
       batch.set(entryRef, entryDoc);
       batch.set(entryRef.collection("_private").doc("data"), {
         authorUid: uid,
-        authorName: authorName,
+        authorName: isExample ? "Cameras Decoded example" : authorName,
         publicId: null, // GitHub-hosted: no Cloudinary publicId
         deleteUrl: null, // ...and no imgbb delete URL either
       });
       await batch.commit();
 
-      console.log(`Created entry for ${username} (${uid}) as ${entryRef.id}`);
+      console.log(`Created ${isExample ? "example " : ""}entry for ${username} (${uid}) as ${entryRef.id}`);
       results.push({ username, uid, entryId: entryRef.id, status: "success" });
     } catch (e) {
       console.error(`Failed for ${username}: ${e.message}`);

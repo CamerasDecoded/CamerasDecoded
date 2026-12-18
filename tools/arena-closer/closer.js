@@ -191,6 +191,8 @@ async function loadRoundDetail(db, roundRef) {
       submittedAt: ed.submittedAt || null,
       lane: ed.lane || null,
       imgUrl: ed.imgUrl || null,
+      isExample: ed.isExample === true,
+      example: ed.example === true,
       voteObjs: votes,
     });
   }
@@ -221,17 +223,34 @@ async function closeRound(db, roundRef, round) {
     return;
   }
 
+  // Cameras Decoded example entries are guide frames, planned and
+  // labeled — never competition. They cannot take the crown, earn
+  // scores/history, enter the hall of fame, or feed crew totals, no
+  // matter how many votes landed on them before the rules paste.
+  const competitors = logic.competitorEntries(entries);
+  const examples = entries.filter((e) => logic.isExampleEntry(e));
+  if (!competitors.length) {
+    const batch = db.batch();
+    for (const entry of examples) {
+      batch.set(entry.ref, { authorName: "Cameras Decoded example" }, { merge: true });
+    }
+    batch.update(roundRef, { state: "closed", winnerEntryId: null, winnerUid: null, entryCount: entries.length });
+    await batch.commit();
+    log(`round ${roundId}: closed with ${examples.length} example entr${examples.length === 1 ? "y" : "ies"} and no competitors (no winner, no scores, no broadcast)`);
+    return;
+  }
+
   // Author identity for every entry, read once. _private is the ONLY
   // source: an entry without it has no author on record (no score doc,
   // no history doc, and if it wins, no winnerUid — never the entry id).
   const privByEntryId = {};
-  for (const entry of entries) {
+  for (const entry of competitors) {
     privByEntryId[entry.entryId] = await privateData(db, roundRef, entry.entryId);
   }
 
   const tallies = logic.tallyWeightedVotes(
-    entries.map((e) => ({ entryId: e.entryId, submittedAtMs: e.submittedAtMs })),
-    Object.fromEntries(entries.map((e) => [e.entryId, e.voteObjs]))
+    competitors.map((e) => ({ entryId: e.entryId, submittedAtMs: e.submittedAtMs })),
+    Object.fromEntries(competitors.map((e) => [e.entryId, e.voteObjs]))
   );
   const winnerEntryId = logic.pickWinner(tallies);
   const winnerTally = tallies.find((t) => t.entryId === winnerEntryId);
@@ -265,7 +284,7 @@ async function closeRound(db, roundRef, round) {
   // Scores for every participant, keyed by the AUTHOR uid from
   // _private (single writer — batched, no races). No _private means no
   // identity on record: no score doc is written for that entry.
-  for (const entry of entries) {
+  for (const entry of competitors) {
     const tally = tallies.find((t) => t.entryId === entry.entryId);
     const priv = privByEntryId[entry.entryId];
     const authorUid = (priv && priv.authorUid) || null;
@@ -304,6 +323,11 @@ async function closeRound(db, roundRef, round) {
     batch.set(entry.ref, reveal, { merge: true });
   }
 
+  // Examples reveal as what they are — no house operator name, no uid.
+  for (const entry of examples) {
+    batch.set(entry.ref, { authorName: "Cameras Decoded example" }, { merge: true });
+  }
+
   // feed: announce the winner (best-effort)
   try {
     const winnerEntry = entries.find((e) => e.entryId === winnerEntryId);
@@ -338,7 +362,7 @@ async function closeRound(db, roundRef, round) {
   // Members are uids; tallies are per entry — map through _private.
   try {
     const tallyByAuthorUid = {};
-    for (const entry of entries) {
+    for (const entry of competitors) {
       const priv = privByEntryId[entry.entryId];
       if (priv && priv.authorUid) {
         tallyByAuthorUid[priv.authorUid] = tallies.find((t) => t.entryId === entry.entryId);
@@ -400,7 +424,8 @@ async function closeRound(db, roundRef, round) {
   await batch.commit();
   log(
     `round ${roundId} closed: winner ${winnerEntryId} (${winnerName}) ` +
-    `with ${winnerTally.weightedTotal} weighted votes across ${entries.length} entries` +
+    `with ${winnerTally.weightedTotal} weighted votes across ${competitors.length} competing entries` +
+    (examples.length ? ` (${examples.length} example${examples.length === 1 ? "" : "s"} excluded)` : "") +
     (countWin ? `; arenaWins +1 for ${winnerUid} (users + publicProfiles)` : "; arenaWins unchanged (already counted)")
   );
 

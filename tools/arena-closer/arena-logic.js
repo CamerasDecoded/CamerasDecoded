@@ -43,6 +43,19 @@ function tallyWeightedVotes(entries, votesByEntryId) {
   });
 }
 
+/** Example (guide) entry: stamped by Admin tooling only, never a client.
+ *  `isExample` is the current field; `example` is the legacy stamp older
+ *  seeded demos carry. Either one means guide, not competition. */
+function isExampleEntry(entry) {
+  return !!entry && (entry.isExample === true || entry.example === true);
+}
+
+/** Entries actually competing: examples excluded from crown, scores,
+ *  history, hall of fame, and crew totals. */
+function competitorEntries(entries) {
+  return (entries || []).filter((e) => !isExampleEntry(e));
+}
+
 /**
  * Winner = highest weighted tally; ties break to earliest submittedAt.
  * @param {Array<{entryId:string, submittedAtMs:number, weightedTotal:number}>} tallies
@@ -126,4 +139,6 @@ module.exports = {
   scoreDelta,
   applyScoreDelta,
   shouldCountWin,
+  isExampleEntry,
+  competitorEntries,
 };
