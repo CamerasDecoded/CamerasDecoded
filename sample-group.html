@@ -12,6 +12,10 @@
 <meta property="og:url" content="https://camerasdecoded.com/sample-group.html">
 <link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Montserrat:wght@400;600;700;800&display=swap" rel="stylesheet">
 <script src="/scripts/master-loader.js?v=20261217a"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
+<script src="/scripts/firebase-init.js?v=20261007b"></script>
 <script src="/scripts/group-branding.js?v=20261217e"></script>
 <style>
 :root{--green:#8deb00;--green-hi:#a0f520;--dark:#08080a;--text:#f4f7f2;--muted:rgba(255,255,255,.62);--muted2:rgba(255,255,255,.38);--border:rgba(255,255,255,.09);--mono:'Space Mono',monospace;--sans:'Montserrat',sans-serif}
@@ -181,7 +185,7 @@ button{font-family:inherit;cursor:pointer;-webkit-tap-highlight-color:transparen
           </div>
         </div>
       </div>
-      <p class="sg-stage-foot">Preview — your name, tagline, colors, type, town, and room carry into your application and your group. Logo and banner images stay on this device; you upload the real files in your partner dashboard after approval.</p>
+      <p class="sg-stage-foot">Preview — your name, tagline, colors, type, town, and room carry into your application and your group. Share the sample and your logo and banner travel with it for 30 days. After approval, upload the real files in your partner dashboard.</p>
     </section>
 
     <!-- CONTROLS -->
@@ -207,13 +211,13 @@ button{font-family:inherit;cursor:pointer;-webkit-tap-highlight-color:transparen
           <span class="sg-label">Logo</span>
           <div class="sg-upload-row"><label class="sg-upload" for="sgLogoInput">Upload logo</label><button type="button" class="sg-clear" id="sgLogoClear">Remove</button></div>
           <input type="file" id="sgLogoInput" accept="image/*" hidden>
-          <p class="sg-note">Preview only — the image never leaves your browser and is not in the share link.</p>
+          <p class="sg-note">Compressed and included when you copy a share link. Anyone with that link can view it for 30 days.</p>
         </div>
         <div class="sg-field">
           <span class="sg-label">Banner</span>
           <div class="sg-upload-row"><label class="sg-upload" for="sgBannerInput">Upload banner</label><button type="button" class="sg-clear" id="sgBannerClear">Remove</button></div>
           <input type="file" id="sgBannerInput" accept="image/*" hidden>
-          <p class="sg-note">Your cover photo. Same local-only preview as the logo.</p>
+          <p class="sg-note">Your cover photo. Compressed and included in the share link for 30 days.</p>
         </div>
         <div class="sg-field">
           <span class="sg-label">Type pairing</span>
@@ -266,7 +270,7 @@ button{font-family:inherit;cursor:pointer;-webkit-tap-highlight-color:transparen
           <input id="sgShareUrl" readonly aria-label="Sample share link">
           <button type="button" class="sg-copy" id="sgCopy">Copy link</button>
         </div>
-        <p class="sg-note">The link carries your name, tagline, colors, type, town, and room. Logo and banner images stay on this device for preview — after approval you upload the real files in your partner dashboard, and they show on your group and join page.</p>
+        <p class="sg-note" id="sgShareStatus">Copy link creates a private share page with your name, tagline, colors, type, town, room, logo, and banner. Anyone with the link can view it for 30 days; no account needed. If sharing is unavailable, the fallback link carries everything except the images.</p>
         <div class="sg-nav"><button type="button" class="sg-prev" data-next="2">Back</button><button type="button" class="sg-next" data-next="4">Apply with this look</button></div>
       </div>
 
@@ -276,7 +280,7 @@ button{font-family:inherit;cursor:pointer;-webkit-tap-highlight-color:transparen
         <h2><img src="/custom-site-titles/apply.png?v=20261217a" alt="Apply" onerror="this.style.display='none';this.nextElementSibling.hidden=false"><span hidden>Apply</span></h2>
         <p class="sg-step-lede">Your choices carry into the application. Nothing is set up twice.</p>
         <div class="sg-summary" id="sgSummary"></div>
-        <p class="sg-note" style="margin-top:14px">Application first — partner status is granted after review, not at checkout. Your look above is saved with the application, so your group starts with it. Logo and banner files are uploaded in your partner dashboard after approval.</p>
+        <p class="sg-note" style="margin-top:14px">Application first — partner status is granted after review, not at checkout. Your look above is saved with the application, so your group starts with it. Your shared logo and banner preview carries with the application; upload the real files in your partner dashboard after approval.</p>
         <div class="sg-nav"><button type="button" class="sg-prev" data-next="3">Back</button><a class="sg-next" id="sgApply" href="/partner-signup.html" style="text-align:center">Continue to application</a></div>
       </div>
     </section>
@@ -307,6 +311,7 @@ var SWATCHES={
 };
 var FONTS={signal:"'Space Mono',monospace",editorial:"Georgia,'Times New Roman',serif",grotesque:"-apple-system,'Helvetica Neue',Arial,sans-serif"};
 var state=JSON.parse(JSON.stringify(DEFAULTS));
+var logoData='',bannerData='',shareId='',shareFingerprint='';
 function $(id){return document.getElementById(id)}
 function esc(s){return String(s||'').replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 function validColor(c){return /^#[0-9a-f]{6}$/i.test(c||'')}
@@ -338,10 +343,16 @@ function guardContrast(){
  if(ratio(state.colors.primary,state.colors.background)<1.6)msgs.push('Primary color sits close to the background — buttons may read faint. A stronger contrast will serve your people better.');
  warn.textContent=msgs.join(' ');warn.classList.toggle('on',msgs.length>0);
 }
-function shareUrl(){
- var payload={name:state.name,tagline:state.tagline,town:state.town,room:state.room,audience:state.audience,font:state.font,preset:state.preset,hasLogo:state.hasLogo,hasBanner:state.hasBanner,colors:state.colors};
- var enc=btoa(unescape(encodeURIComponent(JSON.stringify(payload)))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+function samplePayload(){
+ return {name:state.name,tagline:state.tagline,town:state.town,room:state.room,audience:state.audience,font:state.font,preset:state.preset,hasLogo:!!logoData,hasBanner:!!bannerData,colors:state.colors};
+}
+function fingerprint(){return JSON.stringify(samplePayload())+'|'+logoData.length+':'+logoData.slice(-32)+'|'+bannerData.length+':'+bannerData.slice(-32)}
+function fallbackUrl(){
+ var enc=btoa(unescape(encodeURIComponent(JSON.stringify(samplePayload())))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
  return location.origin+'/sample-group.html?s='+enc;
+}
+function shareUrl(){
+ return (shareId&&shareFingerprint===fingerprint())?location.origin+'/sample-group.html?share='+shareId:fallbackUrl();
 }
 function render(){
  guardContrast();
@@ -379,9 +390,9 @@ function render(){
    var custom=box.querySelector('input[type=color]');if(custom)custom.value=state.colors[slot];
  });
  $('sgShareUrl').value=shareUrl();
- var rows=[['Group name',name],['Tagline',state.tagline||'—'],['Town',state.town||'—'],['For',{students:'Students',customers:'Customers',both:'Students and customers'}[state.audience]],['Room',state.room==='private'?'Private cohort — members only':'Shared network — readable by anyone, chat and posting members-only'],['Look',(state.preset&&PRESETS[state.preset]?PRESETS[state.preset].label:'Custom')+' · '+({signal:'CD Signal',editorial:'Editorial Serif',grotesque:'Clean Grotesque'}[state.font]||'')],['Logo / banner',(state.hasLogo||state.hasBanner)?'Previewed here — upload the real files in your dashboard after approval':'Add them in your dashboard after approval']];
+ var rows=[['Group name',name],['Tagline',state.tagline||'—'],['Town',state.town||'—'],['For',{students:'Students',customers:'Customers',both:'Students and customers'}[state.audience]],['Room',state.room==='private'?'Private cohort — members only':'Shared network — readable by anyone, chat and posting members-only'],['Look',(state.preset&&PRESETS[state.preset]?PRESETS[state.preset].label:'Custom')+' · '+({signal:'CD Signal',editorial:'Editorial Serif',grotesque:'Clean Grotesque'}[state.font]||'')],['Logo / banner',(logoData||bannerData)?'Included in your 30-day share link and carried with the application':'Add them above, or in your dashboard after approval']];
  $('sgSummary').innerHTML=rows.map(function(r){return '<div><span>'+esc(r[0])+'</span><b>'+esc(r[1])+'</b></div>'}).join('');
- $('sgApply').href='/partner-signup.html?sample=1&company='+encodeURIComponent(name)+'&s='+shareUrl().split('?s=')[1];
+ $('sgApply').href='/partner-signup.html?sample=1&company='+encodeURIComponent(name)+((shareId&&shareFingerprint===fingerprint())?'&share='+shareId:'&s='+fallbackUrl().split('?s=')[1]);
  try{localStorage.setItem(LS,JSON.stringify(state))}catch(e){}
 }
 /* Build swatches */
@@ -417,23 +428,85 @@ document.querySelectorAll('#sgPresets .sg-preset').forEach(function(b){b.addEven
 })();
 document.querySelectorAll('#sgRoom button').forEach(function(b){b.addEventListener('click',function(){state.room=b.dataset.room;render()})});
 document.querySelectorAll('#sgAudience button').forEach(function(b){b.addEventListener('click',function(){state.audience=b.dataset.audience;render()})});
-/* Local-only image previews */
-function wireImage(inputId,imgId,clearId,onShow){
- var input=$(inputId),img=$(imgId);
+/* Logo/banner: compressed in-browser, carried by the share link. */
+function compressImage(file,maxW,maxH,cap,keepAlpha){
+ return new Promise(function(resolve,reject){
+  var url=URL.createObjectURL(file),img=new Image();
+  img.onload=function(){
+   URL.revokeObjectURL(url);
+   var scale=Math.min(1,maxW/img.naturalWidth,maxH/img.naturalHeight);
+   var w=Math.max(1,Math.round(img.naturalWidth*scale)),h=Math.max(1,Math.round(img.naturalHeight*scale));
+   var canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
+   canvas.getContext('2d').drawImage(img,0,0,w,h);
+   var types=keepAlpha?['image/webp','image/png','image/jpeg']:['image/jpeg','image/webp'];
+   var best='';
+   for(var t=0;t<types.length;t++){
+     for(var q=0.86;q>=0.42;q-=0.11){
+       var out=canvas.toDataURL(types[t],q);
+       if(out.indexOf('data:'+types[t])!==0)continue;
+       if(!best||out.length<best.length)best=out;
+       if(out.length<=cap)return resolve(out);
+     }
+   }
+   /* Still too large: shrink once and retry jpeg/webp. */
+   var c2=document.createElement('canvas');c2.width=Math.max(1,Math.round(w*0.62));c2.height=Math.max(1,Math.round(h*0.62));
+   c2.getContext('2d').drawImage(canvas,0,0,c2.width,c2.height);
+   for(var t2=0;t2<types.length;t2++)for(var q2=0.8;q2>=0.4;q2-=0.1){
+     var out2=c2.toDataURL(types[t2],q2);
+     if(out2.indexOf('data:'+types[t2])===0&&out2.length<=cap)return resolve(out2);
+     if(out2.length<best.length)best=out2;
+   }
+   if(best&&best.length<=cap)resolve(best);else reject(new Error('image-too-large'));
+  };
+  img.onerror=function(){URL.revokeObjectURL(url);reject(new Error('image-decode'))};
+  img.src=url;
+ });
+}
+function showImages(){
+ $('sgLogoImg').style.display=logoData?'block':'none';
+ $('sgMono').style.display=logoData?'none':'flex';
+ if(logoData)$('sgLogoImg').src=logoData;
+ $('sgBannerImg').src=bannerData||'/media/partner-hero.jpg?v=20261217b';
+}
+function wireImage(inputId,clearId,kind){
+ var input=$(inputId);
  input.addEventListener('change',function(){
    var f=input.files&&input.files[0];if(!f)return;
-   var url=URL.createObjectURL(f);img.src=url;onShow(true);
+   var isLogo=kind==='logo';
+   compressImage(f,isLogo?384:1280,isLogo?384:720,isLogo?140000:420000,isLogo).then(function(data){
+     if(isLogo)logoData=data;else bannerData=data;
+     state.hasLogo=!!logoData;state.hasBanner=!!bannerData;showImages();render();
+   }).catch(function(){
+     $('sgShareStatus').textContent='That image could not be compressed for sharing. Try a smaller JPG or PNG.';
+     goStep(3);
+   });
  });
- $(clearId).addEventListener('click',function(){input.value='';onShow(false)});
+ $(clearId).addEventListener('click',function(){
+   input.value='';if(kind==='logo')logoData='';else bannerData='';
+   state.hasLogo=!!logoData;state.hasBanner=!!bannerData;showImages();render();
+ });
 }
-wireImage('sgLogoInput','sgLogoImg','sgLogoClear',function(show){
- state.hasLogo=show;render();
- $('sgLogoImg').style.display=show?'block':'none';$('sgMono').style.display=show?'none':'flex';
-});
-wireImage('sgBannerInput','sgBannerImg','sgBannerClear',function(show){
- state.hasBanner=show;render();
- if(!show)$('sgBannerImg').src='/media/partner-hero.jpg?v=20261217b';
-});
+wireImage('sgLogoInput','sgLogoClear','logo');
+wireImage('sgBannerInput','sgBannerClear','banner');
+/* Recipient view: ?share=<unguessable id>, no account needed. */
+(function loadShare(){
+ var id=new URLSearchParams(location.search).get('share');
+ if(!id||!/^[A-Za-z0-9_-]{22,32}$/.test(id))return;
+ if(!window.db){$('sgShareStatus').textContent='This shared sample could not load right now. Ask the sender to copy a fresh link.';return}
+ window.db.collection('sampleShares').doc(id).get().then(function(snap){
+   var d=snap.exists?snap.data():null;
+   var exp=d&&d.expiresAt&&d.expiresAt.toMillis?d.expiresAt.toMillis():0;
+   if(!d||exp<=Date.now()){$('sgShareStatus').textContent='This shared sample has expired. Ask the sender to copy a fresh link.';return}
+   mergeState(d.state);
+   logoData=/^data:image\/(jpeg|png|webp);base64,/.test(d.logo||'')?d.logo:'';
+   bannerData=/^data:image\/(jpeg|png|webp);base64,/.test(d.banner||'')?d.banner:'';
+   state.hasLogo=!!logoData;state.hasBanner=!!bannerData;
+   shareId=id;showImages();render();shareFingerprint=fingerprint();render();
+   $('sgShareStatus').textContent='Shared sample loaded with logo and banner. Anyone with this link can view it until it expires.';
+ }).catch(function(){
+   $('sgShareStatus').textContent='This shared sample could not load. It may have expired, or sharing is not switched on yet.';
+ });
+})();
 /* Steps */
 var step=1;
 function goStep(n){
@@ -447,12 +520,33 @@ function goStep(n){
 }
 document.querySelectorAll('[data-next]').forEach(function(b){b.addEventListener('click',function(){goStep(+b.dataset.next)})});
 document.querySelectorAll('#sgProgress button').forEach(function(b){b.addEventListener('click',function(){goStep(+b.dataset.go)})});
-/* Copy share link */
+/* Copy share link: creates the 30-day share doc, honest fallback. */
+function makeShareId(){
+ var bytes=new Uint8Array(18);crypto.getRandomValues(bytes);
+ return btoa(String.fromCharCode.apply(null,bytes)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+}
 $('sgCopy').addEventListener('click',function(){
- var url=shareUrl(),btn=$('sgCopy');
- function done(){btn.textContent='Copied';setTimeout(function(){btn.textContent='Copy link'},2200)}
- if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(url).then(done).catch(function(){$('sgShareUrl').select();document.execCommand('copy');done()});
- else{$('sgShareUrl').select();document.execCommand('copy');done()}
+ var btn=$('sgCopy'),status=$('sgShareStatus');
+ function copyText(url,msg){
+   function done(){btn.textContent='Copied';status.textContent=msg;setTimeout(function(){btn.textContent='Copy link'},2200)}
+   if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(url).then(done).catch(function(){$('sgShareUrl').value=url;$('sgShareUrl').select();document.execCommand('copy');done()});
+   else{$('sgShareUrl').value=url;$('sgShareUrl').select();document.execCommand('copy');done()}
+ }
+ if(shareId&&shareFingerprint===fingerprint()){copyText(shareUrl(),'Share link copied. Anyone with it can view this sample, logo and banner included, for 30 days.');return}
+ if(!window.db||typeof firebase==='undefined'){copyText(fallbackUrl(),'Fallback link copied — it carries your look but not the logo or banner images.');return}
+ btn.textContent='Creating link';
+ var id=makeShareId(),fp=fingerprint();
+ window.db.collection('sampleShares').doc(id).set({
+   v:1,state:samplePayload(),logo:logoData,banner:bannerData,
+   createdAt:firebase.firestore.FieldValue.serverTimestamp(),
+   expiresAt:firebase.firestore.Timestamp.fromMillis(Date.now()+30*24*60*60*1000)
+ }).then(function(){
+   shareId=id;shareFingerprint=fp;render();
+   copyText(shareUrl(),'Share link copied. Anyone with it can view this sample, logo and banner included, for 30 days.');
+ }).catch(function(){
+   btn.textContent='Copy link';
+   copyText(fallbackUrl(),'Fallback link copied — sharing with images is not switched on yet, so this link carries your look but not the logo or banner.');
+ });
 });
 /* Tonight: real challenge, date-checked */
 fetch('/tonight.json',{cache:'no-store'}).then(function(r){return r.json()}).then(function(t){
