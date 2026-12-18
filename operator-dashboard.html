@@ -24,13 +24,14 @@
   <script defer src="/scripts/drills.js?v=20260930a"></script>
   <script defer src="/scripts/skill-trees-data.js?v=20261014a"></script>
   <script defer src="/scripts/operator-dashboard.js?v=20261217a"></script>
+  <script defer src="/scripts/group-room.js?v=20261217b"></script>
   <script defer src="/scripts/social.js?v=20261217a"></script>
   <script defer src="/scripts/cd-next.js?v=20261204a"></script>
   <script defer src="/scripts/follow-list.js?v=20261208a"></script>
   <script defer src="/scripts/follow-next-card.js?v=20261208a"></script>
   <script defer src="/scripts/commission-card.js?v=20260912c"></script>
   <!-- Shared site chrome: slim header + mobile bottom nav (injected) -->
-  <script src="/scripts/master-loader.js?v=20261216a"></script>
+  <script src="/scripts/master-loader.js?v=20261217a"></script>
   <!-- Boot-veil rotation variant 3: photographer flip-book (dashboard only) -->
   <script src="/scripts/veil-flipbook.js?v=20261001a"></script>
 </head>
@@ -99,6 +100,16 @@
           </header>
 
           <div class="cd-wrap">
+              <!-- GROUP LOOP FIX 2026-12-17: way back into your
+                   group/class room. Hidden unless the account
+                   holds a partner seat or instructor enrollment;
+                   rows are built by the script at the page foot. -->
+              <section class="cd-sec" id="groupRoomSection" aria-labelledby="groupRoomTitle" hidden>
+                <div class="cd-sec-head">
+                  <h2 id="groupRoomTitle" class="cd-sig"><img src="/custom-site-titles/your-group.png?v=20261217a" alt="Your Group" onerror="this.style.display='none';this.nextElementSibling.hidden=false"><span hidden>Your Group</span></h2>
+                </div>
+                <div id="groupRoomRows"></div>
+              </section>
             <div class="cd-cols">
                 <section class="cd-sec cd-earn" aria-labelledby="earnTitle">
                   <div class="cd-sec-head">
@@ -611,7 +622,121 @@
       }).observe(modal, { attributes: true, attributeFilter: ['class'] });
     })();
   </script>
-  <script defer src="/scripts/bottom-nav.js?v=20261208a"></script>
+  <script>
+    // GROUP LOOP FIX 2026-12-17: dashboard group/class room entry.
+    // Shows only when the signed-in account holds a partner seat
+    // (partnerId) or an instructor enrollment (instructorId) — the
+    // navigation back that was missing. Signed-out: stays hidden.
+    (function () {
+      var tries = 0;
+      var iv = setInterval(function () {
+        tries++;
+        var ready = typeof firebase !== 'undefined' && firebase.apps &&
+          firebase.apps.length && window.CDGroupRoom;
+        if (!ready && tries <= 60) return;
+        clearInterval(iv);
+        if (!ready) return;
+        firebase.auth().onAuthStateChanged(function (user) {
+          var section = document.getElementById('groupRoomSection');
+          var rows = document.getElementById('groupRoomRows');
+          if (!section || !rows) return;
+          if (!user) { section.hidden = true; rows.innerHTML = ''; return; }
+          var db = firebase.firestore();
+          db.collection('users').doc(user.uid).get().then(function (snap) {
+            var d = snap.exists ? (snap.data() || {}) : {};
+            if (!d.partnerId && !d.instructorId && !d.waitlistPartnerId) {
+              section.hidden = true; return;
+            }
+            var gr = window.CDGroupRoom.createGroupRoom({ db: db, firebase: firebase });
+            // Stage 4 waitlist: a seat that opened claims itself
+            // on this visit; the banner + bell notice say so.
+            if (d.waitlistPartnerId && !d.partnerId) {
+              var wrow = document.createElement('div');
+              wrow.className = 'cd-row';
+              wrow.innerHTML = '<span class="cd-grow"><span class="cd-row-title">Waitlist</span>' +
+                '<span class="cd-row-sub">Checking whether a seat has opened for you…</span></span>';
+              rows.appendChild(wrow);
+              section.hidden = false;
+              section.classList.remove('rise'); section.classList.add('in');
+              var claimReady = new Promise(function (resolve) {
+                var tries = 0;
+                var iv = setInterval(function () {
+                  if (window.CDPartner || ++tries > 40) {
+                    clearInterval(iv);
+                    resolve(window.CDPartner
+                      ? function (code, u) { return window.CDPartner.claimSeat(code, u); }
+                      : null);
+                  }
+                }, 100);
+              });
+              claimReady.then(function (claim) {
+                return gr.checkWaitlist(user.uid, d, claim);
+              }).then(function (w) {
+                var sub = wrow.querySelector('.cd-row-sub');
+                if (w.state === 'promoted') {
+                  sub.textContent = 'A seat opened in ' + w.name + ' and it is yours.';
+                  var a = document.createElement('a');
+                  a.className = 'cd-meta'; a.href = w.href; a.textContent = 'Open room';
+                  wrow.appendChild(a);
+                } else if (w.state === 'waiting') {
+                  sub.textContent = 'Still waiting on a seat in ' + w.name +
+                    '. It claims itself here the moment one opens.';
+                } else { wrow.remove(); }
+              }).catch(function () { wrow.remove(); });
+            }
+            return gr.resolveRooms(user.uid, d).then(function (rooms) {
+                rows.querySelectorAll('[data-group-id]').forEach(function (el) { el.remove(); });
+                rooms.forEach(function (room) {
+                  var a = document.createElement('a');
+                  a.className = 'cd-row';
+                  a.href = room.href;
+                  var grow = document.createElement('span');
+                  grow.className = 'cd-grow';
+                  var title = document.createElement('span');
+                  title.className = 'cd-row-title';
+                  title.textContent = room.name;
+                  var sub = document.createElement('span');
+                  sub.className = 'cd-row-sub';
+                  sub.textContent = room.kind === 'partner'
+                    ? 'Your group room — posts and group chat'
+                    : 'Your class room — posts and class chat';
+                  grow.appendChild(title);
+                  grow.appendChild(sub);
+                  var meta = document.createElement('span');
+                  meta.className = 'cd-meta';
+                  meta.textContent = 'Open room';
+                  a.appendChild(grow);
+                  a.appendChild(meta);
+                  a.dataset.groupId = room.groupId;
+                  rows.appendChild(a);
+                });
+                // Stage 4 unread badges on the room rows.
+                gr.unreadForRooms(user.uid, rooms, d).then(function (badges) {
+                  rooms.forEach(function (room) {
+                    var n = (badges[room.groupId] || {}).total || 0;
+                    if (!n) return;
+                    var row = rows.querySelector('[data-group-id="' + room.groupId + '"] .cd-meta');
+                    if (!row) return;
+                    var b = document.createElement('span');
+                    b.textContent = ' ' + window.CDGroupRoom.badgeText(n) + ' new';
+                    b.setAttribute('aria-label', n + ' unread');
+                    row.appendChild(b);
+                  });
+                }).catch(function () {});
+                if (rooms.length) section.hidden = false;
+                // The dashboard entrance marks the first .cd-sec
+                // .rise (opacity 0) and only reveals it if visible
+                // at play time — this section starts hidden, so
+                // clear the entrance state when it appears.
+                section.classList.remove('rise');
+                section.classList.add('in');
+              });
+          }).catch(function () { section.hidden = true; });
+        });
+      }, 100);
+    })();
+  </script>
+  <script defer src="/scripts/bottom-nav.js?v=20261217a"></script>
   <script defer src="/scripts/xp-explainer.js?v=20261014b"></script>
   <script defer src="/scripts/light-feed.js?v=20260929c"></script>
   <script defer src="/scripts/cd-companion.js?v=20261217a"></script>

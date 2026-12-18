@@ -12,7 +12,7 @@
   <meta property="og:url" content="https://camerasdecoded.com/feed.html">
 
   <!-- ===== MASTER LOADER ===== -->
-  <script src="/scripts/master-loader.js?v=20261216a"></script>
+  <script src="/scripts/master-loader.js?v=20261217a"></script>
 
   <!-- ===== FIREBASE SDKs ===== -->
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
@@ -29,10 +29,11 @@
 
   <!-- ===== USER STATE ===== -->
   <script src="/scripts/user-state.js?v=20261204a"></script>
+  <script src="/scripts/group-room.js?v=20261217b"></script>
 
   <!-- ===== SHARED COMPONENTS ===== -->
   <script src="header.js?v=20261109a"></script>
-  <script src="/scripts/desktop-sidebar.js?v=20261121a"></script>
+  <script src="/scripts/desktop-sidebar.js?v=20261217a"></script>
 
   <!-- ===== FONTS ===== -->
   <link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Montserrat:wght@400;600;700;800&display=swap" rel="stylesheet" />
@@ -516,6 +517,24 @@ font-size:11px;cursor:pointer}
 #feedList.photos-grid .carousel-track{transform:none!important}
 #feedList.photos-grid .flash-row{display:none}
 @media (max-width:360px){#feedList.photos-grid{column-count:1}}
+/* GROUP LOOP FIX 2026-12-17: Signal entry back into your group/class
+   room. Flat divider row on phones, no card box. */
+.group-room-entry{margin:4px 0 14px}
+.unread-badge{font-family:var(--font-d);font-size:10px;font-weight:700;color:#0a0a0a;
+background:var(--green,#8deb00);border-radius:999px;padding:2px 8px;margin-left:8px;vertical-align:2px}
+.waitlist-banner{border:1px solid rgba(141,235,0,.35);background:rgba(141,235,0,.08);
+border-radius:12px;padding:12px 14px;font-size:13px;line-height:1.55;margin-bottom:10px}
+.waitlist-banner a{color:var(--green,#8deb00);font-weight:700}
+.group-room-row{display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:13px 2px;border-top:1px solid var(--border);border-bottom:1px solid var(--border);
+  text-decoration:none;color:var(--text);min-width:0}
+.group-room-row .gr-main{min-width:0}
+.group-room-row .gr-label{display:block;font-family:var(--font-d);font-size:10px;
+  letter-spacing:.14em;text-transform:uppercase;color:var(--green);margin-bottom:3px}
+.group-room-row .gr-name{display:block;font-weight:800;font-size:15px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.group-room-row .gr-open{flex-shrink:0;font-family:var(--font-d);font-size:12px;
+  font-weight:700;color:var(--green)}
 </style>
 </head>
 <body>
@@ -579,6 +598,7 @@ font-size:11px;cursor:pointer}
       <button class="jelly-chip" data-f="milestones" role="radio" aria-checked="false">Milestones<span class="tab-dot" hidden></span></button>
       <button class="jelly-chip" data-f="content" role="radio" aria-checked="false">Articles<span class="tab-dot" hidden></span></button>
     </div>
+    <div class="group-room-entry" id="groupRoomEntry" hidden></div>
   </div>
     <div class="duels-cta" id="duelsCta" hidden>
       <p class="duels-cta-line">One theme, 24 hours to shoot — the community picks the winner.</p>
@@ -2228,13 +2248,19 @@ async function runSearch(qRaw){
   const db = firebase.firestore();
   const ql = q.toLowerCase();
   const people = new Map(), clubs = new Map();
+  /* Shared-group discovery: visibility 'public' is the only group
+     read a nonmember query can prove (private groups, including
+     older groups with no visibility field, never match). Prefix
+     match runs client-side over the public set. */
+  const publicGroups = await db.collection('groups')
+    .where('visibility','==','public').limit(60).get().catch(() => null);
   try {
     for (const v of prefixVariants(q)) {
       const byName = await db.collection('publicProfiles').where('displayName','>=',v).where('displayName','<',v+'\uf8ff').limit(6).get().catch(() => null);
       if (byName) byName.forEach(doc => people.set(doc.id, Object.assign({ uid: doc.id }, doc.data())));
       const byUser = await db.collection('publicProfiles').where('username','>=',v.toLowerCase()).where('username','<',v.toLowerCase()+'\uf8ff').limit(6).get().catch(() => null);
       if (byUser) byUser.forEach(doc => people.set(doc.id, Object.assign({ uid: doc.id }, doc.data())));
-      const g = await db.collection('groups').where('name','>=',v).where('name','<',v+'\uf8ff').limit(6).get().catch(() => null);
+      const g = publicGroups;
       if (g) g.forEach(doc => clubs.set(doc.id, Object.assign({ id: doc.id }, doc.data())));
     }
   } catch (e) {}
@@ -2255,7 +2281,7 @@ async function runSearch(qRaw){
     }).join('');
   }
   if (clubList.length) {
-    h += '<div class="search-sec">Clubs</div>' + clubList.map(c =>
+    h += '<div class="search-sec">Shared groups &amp; clubs</div>' + clubList.map(c =>
       `<a class="search-row" href="/group.html?id=${esc(c.id)}"><span class="feed-avatar">${esc((c.name || '?')[0].toUpperCase())}</span>` +
       `<span class="sr-main"><span class="sr-name">${esc(c.name || 'Club')}</span>` +
       (c.memberCount != null ? `<div class="sr-sub">${c.memberCount} members</div>` : '') + `</span></a>`
@@ -2448,5 +2474,111 @@ loadFeed();
     <span class="del-toast-msg" id="delToastMsg">Post deleted</span>
     <button class="del-toast-undo" id="delToastUndo" type="button">Undo</button>
   </div>
+<script>
+  // GROUP LOOP FIX 2026-12-17: Signal entry into your group/class
+  // room. Shows only when the signed-in account holds a partner
+  // seat or instructor enrollment; signed-out sees nothing new.
+  (function () {
+    var tries = 0;
+    var iv = setInterval(function () {
+      tries++;
+      var ready = typeof firebase !== 'undefined' && firebase.apps &&
+        firebase.apps.length && window.CDGroupRoom;
+      if (!ready && tries <= 60) return;
+      clearInterval(iv);
+      if (!ready) return;
+      firebase.auth().onAuthStateChanged(function (user) {
+        var wrap = document.getElementById('groupRoomEntry');
+        if (!wrap) return;
+        if (!user) { wrap.hidden = true; wrap.innerHTML = ''; return; }
+        var db = firebase.firestore();
+        db.collection('users').doc(user.uid).get().then(function (snap) {
+          var d = snap.exists ? (snap.data() || {}) : {};
+          if (!d.partnerId && !d.instructorId && !d.waitlistPartnerId) {
+            wrap.hidden = true; return;
+          }
+          var gr = window.CDGroupRoom.createGroupRoom({ db: db, firebase: firebase });
+          // Stage 4 waitlist banner + promotion on this visit.
+          if (d.waitlistPartnerId && !d.partnerId) {
+            var banner = document.createElement('div');
+            banner.className = 'waitlist-banner';
+            banner.textContent = 'You are on the waitlist for a seat. Checking whether one has opened…';
+            wrap.appendChild(banner);
+            wrap.hidden = false;
+            // partner-seats loads via master-loader; wait for it
+            // so an open seat really claims instead of just waiting.
+            var claimReady = new Promise(function (resolve) {
+              var tries = 0;
+              var iv = setInterval(function () {
+                if (window.CDPartner || ++tries > 40) {
+                  clearInterval(iv);
+                  resolve(window.CDPartner
+                    ? function (code, u) { return window.CDPartner.claimSeat(code, u); }
+                    : null);
+                }
+              }, 100);
+            });
+            claimReady.then(function (claim) {
+              return gr.checkWaitlist(user.uid, d, claim);
+            }).then(function (w) {
+              if (w.state === 'promoted') {
+                banner.innerHTML = '';
+                banner.appendChild(document.createTextNode(
+                  'A seat opened in ' + w.name + ' and it is yours. '));
+                var a = document.createElement('a');
+                a.href = w.href; a.textContent = 'Open your group room';
+                banner.appendChild(a);
+              } else if (w.state === 'waiting') {
+                banner.textContent = 'You are on the waitlist for ' + w.name +
+                  '. No seat has opened yet — it claims itself here the moment one does.';
+              } else { banner.remove(); }
+            }).catch(function () { banner.remove(); });
+          }
+          return gr.resolveRooms(user.uid, d).then(function (rooms) {
+              wrap.querySelectorAll('.group-room-row').forEach(function (el) { el.remove(); });
+              rooms.forEach(function (room) {
+                var a = document.createElement('a');
+                a.className = 'group-room-row';
+                a.href = room.href;
+                var main = document.createElement('span');
+                main.className = 'gr-main';
+                var label = document.createElement('span');
+                label.className = 'gr-label';
+                label.textContent = room.kind === 'partner' ? 'Your group' : 'Your class';
+                var name = document.createElement('span');
+                name.className = 'gr-name';
+                name.textContent = room.name;
+                main.appendChild(label);
+                main.appendChild(name);
+                var open = document.createElement('span');
+                open.className = 'gr-open';
+                open.textContent = 'Open room';
+                a.appendChild(main);
+                a.appendChild(open);
+                a.dataset.groupId = room.groupId;
+                wrap.appendChild(a);
+              });
+              // Stage 4 unread badges on the room rows.
+              gr.unreadForRooms(user.uid, rooms, d).then(function (badges) {
+                rooms.forEach(function (room) {
+                  var n = (badges[room.groupId] || {}).total || 0;
+                  if (!n) return;
+                  var nameEl = wrap.querySelector(
+                    '[data-group-id="' + room.groupId + '"] .gr-name');
+                  if (!nameEl) return;
+                  var b = document.createElement('span');
+                  b.className = 'unread-badge';
+                  b.textContent = window.CDGroupRoom.badgeText(n);
+                  b.setAttribute('aria-label', n + ' unread');
+                  nameEl.appendChild(b);
+                });
+              }).catch(function () {});
+              if (rooms.length) wrap.hidden = false;
+            });
+        }).catch(function () { wrap.hidden = true; });
+      });
+    }, 100);
+  })();
+</script>
 </body>
 </html>

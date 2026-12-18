@@ -12,6 +12,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
+  <script src="/scripts/group-branding.js?v=20261217d"></script>
 
   <style>
     :root {
@@ -240,7 +241,7 @@
           <div class="price" data-monthly="495" data-annual="4752"><span class="currency">$</span>4,752</div>
           <div class="period" data-monthly="/ month" data-annual="/ year">/ year</div>
           <div class="per-month">about $396 / month</div>
-          <div class="features"><i class="fas fa-check"></i> Everything in Signal<br><i class="fas fa-check"></i> Up to 300 accounts<br><i class="fas fa-check"></i> White-label branding, your documents feeding Ask CD, and monthly analytics — rolling out with founding partners — built with your group during pilot, not switched on today.</div>
+          <div class="features"><i class="fas fa-check"></i> Everything in Signal<br><i class="fas fa-check"></i> Up to 300 accounts<br><i class="fas fa-check"></i> Your branding on your group and join page, plus your documents feeding Ask CD and monthly analytics — documents and analytics are rolling out with founding partners, built with your group during pilot.</div>
           <div class="saving-badge gold">Save 20% annually</div>
           <button type="button" class="plan-btn" onclick="event.stopPropagation();selectPartnerTier('operator')">Choose Operator</button>
         </div>
@@ -268,7 +269,7 @@
       <div class="risk-block">
         <div class="risk-line"><i class="fas fa-shield-halved"></i><span>Start with one group, one pilot — no long-term lock-in.</span></div>
         <div class="risk-line"><i class="fas fa-shield-halved"></i><span>Your people, your data — leave anytime and take your group with you.</span></div>
-        <div class="risk-line"><i class="fas fa-shield-halved"></i><span>White-label is rolling out with founding partners — built with your group during pilot, not switched on today.</span></div>
+        <div class="risk-line"><i class="fas fa-shield-halved"></i><span>Your sample look carries into your application and your group; logo and banner files upload in your partner dashboard after approval.</span></div>
       </div>
       <div class="faq-block">
         <span class="faq-label">Common questions</span>
@@ -278,11 +279,11 @@
         </div>
         <div class="faq-item">
           <div class="q">Private or shared — which should we pick?</div>
-          <div class="a">Private keeps your group to your people; shared puts them in the full nightly Arena crowd. You can switch.</div>
+          <div class="a">Private keeps the room, member wall, posts, and chat members-only and unlisted. Shared lets anyone find the group and read the room, wall, and posts, while chat and posting stay members-only — and your people are in the full nightly Arena crowd either way. You can switch in your partner dashboard.</div>
         </div>
         <div class="faq-item">
           <div class="q">What do we have to build?</div>
-          <div class="a">Nothing. The live platform is ready for your people today; white-label branding and your documents in Ask CD are rolling out with founding partners — built with your group during pilot, not switched on today.</div>
+          <div class="a">Nothing. The live platform is ready for your people today, and your sample look carries into your group and join page. Your documents in Ask CD are rolling out with founding partners — built with your group during pilot.</div>
         </div>
         <div class="faq-item">
           <div class="q">What does unlimited mean on Enterprise?</div>
@@ -341,6 +342,39 @@
     const referralParam = getReferralParam();
     if (referralParam) localStorage.setItem('signup_referral', referralParam);
     const storedReferral = localStorage.getItem('signup_referral') || null;
+
+    /* Stage 3 branding carry: sample choices (localStorage or the
+       ?s= payload on the apply link) ride the application record so
+       approval can create the tenant + group with the look and room
+       already set. Sanitized by group-branding.js; logo/banner
+       images are local-only and never ride along — only flags. */
+    function getSampleBranding() {
+      var raw = window.__cdSampleBranding || null;
+      if (!raw) {
+        try { raw = JSON.parse(localStorage.getItem('cd_sample_group') || 'null'); } catch (e) {}
+      }
+      if (!raw && window.CDGroupBranding) {
+        try {
+          var enc = new URLSearchParams(window.location.search).get('s');
+          if (enc) raw = JSON.parse(decodeURIComponent(escape(atob(enc.replace(/-/g, '+').replace(/_/g, '/')))));
+        } catch (e) {}
+      }
+      if (!raw || !window.CDGroupBranding) return null;
+      var sample = window.CDGroupBranding.normalizeSample(raw);
+      return (sample && (sample.name || sample.town)) ? sample : null;
+    }
+    function applicationRecord(companyName) {
+      var rec = {
+        companyName: companyName,
+        requestedTier: partnerSelectedTier,
+        billingInterval: partnerIsAnnual ? 'annual' : 'monthly',
+        status: 'pending',
+        appliedAt: firebase.firestore.FieldValue.serverTimestamp()
+      };
+      var sample = getSampleBranding();
+      if (sample) rec.sampleBranding = sample;
+      return rec;
+    }
 
     const PARTNER_CALL_URL = 'https://calendly.com/camerasdecoded/20min'; // Owner's Calendly link — empty would fall back to /contact.html
     let partnerSelectedTier = 'signal';
@@ -426,13 +460,7 @@
       // seat pool) is granted only by the admin approval in the Partner
       // Tenants panel. Existing accounts get the application fields only,
       // so their role/tier never move.
-      const application = {
-        companyName: companyName,
-        requestedTier: partnerSelectedTier,
-        billingInterval: partnerIsAnnual ? 'annual' : 'monthly',
-        status: 'pending',
-        appliedAt: firebase.firestore.FieldValue.serverTimestamp()
-      };
+      const application = applicationRecord(companyName);
       let userData = {
         displayName: name,
         email: user.email || '',
@@ -584,13 +612,7 @@
         companyName: companyName,
         partnerTier: partnerSelectedTier,
         billingInterval: partnerIsAnnual ? 'annual' : 'monthly',
-        partnerApplication: {
-          companyName: companyName,
-          requestedTier: partnerSelectedTier,
-          billingInterval: partnerIsAnnual ? 'annual' : 'monthly',
-          status: 'pending',
-          appliedAt: firebase.firestore.FieldValue.serverTimestamp()
-        },
+        partnerApplication: applicationRecord(companyName),
         updatedAt: firebase.firestore.FieldValue.serverTimestamp()
       }, { merge: true }).then(function () {
         btn.disabled = false; btn.textContent = label; spinner.style.display = 'none';
@@ -639,13 +661,7 @@
             displayName, email, username, photoURL: null, role: 'Operator', tier: 'free',
             companyName, partnerTier: partnerSelectedTier,
             billingInterval: partnerIsAnnual ? 'annual' : 'monthly',
-            partnerApplication: {
-              companyName: companyName,
-              requestedTier: partnerSelectedTier,
-              billingInterval: partnerIsAnnual ? 'annual' : 'monthly',
-              status: 'pending',
-              appliedAt: firebase.firestore.FieldValue.serverTimestamp()
-            },
+            partnerApplication: applicationRecord(companyName),
             clicks: 0, downloads: 0, agreements: 0, referredStudents: 0,
             referralCode, totalReferrals: 0, totalCommissionEarned: 0,
             ambassadorTier: 'signal',
@@ -710,6 +726,11 @@
       var params = new URLSearchParams(window.location.search);
       var sample = null;
       try { sample = JSON.parse(localStorage.getItem('cd_sample_group') || 'null'); } catch (e) {}
+      if (!sample && params.get('s')) {
+        try { sample = JSON.parse(decodeURIComponent(escape(atob(params.get('s').replace(/-/g, '+').replace(/_/g, '/'))))); } catch (e) {}
+      }
+      if (sample && window.CDGroupBranding) sample = window.CDGroupBranding.normalizeSample(sample);
+      window.__cdSampleBranding = sample;
       var company = params.get('company') || (sample && sample.name) || '';
       if (!params.get('sample') && !sample) return;
       var companyEl = document.getElementById('companyName');
@@ -721,7 +742,10 @@
         banner.innerHTML = 'Your sample group carried over: <strong>' + esc(sample.name) + '</strong>' +
           (sample.town ? ' · ' + esc(sample.town) : '') +
           (audience ? ' · ' + audience : '') +
-          ' · ' + (sample.room === 'private' ? 'Private cohort' : 'Shared network') +
+          ' · ' + (sample.room === 'private' ? 'Private cohort (members only)' : 'Shared network (readable by anyone; chat and posting members-only)') +
+          (sample.tagline ? ' · \u201c' + esc(sample.tagline) + '\u201d' : '') +
+          '. Your colors and type are saved with the application' +
+          ((sample.hasLogo || sample.hasBanner) ? '; logo/banner images stay on this device — upload the real files in your dashboard after approval' : '') +
           '. <a href="/sample-group.html" style="color:var(--green);font-weight:700">Review your sample</a>';
         banner.style.display = 'block';
       }

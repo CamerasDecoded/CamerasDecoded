@@ -10,14 +10,16 @@
   <meta property="og:image" content="https://camerasdecoded.com/og-image.jpg">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://camerasdecoded.com/groups.html">
-  <script src="/scripts/master-loader.js?v=20261216a"></script>
+  <script src="/scripts/master-loader.js?v=20261217a"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
   <script src="/scripts/firebase-init.js?v=20261007b"></script>
   <script src="/scripts/user-state.js?v=20261204a"></script>
+  <script src="/scripts/group-branding.js?v=20261217d"></script>
+  <script src="/scripts/group-room.js?v=20261217b"></script>
   <script src="header.js?v=20261109a"></script>
-  <script src="/scripts/desktop-sidebar.js?v=20261121a"></script>
+  <script src="/scripts/desktop-sidebar.js?v=20261217a"></script>
   <link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Montserrat:wght@400;600;700;800&display=swap" rel="stylesheet" />
   <style>
 :root{--green:#8deb00;--green-soft:rgba(141,235,0,.12);--green-border:rgba(141,235,0,.35);
@@ -42,6 +44,17 @@ padding:16px;margin-bottom:12px;cursor:pointer;animation:fadeUp .4s var(--ease)}
 display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .club-meta{display:flex;align-items:center;gap:12px;font-family:var(--font-d);font-size:11px;color:var(--muted-2)}
 .club-meta .members{color:var(--green)}
+.club-card.branded{border-left:3px solid var(--card-accent,var(--green))}
+.mode-chip{font-family:var(--font-d);font-size:9px;letter-spacing:.08em;border:1px solid var(--card-accent,var(--green));color:var(--card-accent,var(--green));border-radius:999px;padding:2px 8px}
+.discovery-note{font-size:13px;color:var(--muted);line-height:1.55;margin-bottom:16px}
+.sec-title{display:flex;align-items:center;gap:12px;margin:26px 0 12px}
+.sec-title img{height:26px;width:auto;max-width:62%;min-width:0;object-fit:contain;object-position:left}
+.sec-title .title-fallback{font-family:var(--font-d);font-size:13px;letter-spacing:.1em;color:var(--green)}
+.sec-title::after{content:'';flex:1;height:1px;background:linear-gradient(90deg,var(--green-border),transparent)}
+.unread-badge{font-family:var(--font-d);font-size:10px;font-weight:700;color:#0a0a0a;
+background:var(--green);border-radius:999px;padding:2px 8px;flex-shrink:0}
+.club-name-row{display:flex;align-items:center;gap:10px}
+.club-name-row .club-name{flex:1;min-width:0}
 .empty{text-align:center;padding:60px 20px;color:var(--muted)}
 .loading{text-align:center;padding:40px;color:var(--muted-2);font-family:var(--font-d);font-size:13px}
 /* create modal */
@@ -62,6 +75,7 @@ border-radius:10px;color:var(--text);font-family:var(--font-b);font-size:14px;pa
 border-radius:10px;padding:12px;font-family:var(--font-d);font-size:13px;cursor:pointer}
 .btn-create{flex:2;background:var(--green);border:none;color:#0a0a0a;border-radius:10px;
 padding:12px;font-family:var(--font-d);font-size:13px;font-weight:700;cursor:pointer}
+@media(max-width:640px){.club-card{background:transparent;border:none;border-bottom:1px solid var(--border);border-radius:0;padding-left:0;padding-right:0}.club-card.branded{border-left:none}}
 @media(min-width:768px){.wrap{padding-top:24px}.modal{align-items:center}.sheet{border-radius:20px}}
 /* ============================================================
    DESKTOP LAYOUT (2026-11-17) — the clubs container uses the content area
@@ -99,6 +113,14 @@ padding:12px;font-family:var(--font-d);font-size:13px;font-weight:700;cursor:poi
       </div>
       <button class="btn-new" id="btnNew">+ New Club</button>
     </div>
+    <p class="discovery-note">Shared groups and clubs anyone can find and read. Private groups are members-only and never listed here. Chat and posting stay members-only everywhere.</p>
+    <section id="ownSection" style="display:none">
+      <div class="sec-title"><img src="/custom-site-titles/your-group.png?v=20261217a" alt="Your Group"
+        onerror="this.style.display='none';this.nextElementSibling.hidden=false" /><span class="title-fallback" hidden>YOUR GROUPS</span></div>
+      <div id="ownList"></div>
+    </section>
+    <div class="sec-title" id="discoverTitle" style="display:none"><img src="/custom-site-titles/clubs.png?v=20261011a" alt="Clubs"
+      onerror="this.style.display='none';this.nextElementSibling.hidden=false" /><span class="title-fallback" hidden>CLUBS</span></div>
     <div id="clubList"><div class="loading">Finding your crew…</div></div>
   </div>
 
@@ -120,28 +142,94 @@ padding:12px;font-family:var(--font-d);font-size:13px;font-weight:700;cursor:poi
 const list = document.getElementById('clubList');
 function esc(s){ const d=document.createElement('div'); d.textContent=s||''; return d.innerHTML; }
 
+function clubCard(id,d,unreadTotal){
+  const el=document.createElement('div');
+  const branding=(window.CDGroupBranding&&d.branding)
+    ?window.CDGroupBranding.normalizeBranding(d.branding,d.name):null;
+  el.className='club-card'+(branding?' branded':'');
+  if(branding) el.style.setProperty('--card-accent',branding.colors.primary);
+  const kind=d.type==='crew'?'Crew':d.type==='cohort'?'Shared group':'Club';
+  const tag=(branding&&branding.tagline)||d.description||'';
+  const priv=d.visibility!=='public';
+  el.innerHTML='<div class="club-name-row"><div class="club-name">'+esc(d.name)+'</div>'+
+    (unreadTotal?'<span class="unread-badge" aria-label="'+unreadTotal+' unread">'+
+      (window.CDGroupRoom?window.CDGroupRoom.badgeText(unreadTotal):unreadTotal)+'</span>':'')+'</div>'+
+    (tag?'<div class="club-desc">'+esc(tag)+'</div>':'')+
+    '<div class="club-meta"><span class="members">'+(d.memberCount||1)+' member'+((d.memberCount||1)>1?'s':'')+'</span><span class="mode-chip">'+kind.toUpperCase()+'</span>'+
+    (priv?'<span class="mode-chip">PRIVATE</span>':'')+
+    ((branding&&branding.town)?'<span>'+esc(branding.town)+'</span>':'')+
+    '<span>by '+esc(d.ownerName||'Operator')+'</span></div>';
+  el.onclick=()=>{ location.href='/group.html?id='+id; };
+  return el;
+}
+
+/* Stage 4 own list: the member's own clubs AND crews, private
+   ones included, from joinedGroupIds on their user doc (stamped
+   on join/create/room visit). Crews used to surface only inside
+   the shared discovery query, so a private crew — or one pushed
+   past the discovery limit — had no door back in. Each own card
+   carries its unread badge. */
+async function loadOwnGroups(){
+  const sec=document.getElementById('ownSection');
+  const own=document.getElementById('ownList');
+  if(!sec||!own) return;
+  const u=firebase.auth().currentUser;
+  if(!u) return;
+  try{
+    const db=firebase.firestore();
+    const us=await db.collection('users').doc(u.uid).get();
+    const ud=us.exists?(us.data()||{}):{};
+    const ids=Array.isArray(ud.joinedGroupIds)?ud.joinedGroupIds.slice(0,30):[];
+    if(!ids.length) return;
+    const snaps=await Promise.all(ids.map(function(id){
+      return db.collection('groups').doc(id).get()
+        .then(function(s){ return s.exists?{id:id,d:s.data()||{}}:null; })
+        .catch(function(){ return null; });
+    }));
+    const mine=snaps.filter(Boolean);
+    if(!mine.length) return;
+    let badges={};
+    if(window.CDGroupRoom){
+      badges=await window.CDGroupRoom.createGroupRoom({db:db,firebase:firebase})
+        .unreadForRooms(u.uid,mine.map(function(m){return{groupId:m.id};}),ud)
+        .catch(function(){ return {}; });
+    }
+    own.innerHTML='';
+    mine.forEach(function(m){
+      own.appendChild(clubCard(m.id,m.d,(badges[m.id]||{}).total||0));
+    });
+    sec.style.display='block';
+    const dt=document.getElementById('discoverTitle');
+    if(dt) dt.style.display='flex';
+  }catch(e){ /* own list is a door, never a blocker for discovery */ }
+}
+
 async function loadClubs(){
   try {
     if (typeof firebase==='undefined'||!firebase.apps||!firebase.apps.length){
       list.innerHTML='<div class="empty"><div>No connection.</div></div>'; return;
     }
+    /* Discovery (Stage 3): shared groups are visibility 'public';
+       private groups (including older groups with no visibility
+       field) never match this query, and the rules prove the read
+       from the visibility filter alone — no composite index, no
+       private name ever reaches this list. Sorted client-side. */
     const snap = await firebase.firestore().collection('groups')
-      .where('type','==','club').orderBy('createdAt','desc').limit(50).get();
-    if (snap.empty){
-      list.innerHTML='<div class="empty"><div class="big" style="font-size:40px;margin-bottom:12px">◌</div><div>No clubs yet.<br/>Start the first one.</div></div>';
+      .where('visibility','==','public').limit(60).get();
+    const docs=[];
+    snap.forEach(doc=>{ const d=doc.data()||{};
+      if(d.type==='club'||d.type==='crew'||(d.type==='cohort'&&d.partnerId)) docs.push({id:doc.id,d:d}); });
+    docs.sort((a,b)=>{
+      const am=a.d.createdAt&&a.d.createdAt.toMillis?a.d.createdAt.toMillis():0;
+      const bm=b.d.createdAt&&b.d.createdAt.toMillis?b.d.createdAt.toMillis():0;
+      return bm-am;
+    });
+    if (!docs.length){
+      list.innerHTML='<div class="empty"><div>No shared groups yet.<br/>Start the first club.</div></div>';
       return;
     }
     list.innerHTML='';
-    snap.forEach(doc=>{
-      const d=doc.data();
-      const el=document.createElement('div');
-      el.className='club-card';
-      el.innerHTML=`<div class="club-name">${esc(d.name)}</div>`+
-        (d.description?`<div class="club-desc">${esc(d.description)}</div>`:'')+
-        `<div class="club-meta"><span class="members">${d.memberCount||1} member${(d.memberCount||1)>1?'s':''}</span><span>${d.type==='crew'?'Crew':d.type==='cohort'?'Cohort':'Club'}</span><span>by ${esc(d.ownerName||'Operator')}</span></div>`;
-      el.onclick=()=>{ location.href='/group.html?id='+doc.id; };
-      list.appendChild(el);
-    });
+    docs.forEach(({id,d})=>{ list.appendChild(clubCard(id,d,0)); });
   } catch(e){ list.innerHTML='<div class="empty"><div>Could not load clubs.</div></div>'; }
 }
 
@@ -167,16 +255,26 @@ document.getElementById('btnCreate').onclick=async()=>{
       name:name, description:desc, type:gtype,
       ownerUid:u.uid, ownerName:userName, memberCount:1,
       createdAt:firebase.firestore.FieldValue.serverTimestamp(),
-      visibility:'public'
+      visibility:'public', mode:'shared'
     });
     await ref.collection('members').doc(u.uid).set({
-      role:'owner', joinedAt:firebase.firestore.FieldValue.serverTimestamp()
+      role:'owner', uid:u.uid,
+      joinedAt:firebase.firestore.FieldValue.serverTimestamp()
     });
+    if(window.CDGroupRoom){
+      const grc=window.CDGroupRoom.createGroupRoom(
+        {db:firebase.firestore(),firebase:firebase});
+      await grc.rememberGroup(u.uid,ref.id);
+      await grc.markSeen(u.uid,ref.id);
+    }
     location.href='/group.html?id='+ref.id;
   }catch(e){}
 };
 
 loadClubs();
+if(typeof firebase!=='undefined'&&firebase.apps&&firebase.apps.length){
+  firebase.auth().onAuthStateChanged(function(u){ if(u) loadOwnGroups(); });
+}
 })();
 </script>
 <script src="/scripts/ptr.js?v=20261001a"></script>

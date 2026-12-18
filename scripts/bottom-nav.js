@@ -111,6 +111,7 @@
         { href: '/protocols.html',       icon: 'library', title: 'Protocols',   sub: 'Training archive' },
         { href: '/podcast.html',            icon: 'mic',    title: 'Podcast',    sub: 'The Cameras Decoded Podcast' },
         { header: 'Community' },
+        { href: '/groups.html',          icon: 'users',  title: 'Clubs & Crews', sub: 'Your groups, clubs, and Arena crews' },
         { href: '/leaderboard.html',     icon: 'trophy', title: 'Leaderboard',  sub: 'Top operators this week' },
         { href: '/decoders-crew.html',        icon: 'users',  title: 'Decoders Crew', sub: 'Meet your mentors' },
         { href: '/partners.html',             icon: 'building', title: 'Partners',   sub: 'Your brand on Cameras Decoded' },
