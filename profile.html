@@ -2375,7 +2375,7 @@
     let userDocRef = null;
 
     // ---- Flashes: every flash this operator has received ----
-    // One system, three sources: flash reactions on the operator's
+    // One system, four sources: flash reactions on the operator's
     // Signal posts (feedItems/{id}/reactions), Flash-button taps on
     // the profile itself (profileLikes where targetUid == uid), and
     // room flashes (posts/chat/replies in group rooms). Room flashes
@@ -2393,12 +2393,13 @@
         if (_flashWatch.unsubItems) { try { _flashWatch.unsubItems(); } catch (e) {} }
         if (_flashWatch.unsubLikes) { try { _flashWatch.unsubLikes(); } catch (e) {} }
         if (_flashWatch.unsubRoom) { try { _flashWatch.unsubRoom(); } catch (e) {} }
+        if (_flashWatch.unsubSignalComments) { try { _flashWatch.unsubSignalComments(); } catch (e) {} }
         Object.keys(_flashWatch.unsubs).forEach(function (k) { try { _flashWatch.unsubs[k](); } catch (e) {} });
       }
-      var st = { uid: uid, elId: elId, unsubItems: null, unsubLikes: null, unsubRoom: null, unsubs: {}, counts: {}, profileCount: 0, roomCount: 0 };
+      var st = { uid: uid, elId: elId, unsubItems: null, unsubLikes: null, unsubRoom: null, unsubSignalComments: null, unsubs: {}, counts: {}, profileCount: 0, roomCount: 0, signalCommentCount: 0 };
       _flashWatch = st;
       function render() {
-        var total = (st.profileCount || 0) + Math.max(0, st.roomCount || 0);
+        var total = (st.profileCount || 0) + Math.max(0, st.roomCount || 0) + Math.max(0, st.signalCommentCount || 0);
         Object.keys(st.counts).forEach(function (k) { total += st.counts[k]; });
         var el = document.getElementById(st.elId);
         if (el) el.textContent = total;
@@ -2412,6 +2413,13 @@
         st.unsubRoom = db.collection('roomFlashCounts').doc(uid)
           .onSnapshot(function (snap) {
             st.roomCount = snap.exists ? (snap.data().count || 0) : 0;
+            render();
+          }, function () {});
+        st.unsubSignalComments = db.collectionGroup('reactions')
+          .where('authorVis', '==', uid + '_public')
+          .where('source', '==', 'signal_comment')
+          .onSnapshot(function (snap) {
+            st.signalCommentCount = snap.size;
             render();
           }, function () {});
         st.unsubItems = db.collection('feedItems').where('actorUid', '==', uid)
@@ -2463,7 +2471,7 @@
         .where('authorVis', '==', uid + '_public').get().then(function (qs) {
           qs.forEach(function (doc) {
             var d = doc.data() || {};
-            if (d.source === 'room') note(doc.id, d.createdAt);
+            if (d.source === 'room' || d.source === 'signal_comment') note(doc.id, d.createdAt);
           });
         }).catch(function () {});
       return Promise.all([postsJob, likesJob, roomJob]).then(function () {
