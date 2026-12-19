@@ -522,6 +522,33 @@
     </div>
   </div>
 
+  <!-- Privacy & email -->
+  <div class="card" id="privacyCard">
+    <div class="card-header"><span class="title-fallback">Privacy &amp; email</span></div>
+    <div class="acct-row">
+      <div class="acct-main">
+        <span class="label" id="emailOptInLabel" style="color:#fff;font-weight:600;">Challenge &amp; updates email</span>
+        <span class="value" style="font-weight:400;font-size:12px;color:var(--text-muted);">Tonight's challenge and Cameras Decoded updates. Receipts and account notices always send.</span>
+      </div>
+      <input type="checkbox" id="privacyEmailOptIn" aria-labelledby="emailOptInLabel" style="width:20px;height:20px;accent-color:var(--green);flex-shrink:0;margin-left:12px;cursor:pointer;" />
+    </div>
+    <div class="acct-row">
+      <div class="acct-main">
+        <span class="label" id="partnerOptOutLabel" style="color:#fff;font-weight:600;">Opt out of partner sharing</span>
+        <span class="value" style="font-weight:400;font-size:12px;color:var(--text-muted);">Stop sharing your gear, interests, and public activity categories with business partners. See the <a href="/terms.html#sharing-with-business-partners" style="color:var(--green);">Privacy Policy</a>.</span>
+      </div>
+      <input type="checkbox" id="privacyPartnerOptOut" aria-labelledby="partnerOptOutLabel" style="width:20px;height:20px;accent-color:var(--green);flex-shrink:0;margin-left:12px;cursor:pointer;" />
+    </div>
+    <div class="acct-row last">
+      <div class="acct-main">
+        <span class="label" id="aiOptOutLabel" style="color:#fff;font-weight:600;">Opt out of AI training use</span>
+        <span class="value" style="font-weight:400;font-size:12px;color:var(--text-muted);">Stop future use of your public content to develop AI-assisted features. Client galleries are never used.</span>
+      </div>
+      <input type="checkbox" id="privacyAiOptOut" aria-labelledby="aiOptOutLabel" style="width:20px;height:20px;accent-color:var(--green);flex-shrink:0;margin-left:12px;cursor:pointer;" />
+    </div>
+    <span class="status-text" id="privacyStatus" aria-live="polite"></span>
+  </div>
+
   <!-- Sign out -->
   <div class="card">
     <button class="btn-save" id="signOutBtn" style="background:transparent;border:1px solid var(--border-dim);color:#ff6b6b;width:100%;">
@@ -677,6 +704,7 @@ async function loadSettings(user) {
       acctDocData.email = user.email;
     }
     setupAccountEditing(user, d);
+    setupPrivacyToggles(d);
     if (d.photoURL) {
       var av2 = document.getElementById('avatarPreview');
       av2.innerHTML = '';
@@ -713,6 +741,41 @@ async function loadSettings(user) {
       document.getElementById('referralLinkDisplay').textContent = 'camerasdecoded.com/ref/' + d.referralCode;
     }
   } catch(e) { console.warn('Settings load failed', e); }
+}
+
+var privacyWired = false;
+function setupPrivacyToggles(d) {
+  var emailBox = document.getElementById('privacyEmailOptIn');
+  var partnerBox = document.getElementById('privacyPartnerOptOut');
+  var aiBox = document.getElementById('privacyAiOptOut');
+  if (!emailBox || !partnerBox || !aiBox) return;
+  emailBox.checked = d.marketingEmailOptIn === true;
+  partnerBox.checked = d.partnerSharingOptOut === true;
+  aiBox.checked = d.aiTrainingOptOut === true;
+  if (privacyWired) return;
+  privacyWired = true;
+  function save(field, box, extra) {
+    var status = document.getElementById('privacyStatus');
+    var payload = {};
+    payload[field] = box.checked;
+    payload[field + 'At'] = firebase.firestore.FieldValue.serverTimestamp();
+    if (extra) Object.assign(payload, extra);
+    if (status) status.textContent = 'Saving…';
+    userDocRef.update(payload).then(function() {
+      if (status) status.textContent = 'Saved.';
+    }).catch(function() {
+      box.checked = !box.checked;
+      if (status) status.textContent = 'Could not save — try again.';
+    });
+  }
+  emailBox.addEventListener('change', function() {
+    save('marketingEmailOptIn', emailBox, {
+      marketingEmailWordingVersion: '2026-12-19',
+      marketingEmailSource: 'settings'
+    });
+  });
+  partnerBox.addEventListener('change', function() { save('partnerSharingOptOut', partnerBox); });
+  aiBox.addEventListener('change', function() { save('aiTrainingOptOut', aiBox); });
 }
 
 function setupAvatarUpload() {
