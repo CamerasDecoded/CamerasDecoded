@@ -1,12 +1,14 @@
 name: Pro Subscription Reconciliation
 
-# Daily check: compares active Stripe subscriptions against Firestore
-# `users` tier flags and reports mismatches.
+# Daily check: compares Stripe subscriptions against Firestore `users`
+# tier flags. Cancelled subscribers are AUTO-DOWNGRADED to free once
+# their paid period ends (manual grants with no Stripe history are
+# never touched). Paying-but-not-Pro is report-only.
 #
-#   CANCELLED BUT STILL PRO — tier == 'pro' in Firestore but no active
-#       Stripe subscription (cancelled/failed payment, keeps Pro access).
-#   PAYING BUT NOT PRO — active Stripe subscription but tier != 'pro'
-#       in Firestore (paid but never activated — needs admin approval).
+#   DOWNGRADED — was Pro, subscription ended, period over: tier -> free.
+#   HELD — Pro with no Stripe history (manual grant): report only.
+#   PAYING BUT NOT PRO — entitled subscription, tier != 'pro': approve
+#       in the admin dashboard.
 #
 # Matching is on email (Stripe customer email <-> users.email).
 #
@@ -69,14 +71,14 @@ jobs:
             echo "::error::Reconciliation report was not produced"
             exit 1
           fi
-          if grep -q "^- \[CANCELLED\]" "$REPORT"; then
-            echo "::warning::Cancelled-but-still-Pro users found - download the artifact for details"
-            grep "^- \[CANCELLED\]" "$REPORT" | head -20
+          if grep -q "^- \[DOWNGRADED\]" "$REPORT"; then
+            echo "::warning::Cancelled subscribers auto-downgraded to free - download the artifact for details"
+            grep "^- \[DOWNGRADED\]" "$REPORT" | head -20
           fi
           if grep -q "^- \[UNACTIVATED\]" "$REPORT"; then
             echo "::warning::Paying-but-not-Pro users found - download the artifact for details"
             grep "^- \[UNACTIVATED\]" "$REPORT" | head -20
           fi
-          if ! grep -qE "^- \[(CANCELLED|UNACTIVATED)\]" "$REPORT"; then
+          if ! grep -qE "^- \[(DOWNGRADED|UNACTIVATED)\]" "$REPORT"; then
             echo "No mismatches this run."
           fi

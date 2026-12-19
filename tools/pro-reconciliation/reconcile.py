@@ -2,40 +2,49 @@
 """
 Pro subscription reconciliation for Cameras Decoded.
 
-Compares active Stripe subscriptions against Firestore `users` tier flags and
-reports mismatches:
+Compares Stripe subscriptions against Firestore `users` tier flags and
+AUTO-DOWGRADES cancelled subscribers once their paid period has ended:
 
-  CANCELLED BUT STILL PRO — tier == 'pro' in Firestore but no active Stripe
-      subscription. These users cancelled (or their payment failed) but keep
-      Pro access. Revenue leakage.
+  DOWNGRADED — tier == 'pro' in Firestore, the email has Stripe
+      subscription history, but no entitled subscription remains and the
+      last paid period has ended. tier is set back to 'free'.
+  HELD (report only) — tier == 'pro' but no Stripe subscription history
+      at all for the email (manual/comp/house grants). Never touched.
+  PAYING BUT NOT PRO — entitled Stripe subscription but tier != 'pro'
+      (paid but never activated). Report only; activation stays manual.
 
-  PAYING BUT NOT PRO — active Stripe subscription but tier != 'pro' in
-      Firestore. These users paid but were never activated (e.g. the
-      signed-out-after-redirect bug). They deserve Pro access.
+Entitlement: status active/trialing, or past_due within a 7-day grace
+after current_period_end (card retries). A subscription cancelled with
+cancel_at_period_end stays 'active' until the period ends, so access
+runs to the end of the paid period — never cut early.
 
-Matching is done on email (lowercased): Stripe customer email <-> users.email.
+Safety rails:
+  - Zero Stripe subscriptions total => abort downgrades (wrong key/mode).
+  - More than MAX_DOWNGrades candidates => abort downgrades (mass error).
+  - RECONCILIATION_DRY_RUN=1 reports without writing.
+
+Matching is on email (lowercased): Stripe customer email <-> users.email.
 
 Env vars (required):
   STRIPE_SECRET_KEY   — Stripe secret key (repo secret)
   SERVICE_ACCOUNT_JSON — Firebase service-account JSON (repo secret)
-
-Env vars (optional):
-  RECONCILIATION_REPORT_PATH — where to write the markdown report
-      (default: /tmp/pro-reconciliation/REPORT.md)
-
-Exit code: 0 always (the report is the deliverable). The workflow step
-parses the report and raises a ::warning:: annotation when mismatches exist.
+Optional:
+  RECONCILIATION_REPORT_PATH (default /tmp/pro-reconciliation/REPORT.md)
+  RECONCILIATION_DRY_RUN=1
 """
 
 import json
 import os
 import sys
+import time
 from datetime import datetime, timezone
-
 
 REPORT_PATH = os.environ.get(
     "RECONCILIATION_REPORT_PATH", "/tmp/pro-reconciliation/REPORT.md"
 )
+DRY_RUN = os.environ.get("RECONCILIATION_DRY_RUN") == "1"
+PAST_DUE_GRACE_SECONDS = 7 * 24 * 3600
+MAX_DOWNGRADES = 50
 
 
 def fail(msg):
@@ -43,8 +52,53 @@ def fail(msg):
     sys.exit(2)
 
 
-def get_stripe_active_emails():
-    """Return {email_lower: (customer_id, [subscription_ids])} for active subs."""
+def sub_entitled(sub, now):
+    """True if this subscription still buys Pro access at `now` (epoch)."""
+    status = sub.get("status")
+    if status in ("active", "trialing"):
+        return True
+    if status == "past_due":
+        period_end = sub.get("current_period_end") or 0
+        return now <= period_end + PAST_DUE_GRACE_SECONDS
+    return False
+
+
+def sub_period_ended(sub, now):
+    """True if the paid period for this subscription is over at `now`."""
+    if sub_entitled(sub, now):
+        return False
+    ended = sub.get("ended_at") or sub.get("canceled_at")
+    if ended and ended <= now:
+        return True
+    period_end = sub.get("current_period_end") or 0
+    if sub.get("status") == "past_due":
+        return now > period_end + PAST_DUE_GRACE_SECONDS
+    return bool(period_end) and period_end <= now
+
+
+def classify(pro_users, stripe_by_email, now):
+    """Return (downgrade, held, paying_not_pro) email lists."""
+    downgrade, held = [], []
+    for email in pro_users:
+        subs = stripe_by_email.get(email, {}).get("subs", [])
+        if any(sub_entitled(s, now) for s in subs):
+            continue
+        if subs and all(sub_period_ended(s, now) for s in subs):
+            downgrade.append(email)
+        elif not subs:
+            held.append(email)
+        # Subs exist but period not yet ended: keep Pro, no action.
+    entitled_emails = {
+        email
+        for email, entry in stripe_by_email.items()
+        if any(sub_entitled(s, now) for s in entry["subs"])
+    }
+    paying_not_pro = sorted(entitled_emails - set(pro_users))
+    return sorted(downgrade), sorted(held), paying_not_pro
+
+
+def get_stripe_subscriptions():
+    """Return ({email_lower: {customer_id, subs:[{...}]}}, total_sub_count)."""
     import stripe
 
     key = os.environ.get("STRIPE_SECRET_KEY")
@@ -52,30 +106,36 @@ def get_stripe_active_emails():
         fail("STRIPE_SECRET_KEY env var is not set")
     stripe.api_key = key
 
-    active = {}
-    # auto_paging_iter handles pagination transparently.
-    subs = stripe.Subscription.list(status="active", limit=100, expand=["data.customer"])
-    count = 0
+    by_email = {}
+    total = 0
+    subs = stripe.Subscription.list(status="all", limit=100, expand=["data.customer"])
     for sub in subs.auto_paging_iter():
-        count += 1
+        total += 1
         customer = sub.customer
-        email = None
-        customer_id = None
-        if isinstance(customer, dict):
-            email = customer.get("email")
-            customer_id = customer.get("id")
-        elif customer:
-            customer_id = str(customer)
-        if email:
-            key_email = email.strip().lower()
-            entry = active.setdefault(key_email, {"customer_id": customer_id, "subs": []})
-            entry["subs"].append(sub.id)
-    print(f"Stripe: {count} active subscriptions, {len(active)} unique customer emails")
-    return active
+        email = customer.get("email") if isinstance(customer, dict) else None
+        customer_id = customer.get("id") if isinstance(customer, dict) else (
+            str(customer) if customer else None
+        )
+        if not email:
+            continue
+        entry = by_email.setdefault(
+            email.strip().lower(), {"customer_id": customer_id, "subs": []}
+        )
+        entry["subs"].append(
+            {
+                "id": sub.id,
+                "status": sub.status,
+                "current_period_end": getattr(sub, "current_period_end", None),
+                "ended_at": getattr(sub, "ended_at", None),
+                "canceled_at": getattr(sub, "canceled_at", None),
+                "cancel_at_period_end": getattr(sub, "cancel_at_period_end", None),
+            }
+        )
+    print(f"Stripe: {total} subscriptions total, {len(by_email)} unique customer emails")
+    return by_email, total
 
 
-def get_firestore_pro_users():
-    """Return {email_lower: (uid, tier, email)} for users with tier == 'pro'."""
+def get_firestore():
     import firebase_admin
     from firebase_admin import credentials, firestore
 
@@ -86,13 +146,15 @@ def get_firestore_pro_users():
         sa_dict = json.loads(sa_json)
     except json.JSONDecodeError:
         fail("SERVICE_ACCOUNT_JSON is not valid JSON")
-
     cred = credentials.Certificate(sa_dict)
     try:
         firebase_admin.initialize_app(cred)
     except ValueError:
-        pass  # already initialized (shouldn't happen in a fresh process)
+        pass
+    return firestore
 
+
+def get_pro_users(firestore):
     db = firestore.client()
     pro_users = {}
     total = 0
@@ -110,72 +172,108 @@ def get_firestore_pro_users():
     return pro_users
 
 
-def build_report(stripe_active, pro_users):
+def apply_downgrades(firestore, pro_users, emails):
+    db = firestore.client()
+    done = []
+    for email in emails:
+        uid = pro_users[email]["uid"]
+        db.collection("users").doc(uid).update(
+            {
+                "tier": "free",
+                "billingStatus": "cancelled",
+                "proDowngradedAt": firestore.SERVER_TIMESTAMP,
+                "proDowngradeReason": "stripe-subscription-ended",
+            }
+        )
+        done.append(email)
+        print(f"Downgraded {email} (uid {uid}) to free")
+    return done
+
+
+def build_report(stripe_by_email, pro_users, downgraded, held, paying_not_pro, aborted):
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    lines = []
-    lines.append("# Pro Subscription Reconciliation")
-    lines.append("")
-    lines.append(f"Generated: {now}")
-    lines.append("")
-    lines.append(f"- Active Stripe subscriptions (unique emails): {len(stripe_active)}")
-    lines.append(f"- Firestore users with tier == 'pro' (with email): {len(pro_users)}")
-    lines.append("")
-
-    cancelled_but_pro = sorted(set(pro_users) - set(stripe_active))
-    paying_but_not_pro = sorted(set(stripe_active) - set(pro_users))
-
-    lines.append("## CANCELLED BUT STILL PRO")
-    lines.append("")
-    if cancelled_but_pro:
+    lines = [
+        "# Pro Subscription Reconciliation",
+        "",
+        f"Generated: {now}" + (" (DRY RUN — no writes)" if DRY_RUN else ""),
+        "",
+        f"- Stripe customer emails with subscription history: {len(stripe_by_email)}",
+        f"- Firestore users with tier == 'pro' (with email): {len(pro_users)}",
+        "",
+        "## DOWNGRADED TO FREE",
+        "",
+    ]
+    if aborted:
+        lines.append(f"Downgrades ABORTED: {aborted}")
+        lines.append("")
+    if downgraded:
         lines.append(
-            f"{len(cancelled_but_pro)} user(s) have Pro in Firestore but no active "
-            "Stripe subscription. They cancelled (or payment failed) but keep Pro access."
+            f"{len(downgraded)} user(s) cancelled and their paid period ended; "
+            "Pro access removed automatically."
         )
         lines.append("")
-        for email in cancelled_but_pro:
+        for email in downgraded:
             u = pro_users[email]
             name = f" ({u['displayName']})" if u.get("displayName") else ""
-            lines.append(f"- [CANCELLED] {u.get('email') or email}{name} — uid `{u['uid']}`")
+            lines.append(f"- [DOWNGRADED] {u.get('email') or email}{name} — uid `{u['uid']}`")
     else:
-        lines.append("None. All Firestore Pro users have an active Stripe subscription.")
-    lines.append("")
-
-    lines.append("## PAYING BUT NOT PRO")
-    lines.append("")
-    if paying_but_not_pro:
+        lines.append("None.")
+    lines += ["", "## HELD — PRO WITH NO STRIPE HISTORY (manual grants, untouched)", ""]
+    if held:
+        for email in held:
+            u = pro_users[email]
+            lines.append(f"- [HELD] {u.get('email') or email} — uid `{u['uid']}`")
+    else:
+        lines.append("None.")
+    lines += ["", "## PAYING BUT NOT PRO", ""]
+    if paying_not_pro:
         lines.append(
-            f"{len(paying_but_not_pro)} email(s) have an active Stripe subscription "
-            "but no Pro tier in Firestore. These buyers paid but were never activated."
+            f"{len(paying_not_pro)} email(s) have an entitled Stripe subscription "
+            "but no Pro tier in Firestore. Approve them in the admin dashboard."
         )
         lines.append("")
-        for email in paying_but_not_pro:
-            s = stripe_active[email]
-            lines.append(
-                f"- [UNACTIVATED] {email} — customer `{s['customer_id']}`, "
-                f"sub(s) `{', '.join(s['subs'])}`"
-            )
+        for email in paying_not_pro:
+            s = stripe_by_email[email]
+            ids = ", ".join(x["id"] for x in s["subs"] if sub_entitled(x, int(time.time())))
+            lines.append(f"- [UNACTIVATED] {email} — customer `{s['customer_id']}`, sub(s) `{ids}`")
     else:
-        lines.append("None. Every active Stripe subscriber has Pro in Firestore.")
+        lines.append("None. Every entitled Stripe subscriber has Pro in Firestore.")
     lines.append("")
-
-    return "\n".join(lines), len(cancelled_but_pro), len(paying_but_not_pro)
+    return "\n".join(lines)
 
 
 def main():
-    stripe_active = get_stripe_active_emails()
-    pro_users = get_firestore_pro_users()
-    report, n_cancelled, n_unactivated = build_report(stripe_active, pro_users)
+    now = int(time.time())
+    stripe_by_email, total_subs = get_stripe_subscriptions()
+    firestore = get_firestore()
+    pro_users = get_pro_users(firestore)
+    downgrade, held, paying_not_pro = classify(pro_users, stripe_by_email, now)
 
+    aborted = None
+    downgraded = []
+    if downgrade and total_subs == 0:
+        aborted = "Stripe returned zero subscriptions — refusing to downgrade anyone."
+    elif len(downgrade) > MAX_DOWNGRADES:
+        aborted = (
+            f"{len(downgrade)} downgrade candidates exceeds the {MAX_DOWNGRADES} "
+            "safety cap — refusing; investigate before applying."
+        )
+    elif downgrade and not DRY_RUN:
+        downgraded = apply_downgrades(firestore, pro_users, downgrade)
+    elif downgrade:
+        downgraded = downgrade  # dry run: report what would happen
+
+    report = build_report(
+        stripe_by_email, pro_users, downgraded, held, paying_not_pro, aborted
+    )
     os.makedirs(os.path.dirname(REPORT_PATH), exist_ok=True)
     with open(REPORT_PATH, "w") as f:
         f.write(report)
     print(f"Report written to {REPORT_PATH}")
-
-    # Machine-readable summary for the workflow step.
-    print(f"::notice::Reconciliation: {n_cancelled} cancelled-but-pro, "
-          f"{n_unactivated} paying-but-not-pro")
-
-    # Also print the report to stdout for the Actions log.
+    print(
+        f"::notice::Reconciliation: {len(downgraded)} downgraded, "
+        f"{len(held)} held, {len(paying_not_pro)} paying-but-not-pro"
+    )
     print()
     print(report)
 
