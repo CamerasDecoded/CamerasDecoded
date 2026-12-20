@@ -2998,10 +2998,15 @@
        to clear (same pattern as the onboarding Next card below) so the
        sheet never opens under the tap-to-enter veil. Runs once. */
     var ppChallengeDeepLinkDone = false;
+    /* Came from the Signal Duels tab CTA: closing the sheet returns
+       there instead of stranding the operator on their profile. */
+    var ppChallengeReturnToSignal = false;
     function ppMaybeOpenChallengeDeepLink() {
       if (ppChallengeDeepLinkDone) return;
       try {
-        if (new URLSearchParams(window.location.search).get('challenge') !== 'open') return;
+        var q0 = new URLSearchParams(window.location.search);
+        if (q0.get('challenge') !== 'open') return;
+        ppChallengeReturnToSignal = q0.get('from') === 'signal-duels';
       } catch (e) { return; }
       ppChallengeDeepLinkDone = true;
       function open() { try { ppOpenChallengeSheet({ open: true }); } catch (e) {} }
@@ -3075,7 +3080,10 @@
       // (Desktop sidebar syncs role itself via window.USER / userStateReady.)
 
       // Local UI
-      document.getElementById('roleTag').textContent = data.role || 'Operator';
+      /* Stored role stays 'Admin' (routing depends on it); the tag the
+         owner sees reads Signal Keeper, never ADMIN. */
+      document.getElementById('roleTag').textContent =
+        String(data.role || '').toLowerCase() === 'admin' ? 'Signal Keeper' : (data.role || 'Operator');
       var fTag = document.getElementById('foundingTag');
       if (fTag) fTag.hidden = !(data.foundingDecoder === true);
       ppRenderProTag(data);
@@ -5702,10 +5710,18 @@ var _pfProCache = null;
     function ppCloseChallengeSheet() {
       var v = document.getElementById('ppVeil'), sh = document.getElementById('ppChallengeSheet');
       var ds = document.getElementById('ppDuelsSheet');
+      var wasOpen = !!(sh && !sh.hidden);
       ppCloseThemeSheet();
       if (v && !(ds && ds.classList.contains('open'))) v.classList.remove('open');
       if (sh) sh.classList.remove('open');
       setTimeout(function () { if (sh && !sh.classList.contains('open')) sh.hidden = true; }, 340);
+      /* Signal Duels door: close means back to the Duels tab (replace,
+         so Back never reopens the sheet over the profile). Guarded by
+         wasOpen so a stray Escape/veil tap on the profile stays put. */
+      if (wasOpen && ppChallengeReturnToSignal) {
+        ppChallengeReturnToSignal = false;
+        setTimeout(function () { window.location.replace('/feed.html?tab=duels'); }, 340);
+      }
     }
 
     /* ---------- Duel theme library picker ----------
