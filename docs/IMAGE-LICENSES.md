@@ -13,7 +13,7 @@ Attribution required | Date added | Added in | Notes
 
 | Area | Origin | License |
 |---|---|---|
-| `custom-site-titles/` (189 PNGs) | Owner letter-sprite titles, composed in-house | Proprietary, no third-party license |
+| `custom-site-titles/` (190 PNGs) | Owner letter-sprite titles, composed in-house | Proprietary, no third-party license |
 | `cynetis-7-character.png`, `images/cynetis-7-the-entity.png`, `cynetis-avatar.png`, Cynetis-7 loops | Owner-supplied character artwork | Proprietary, no third-party license |
 | `media/sample-avatars/` (12 JPGs) | Generated in-house Dec 17, 2026; see `media/sample-avatars/SOURCE.md` | No real people; no third-party license |
 | `media/badges/`, `cards/`, `images/` crew/tool art | Generated/composed in-house | No third-party license known |
