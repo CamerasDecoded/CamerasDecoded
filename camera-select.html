@@ -50,12 +50,19 @@ button{font-family:inherit;cursor:pointer}
 .search svg{width:19px;height:19px;stroke:rgba(255,255,255,.62);fill:none;stroke-width:2.1;stroke-linecap:round;flex:none}
 .search input{flex:1;min-width:0;background:none;border:0;outline:0;color:#fff;font:500 15px Montserrat,Helvetica,Arial,sans-serif;padding:11px 0}
 .search input::placeholder{color:var(--dim)}
-/* Brand names flat: no card container on the segmented control or the
-   brand rows — plain text tabs and divider rows only. */
-.seg{display:flex;gap:4px;margin-top:18px;border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none;contain:inline-size}
-.seg::-webkit-scrollbar{display:none}
-.seg button{flex:1;background:none;border:0;border-bottom:2px solid transparent;color:var(--mut);font:800 13.5px Montserrat,Helvetica,Arial,sans-serif;padding:12px 4px;white-space:nowrap;margin-bottom:-1px}
-.seg button.on{color:#fff;border-bottom-color:var(--grn)}
+/* Brand tabs: plain names, no container. The CD signature button is one
+   sliding pill behind the active name — the bottom nav's .cd-bn-pill
+   verbatim (scripts/bottom-nav.js): green glass gradient, 0.5px border,
+   12px radius, glow + inset highlight, backdrop blur, gliding tab to tab
+   on transform .32s cubic-bezier(.32,.72,.28,1), opacity .2s. Nothing is
+   selected on load: the pill stays invisible until the first tap, fades
+   in on that tab, then slides. Brand rows below stay flat divider rows. */
+.seg{position:relative;display:flex;margin-top:18px;contain:inline-size}
+.seg-pill{position:absolute;top:2px;bottom:2px;left:0;width:20%;border-radius:12px;pointer-events:none;z-index:0;background:linear-gradient(180deg,rgba(141,235,0,.16),rgba(141,235,0,.05));border:.5px solid rgba(141,235,0,.38);box-shadow:0 0 14px rgba(141,235,0,.12),inset 0 1px 0 rgba(255,255,255,.09);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);transform:translateX(0);opacity:0;transition:transform .32s cubic-bezier(.32,.72,.28,1),opacity .2s;will-change:transform}
+.seg-pill.no-anim{transition:none}
+.seg button{position:relative;z-index:1;flex:1;min-width:0;background:none;border:0;color:var(--mut);font:800 13.5px Montserrat,Helvetica,Arial,sans-serif;letter-spacing:-.01em;padding:14px 4px;white-space:nowrap;transition:color .15s}
+.seg button:active{transform:scale(.97)}
+.seg button.on{color:var(--grn)}
 .sec-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin:32px 0 6px}
 .sec-head h3{font-size:21px;letter-spacing:-.02em}
 .sec-head span{font:700 10.5px "Space Mono",monospace;letter-spacing:.16em;color:var(--dim);white-space:nowrap}
@@ -103,7 +110,7 @@ button{font-family:inherit;cursor:pointer}
 .hero{min-height:470px}
 .models{margin-left:14px;padding-left:14px}
 .stats .stat b{font-size:20px}
-.seg button{font-size:12px;padding:11px 2px}
+.seg button{font-size:12px;padding:13px 2px}
 }
 @media(max-width:640px){.models .row{gap:11px;padding:13px 6px}.models .thumb{width:54px;height:42px}.models .state{display:none}}
 @media(prefers-reduced-motion:reduce){*{animation:none !important;transition:none !important}}
@@ -239,13 +246,40 @@ function renderStats(){
     +'<div class="stat"><b><em>'+freeCount()+'</em> free</b><span>PER BODY</span></div>'
     +'<div class="stat"><b>'+ORDER.length+'</b><span>BRANDS</span></div>';
 }
+/* Built once so the pill node survives selection changes and can glide.
+   Nothing selected on load: pill invisible until the first tap fades it
+   in on that tab; after that it slides tab to tab like the bottom nav.
+   A deep link landing selected shows it in place, no slide. */
+var segBuilt=false, segShown=false;
 function renderSeg(){
-  el('seg').innerHTML=ORDER.map(function(k){
-    return '<button role="tab" data-brand="'+k+'" class="'+(k===brand?'on':'')+'" aria-selected="'+(k===brand)+'">'+DATA[k].name+'</button>';
-  }).join('');
-  Array.prototype.forEach.call(el('seg').children,function(b){
-    b.addEventListener('click',function(){openBrand(b.getAttribute('data-brand'));});
+  var seg=el('seg');
+  if(!segBuilt){
+    seg.innerHTML='<span class="seg-pill" aria-hidden="true"></span>'+ORDER.map(function(k){
+      return '<button role="tab" data-brand="'+k+'" aria-selected="false">'+DATA[k].name+'</button>';
+    }).join('');
+    Array.prototype.forEach.call(seg.querySelectorAll('button'),function(b){
+      b.addEventListener('click',function(){openBrand(b.getAttribute('data-brand'));});
+    });
+    segBuilt=true;
+  }
+  var idx=ORDER.indexOf(brand);
+  Array.prototype.forEach.call(seg.querySelectorAll('button'),function(b,i){
+    b.classList.toggle('on',i===idx);
+    b.setAttribute('aria-selected',String(i===idx));
   });
+  var pill=seg.querySelector('.seg-pill');
+  if(idx<0){pill.style.opacity='0';segShown=false;return;}
+  if(!segShown){
+    /* First appearance: place it on the tapped tab with no slide, then fade in. */
+    pill.classList.add('no-anim');
+    pill.style.transform='translateX('+(idx*100)+'%)';
+    void pill.offsetWidth;
+    pill.classList.remove('no-anim');
+    pill.style.opacity='1';
+    segShown=true;
+  }else{
+    pill.style.transform='translateX('+(idx*100)+'%)';
+  }
 }
 function modelRow(m){
   return '<button class="row'+(m[0]===model?' sel':'')+'" data-model="'+m[0]+'" data-img="'+m[1]+'">'
