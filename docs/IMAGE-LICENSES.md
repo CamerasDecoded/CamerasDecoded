@@ -17,6 +17,7 @@ Attribution required | Date added | Added in | Notes
 | `cynetis-7-character.png`, `images/cynetis-7-the-entity.png`, `cynetis-avatar.png`, Cynetis-7 loops | Owner-supplied character artwork | Proprietary, no third-party license |
 | `media/sample-avatars/` (12 JPGs) | Generated in-house Dec 17, 2026; see `media/sample-avatars/SOURCE.md` | No real people; no third-party license |
 | `media/badges/`, `cards/`, `images/` crew/tool art | Generated/composed in-house | No third-party license known |
+| `media/guide/` (4 WEBPs) | Generated in-house Dec 20, 2026 for the Camera Confidence Guide product page | No real people; no third-party license |
 | Fonts (Montserrat, Space Mono via Google Fonts) | Open-license typefaces | SIL Open Font License |
 
 ## Third-party (per-file rows)
