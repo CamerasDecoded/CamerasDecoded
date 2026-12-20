@@ -200,8 +200,20 @@ button.feed-action.duel-expired-action{color:var(--muted-2);border-color:var(--b
 .ms-headline{font-size:16px;font-weight:800;line-height:1.35}
 .ms-sub{font-family:var(--font-d);font-size:11px;color:var(--muted);margin-top:5px;letter-spacing:.04em}
 .feed-empty{text-align:center;padding:60px 20px;color:var(--muted)}
-.filter-tabs{display:flex;gap:8px;margin-bottom:16px;overflow-x:auto;padding:10px 4px;
+.filter-tabs{display:flex;gap:8px;margin-bottom:0;overflow-x:auto;padding:10px 4px;
 --jr-green:var(--green,#8deb00)}
+/* tab context: one plain line under the tab row saying what the active
+   tab actually shows (Signals = operators you follow, Articles also
+   carries protocols/podcast). Updates on switch; no card, no pill. */
+.filter-context{display:flex;align-items:baseline;gap:8px;margin:2px 4px 16px;
+  font-size:12.5px;line-height:1.45;color:var(--muted);
+  text-shadow:0 1px 8px rgba(0,0,0,.65)}
+.filter-context::before{content:'';flex-shrink:0;width:6px;height:6px;
+  background:var(--green);transform:rotate(45deg) translateY(-1px);
+  box-shadow:0 0 7px rgba(141,235,0,.55)}
+.filter-context.swap{animation:filterContextIn .32s var(--ease)}
+@keyframes filterContextIn{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){.filter-context.swap{animation:none}}
 .jelly-chip{flex-shrink:0;font-family:var(--font-d);font-size:11px;letter-spacing:.06em;
 background:var(--surface);border:1px solid var(--border);color:var(--muted);
 border-radius:20px;padding:8px 16px;cursor:pointer;transform-origin:center;
@@ -612,6 +624,7 @@ border-radius:12px;padding:12px 14px;font-size:13px;line-height:1.55;margin-bott
       <button class="jelly-chip" data-f="milestones" role="radio" aria-checked="false">Milestones<span class="tab-dot" hidden></span></button>
       <button class="jelly-chip" data-f="content" role="radio" aria-checked="false">Articles<span class="tab-dot" hidden></span></button>
     </div>
+    <p class="filter-context" id="filterContext" role="status">Everything in the room — posts, Arena nights, duels, clubs and transmissions in one feed.</p>
     <div class="group-room-entry" id="groupRoomEntry" hidden></div>
   </div>
     <div class="duels-cta" id="duelsCta" hidden>
@@ -979,17 +992,48 @@ const FILTER_TYPES = {
   milestones: ['xp_milestone'],
   content: ['blog_post','protocol','podcast']
 };
+/* What each tab actually shows, in plain words. The line under the tab
+   row carries the active tab's context; the same copy rides each chip's
+   title for hover. Signals is the following feed and Articles also
+   carries protocols/podcast — the two labels that need explaining. */
+const FILTER_CONTEXT = {
+  all: 'Everything in the room — posts, Arena nights, duels, clubs and transmissions in one feed.',
+  following: 'Operators you follow — their posts and activity only.',
+  arena: "Tonight's challenge, entries and winners from the nightly Arena.",
+  duels: 'Open challenges, duel entries and head-to-head results.',
+  photos: 'Photo posts only — operator shots, Arena frames and duel entries in a grid.',
+  clubs: 'Posts from clubs and crews.',
+  ideas: 'Suggestions from operators — ideas for Cameras Decoded.',
+  milestones: 'XP milestones operators have earned.',
+  content: 'Blog articles, protocols and podcast episodes.'
+};
+function syncFilterContext(){
+  const el = document.getElementById('filterContext');
+  if (!el) return;
+  const txt = FILTER_CONTEXT[activeFilter] || FILTER_CONTEXT.all;
+  if (el.textContent === txt) return;
+  el.textContent = txt;
+  el.classList.remove('swap');
+  void el.offsetWidth;
+  el.classList.add('swap');
+}
 /* The Duels tab carries the Challenge CTA; every other tab hides it.
    Synced on tab switch (click/keyboard) and on every loadFeed, so
-   auth-triggered reloads and search-exit filter resets stay correct. */
+   auth-triggered reloads and search-exit filter resets stay correct.
+   The tab context line syncs on the same path for the same reason. */
 function syncDuelsCta(){
   const el = document.getElementById('duelsCta');
   if (el) el.hidden = activeFilter !== 'duels';
+  syncFilterContext();
 }
 /* JellyRadio filter chips: selected swells, neighbors barge outward with stagger */
 (function(){
   var tabs = document.getElementById('filterTabs');
   var chips = Array.prototype.slice.call(tabs.querySelectorAll('.jelly-chip'));
+  chips.forEach(function(chip){
+    var ctx = FILTER_CONTEXT[chip.dataset.f];
+    if (ctx) chip.title = ctx;
+  });
   var SWELL = 0.18, SHRINK = 0.04, BARGE = 7, STAGGER = 28;
   function jellyTo(sel){
     chips.forEach(function(chip, i){
