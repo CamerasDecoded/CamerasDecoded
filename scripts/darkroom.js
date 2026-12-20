@@ -25,9 +25,11 @@ let lastUid = null;
 
 /* ---------- small helpers ---------- */
 function pipsHTML(lvl){
-  return '<span class="pips" aria-hidden="true">' +
-    [1,2,3,4,5].map(i=>'<i class="'+(i<=lvl?'on':'')+'"></i>').join('') + '</span>';
+  return '<span class="dr-pips" aria-hidden="true">' +
+    [1,2,3,4,5].map(i=>'<i class="'+(i<=lvl?'f':'')+'"></i>').join('') + '</span>';
 }
+const CHECK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12.5l5 5L20 6.5"/></svg>';
+const TRACK_LABEL = { 'photo-foundations': 'Photography' };
 const toastEl = () => document.getElementById('toast');
 let toastT = null;
 function showToast(msg){
@@ -155,34 +157,49 @@ function renderSwitcherShell(){
 }
 function renderSwitcher(){
   const el = document.getElementById('switcher');
-  let html = TREE_ORDER.map(id => {
-    const t = SKILL_TREES[id];
-    const active = id === ACTIVE_TREE ? ' aria-pressed="true"' : ' aria-pressed="false"';
-    return '<button class="tree-pill" data-tree="'+id+'"'+active+'>' +
-      '<span class="tp-ic">'+(ICONS[t.icon]||ICONS.camera)+'</span>' +
-      '<span>'+t.name+'<br><small>'+t.audience.toUpperCase()+'</small></span></button>';
-  }).join('');
-  html += COMING_SOON.map(c =>
-    '<button class="tree-pill soon" disabled aria-disabled="true">' +
-    '<span class="tp-ic">'+ICONS.lock+'</span>' +
-    '<span>'+c.name+'<br><small>'+c.note.toUpperCase()+'</small></span>' +
-    '<span class="soon-tag">SOON</span></button>').join('');
-  el.innerHTML = html;
-  el.querySelectorAll('[data-tree]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      if (btn.dataset.tree === ACTIVE_TREE) return;
-      ACTIVE_TREE = btn.dataset.tree;
-      const url = new URL(location.href);
-      url.searchParams.set('track', ACTIVE_TREE);
-      history.replaceState(null, '', url);
-      renderAll();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    });
+  if (!el) return;
+  let pill = el.querySelector('.dr-pill');
+  if (!pill){
+    pill = document.createElement('span');
+    pill.className = 'dr-pill'; pill.setAttribute('aria-hidden','true');
+    el.appendChild(pill);
+  }
+  TREE_ORDER.forEach(id => {
+    let btn = el.querySelector('[data-tree="'+id+'"]');
+    if (!btn){
+      btn = document.createElement('button');
+      btn.dataset.tree = id;
+      btn.textContent = TRACK_LABEL[id] || SKILL_TREES[id].name;
+      btn.addEventListener('click', () => {
+        if (id === ACTIVE_TREE) return;
+        ACTIVE_TREE = id;
+        const url = new URL(location.href);
+        url.searchParams.set('track', ACTIVE_TREE);
+        history.replaceState(null, '', url);
+        renderAll();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+      el.appendChild(btn);
+    }
+    btn.setAttribute('aria-pressed', id === ACTIVE_TREE ? 'true' : 'false');
   });
-  el.querySelectorAll('.tree-pill.soon').forEach(btn => {
-    btn.addEventListener('click', () => showToast('That track is on the roadmap — soon.'));
+  const soon = document.getElementById('soonLine');
+  if (soon) soon.innerHTML = 'More tracks soon \u2014 <span>' +
+    COMING_SOON.map(c => c.name).join(' \u00b7 ') + '</span>';
+  positionTrackPill();
+}
+function positionTrackPill(){
+  const el = document.getElementById('switcher');
+  if (!el) return;
+  const pill = el.querySelector('.dr-pill');
+  const btn = el.querySelector('[data-tree="'+ACTIVE_TREE+'"]');
+  if (!pill || !btn) return;
+  requestAnimationFrame(() => {
+    pill.style.width = btn.offsetWidth + 'px';
+    pill.style.transform = 'translate(' + btn.offsetLeft + 'px,-50%)';
   });
 }
+window.addEventListener('resize', positionTrackPill);
 
 /* ---------- main render ---------- */
 function renderAll(){
@@ -190,19 +207,22 @@ function renderAll(){
   skillMap = indexTree(tree);
   renderSwitcher();
 
-  let totalXp = 0, mastered = 0, unlocked = 0;
+  let totalXp = 0, mastered = 0, unlocked = 0, totalSkillXp = 0;
   const branchData = tree.branches.map(branch => {
-    const states = branch.skills.map(s => ({ skill: s, ...deriveState(s, PROGRESS) }));
-    states.forEach(({xp, state}) => { totalXp += xp; if (state==='mastered') mastered++; if (state!=='locked') unlocked++; });
+    const states = branch.skills.map(s => ({ skill: { ...s, branch }, ...deriveState(s, PROGRESS) }));
+    states.forEach(({skill, xp, state}) => {
+      totalXp += xp; totalSkillXp += skill.xp;
+      if (state==='mastered') mastered++;
+      if (state!=='locked') unlocked++;
+    });
     return { branch, states };
   });
-  const totalSkills = Object.keys(skillMap).length;
-
-  document.getElementById('xpPill').textContent = totalXp.toLocaleString();
-  document.getElementById('statXp').textContent = totalXp.toLocaleString();
-  document.getElementById('statMastered').textContent = mastered;
-  document.getElementById('statUnlocked').textContent = unlocked + ' / ' + totalSkills;
-  document.querySelectorAll('[data-ic]').forEach(el => { el.innerHTML = ICONS[el.dataset.ic] || ''; });
+  const pctComplete = totalSkillXp ? Math.round(totalXp / totalSkillXp * 100) : 0;
+  const statline =
+    '<p class="dr-statline"><span><b>'+totalXp.toLocaleString()+'</b> Skill XP</span>' +
+    '<span class="sep">\u00b7</span><span><b>'+mastered+'</b> mastered</span>' +
+    '<span class="sep">\u00b7</span><span><b>'+unlocked+'</b> unlocked</span>' +
+    '<span class="sep">\u00b7</span><span><b>'+pctComplete+'%</b> complete</span></p>';
 
   /* up-next: first available skill, else lowest-level in-progress */
   let upNext = null;
@@ -218,17 +238,35 @@ function renderAll(){
   }
   const upEl = document.getElementById('upnext');
   if (upNext){
-    const { skill, xp, lvl } = upNext;
-    const nt = nextThreshold(xp);
+    const { skill } = upNext;
     upEl.innerHTML =
-      '<div><p class="eyebrow" style="margin:0 0 12px">Up next</p>' +
-      '<div class="upnext-top"><div class="upnext-ic">'+(ICONS[skill.icon]||ICONS.camera)+'</div>' +
-      '<div><h2>'+skill.name+'</h2><p>'+skill.desc+'</p></div></div></div>' +
-      '<div class="upnext-meta">'+pipsHTML(lvl)+'<span>'+(nt ? (nt.xp-xp)+' XP to level '+nt.level : 'Max level')+'</span></div>' +
-      '<div><button class="dr-chase" id="upNextBtn" style="min-width:200px">Continue skill</button></div>';
+      '<p class="dr-kick"><i></i>UP NEXT</p>' +
+      '<h2>'+skill.name+'</h2>' +
+      '<p class="dr-desc">'+skill.desc+'</p>' +
+      '<div class="dr-meta"><span><b>'+skill.lessons+'</b> LESSONS</span>' +
+      '<span><b>+'+skill.xp+'</b> SKILL XP</span>' +
+      '<span>'+skill.branch.name.toUpperCase()+'</span></div>' +
+      '<div class="dr-bar"><i style="width:'+pctComplete+'%"></i></div>' +
+      statline +
+      '<button class="dr-sigbtn" id="upNextBtn">Continue</button>';
     document.getElementById('upNextBtn').addEventListener('click', () => openSheet(skill.id));
   } else {
-    upEl.innerHTML = '<div><p class="eyebrow" style="margin:0 0 8px">Up next</p><h2 style="margin:0">Tree complete — legendary.</h2></div>';
+    upEl.innerHTML =
+      '<p class="dr-kick"><i></i>UP NEXT</p>' +
+      '<h2>Tree complete \u2014 legendary.</h2>' +
+      '<div class="dr-bar"><i style="width:'+pctComplete+'%"></i></div>' + statline;
+  }
+
+  /* branch jump row */
+  const jump = document.getElementById('jumpNav');
+  if (jump){
+    jump.innerHTML = branchData.map(({branch}, i) =>
+      '<a href="#branch-'+branch.id+'" data-branch="'+branch.id+'"'+(i===0?' class="on"':'')+'>'+branch.name+'</a>').join('');
+    jump.querySelectorAll('a').forEach(a => a.addEventListener('click', e => {
+      e.preventDefault();
+      const el = document.getElementById('branch-' + a.dataset.branch);
+      if (el) el.scrollIntoView({ behavior:'smooth', block:'start' });
+    }));
   }
 
   /* branches */
@@ -236,44 +274,68 @@ function renderAll(){
   treeEl.innerHTML = '';
   branchData.forEach(({ branch, states }) => {
     const done = states.filter(x => x.lvl >= UNLOCK_AT).length;
+    const hasLocked = states.some(x => x.state === 'locked');
     const sec = document.createElement('section');
-    sec.className = 'branch';
+    sec.className = 'dr-branch';
     sec.id = 'branch-' + branch.id;   // deep-link target: #branch=<id>
     sec.innerHTML =
-      '<div class="branch-banner">' +
-        '<div class="banner-ph"><code>'+branch.banner+'</code><em>DROP A WIDE IMAGE OR GIF HERE · 21:8</em></div>' +
-        '<img src="'+branch.banner+'" alt="" loading="lazy" onerror="this.remove()">' +
-        '<div class="banner-shade"></div>' +
-        '<span class="banner-count">'+done+' / '+branch.skills.length+' functional</span>' +
-        '<div class="banner-meta"><span class="branch-dot" style="background:'+branch.color+';color:'+branch.color+'"></span>' +
-        '<div><h2>'+branch.name+'</h2><p>'+branch.tagline+'</p></div></div>' +
+      '<div class="dr-banner">' +
+        '<img src="/'+branch.banner+'" alt="" loading="lazy" onerror="this.remove()">' +
+        '<div class="dr-bt"><h3>'+branch.name+'</h3><p>'+branch.tagline+'</p></div>' +
       '</div>' +
-      '<div class="branch-track"><i style="width:'+Math.round(done/branch.skills.length*100)+'%;background:'+branch.color+'"></i></div>' +
-      '<div class="path"></div>';
-    const pathEl = sec.querySelector('.path');
-    states.forEach(({ skill, state, xp, lvl }) => {
+      '<div class="dr-bcount"><span class="n"><b>'+done+' of '+branch.skills.length+'</b> complete</span>' +
+      '<span class="dr-bar"><i style="width:'+Math.round(done/branch.skills.length*100)+'%"></i></span>' +
+      (hasLocked ? '<svg class="dr-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>' : '') +
+      '</div>' +
+      '<div class="dr-nodes"></div>';
+    const nodesEl = sec.querySelector('.dr-nodes');
+    states.forEach(({ skill, state, xp, lvl }, ix) => {
       const row = document.createElement('div');
-      row.className = 'node-row'; row.dataset.state = state;
-      let ring = '';
-      if (state === 'in-progress'){
-        const nt = nextThreshold(xp);
-        const prevXp = lvl === 0 ? 0 : LEVELS[lvl-1].xp;
-        const frac = nt ? Math.min(1,(xp-prevXp)/(nt.xp-prevXp)) : 1;
-        const C = 2*Math.PI*35;
-        ring = '<svg class="ring" viewBox="0 0 76 76"><circle class="bg" cx="38" cy="38" r="35"/>' +
-               '<circle class="fg" cx="38" cy="38" r="35" stroke-dasharray="'+(frac*C).toFixed(1)+' '+C.toFixed(1)+'"/></svg>';
-      }
-      const icon = state === 'locked' ? ICONS.lock : (ICONS[skill.icon] || ICONS.camera);
-      const crown = state === 'mastered' ? '<span class="crown">'+ICONS.crown+'</span>' : '';
+      const cls = state === 'locked' ? 'locked'
+        : state === 'available' ? 'avail'
+        : lvl >= UNLOCK_AT ? 'done' : 'prog';
+      row.className = 'dr-node ' + (ix % 2 ? 'r' : 'l') + ' ' + cls;
+      const isUpNext = upNext && skill.id === upNext.skill.id;
+      const icon = lvl >= UNLOCK_AT
+        ? CHECK_SVG : (ICONS[skill.icon] || ICONS.camera);
+      const crown = state === 'mastered' ? '<span class="dr-crown">'+ICONS.crown+'</span>' : '';
+      let tx = '';
+      if (state === 'available')
+        tx = '<span class="dr-state">'+(isUpNext ? 'UP NEXT' : 'AVAILABLE')+'</span>' +
+             '<h4>'+skill.name+'</h4>' +
+             '<span class="dr-m"><span>'+skill.lessons+' LESSONS \u00b7 +'+skill.xp+' XP</span></span>';
+      else if (state === 'locked')
+        tx = '<h4>'+skill.name+'</h4>';
+      else
+        tx = '<h4>'+skill.name+'</h4>' +
+             '<span class="dr-m"><span>'+(state === 'mastered' ? 'MASTERED' : 'LV '+lvl)+'</span>' +
+             pipsHTML(lvl) + '</span>';
       row.innerHTML =
-        '<button class="node" data-state="'+state+'" data-skill="'+skill.id+'" aria-label="'+skill.name+' — '+state+', level '+lvl+'">' +
-          ring + icon + crown +
-        '</button>' +
-        '<div class="node-label"><b>'+skill.name+'</b><span>'+xp+' XP · LV '+lvl+'</span>'+pipsHTML(lvl)+'</div>';
-      pathEl.appendChild(row);
+        '<button class="dr-disc" data-state="'+state+'" data-skill="'+skill.id+'" ' +
+          'aria-label="'+skill.name+' \u2014 '+state+', level '+lvl+'">' + icon + crown + '</button>' +
+        '<span class="dr-tx">'+tx+'</span>';
+      nodesEl.appendChild(row);
     });
     treeEl.appendChild(sec);
   });
+  observeBranches();
+}
+
+/* jump-row active state follows the branch in view */
+let branchObserver = null;
+function observeBranches(){
+  if (branchObserver) branchObserver.disconnect();
+  const jump = document.getElementById('jumpNav');
+  if (!jump || !('IntersectionObserver' in window)) return;
+  branchObserver = new IntersectionObserver(entries => {
+    entries.forEach(en => {
+      if (!en.isIntersecting) return;
+      const id = en.target.id.replace('branch-','');
+      jump.querySelectorAll('a').forEach(a =>
+        a.classList.toggle('on', a.dataset.branch === id));
+    });
+  }, { rootMargin: '-30% 0px -60% 0px' });
+  document.querySelectorAll('.dr-branch').forEach(s => branchObserver.observe(s));
 }
 
 /* ---------- detail sheet ---------- */
@@ -326,9 +388,15 @@ function openSheet(skillId){
   if (sh) sh.hidden = false;
   const { state, xp, lvl } = deriveState(s, PROGRESS);
   lastFocus = document.activeElement;
-  document.getElementById('sheetIcon').innerHTML = ICONS[s.icon] || ICONS.camera;
+  document.getElementById('sheetKick').textContent = s.branch.name.toUpperCase();
   document.getElementById('sheetTitle').textContent = s.name;
   document.getElementById('sheetDesc').textContent = s.desc;
+  document.getElementById('sheetLessons').textContent = s.lessons;
+  document.getElementById('sheetSkillXp').textContent = '+' + s.xp;
+  const dependents = Object.values(skillMap)
+    .filter(x => x.requires.includes(s.id)).map(x => x.name.toUpperCase());
+  document.getElementById('sheetUnlocks').textContent =
+    dependents.length ? dependents.join(' \u00b7 ') : '\u2014';
   /* bridge back to the theory (Learn audit, 2026-10-14) */
   const thEl = document.getElementById('sheetTheory');
   if (thEl) {
@@ -339,10 +407,10 @@ function openSheet(skillId){
       thEl.textContent = 'The theory — Field Manual: ' + th.title + ' →';
     } else thEl.hidden = true;
   }
-  document.getElementById('sheetPips').innerHTML = [1,2,3,4,5].map(i=>'<i class="'+(i<=lvl?'on':'')+'"></i>').join('');
   const nt = nextThreshold(xp);
   document.getElementById('sheetLvl').textContent =
-    state === 'mastered' ? 'MASTERED' : nt ? ('LEVEL '+lvl+' → '+(nt.xp-xp)+' XP TO LEVEL '+nt.level) : ('LEVEL '+lvl);
+    'LV ' + lvl + ' \u00b7 ' + state.replace('-',' ').toUpperCase() +
+    (nt && state !== 'locked' ? ' \u00b7 ' + (nt.xp-xp) + ' XP TO LV ' + nt.level : '');
   const prevXp = lvl === 0 ? 0 : LEVELS[lvl-1].xp;
   const frac = nt ? Math.min(1,(xp-prevXp)/(nt.xp-prevXp)) : 1;
   document.getElementById('sheetXpFill').style.width = (frac*100).toFixed(0)+'%';
@@ -362,7 +430,7 @@ function openSheet(skillId){
       const pct = Math.min(100, Math.round(pxp / needXp * 100));
       return '<div class="unlock-row"><div class="unlock-top"><b>' + ps.name + '</b>' +
         '<span>Level ' + plvl + ' · ' + pxp + '/' + needXp + ' XP</span></div>' +
-        '<div class="xpbar"><i style="width:' + pct + '%"></i></div></div>';
+        '<div class="dr-xpbar"><i style="width:' + pct + '%"></i></div></div>';
     }).join('');
     // Plain-words unlock path: exactly what stands between the user and this
     // node, so nobody has to do XP math. (Drills pay a flat +10/day now —
@@ -426,7 +494,7 @@ function closeSheet(){
 
 document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('tree').addEventListener('click', e => {
-    const btn = e.target.closest('.node');
+    const btn = e.target.closest('.dr-disc');
     if (!btn) return;
     const s = skillMap[btn.dataset.skill];
     // Locked skills open the sheet too — it explains the XP needed and how to earn it.
