@@ -1,0 +1,32 @@
+name: Referral rewards
+# Nightly: +100 XP each when a referred friend is 7 days in and has
+# entered the Arena once. Also heals unregistered referral codes and
+# backfills referralRecords for pre-ledger referred users.
+on:
+  schedule:
+    - cron: '25 6 * * *' # ~12:25am CST / 1:25am CDT daily
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Report only, write nothing'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  pay:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install firebase-admin
+        run: npm install
+        working-directory: tools/referral-rewards
+      - name: Run referral rewards
+        run: node pay.js
+        working-directory: tools/referral-rewards
+        env:
+          SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '' }}

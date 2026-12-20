@@ -463,16 +463,23 @@
       return null;
     }
 
-    // Credit the referrer once per completed signup; always clear the stash.
-    async function creditReferrer(ref) {
+    // Locked referral record: one per invitee, written at signup.
+    // The inviter reads Joined/Earned from this record; the nightly
+    // reward job is the only writer after creation. Always clear stash.
+    async function creditReferrer(ref, inviteeUid) {
       try {
-        if (ref) {
-          await db.collection('users').doc(ref.uid).update({
-            totalReferrals: firebase.firestore.FieldValue.increment(1),
-            updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+        if (ref && inviteeUid) {
+          await db.collection('referralRecords').doc(inviteeUid).set({
+            inviterUid: ref.uid,
+            inviteeUid: inviteeUid,
+            code: ref.code,
+            status: 'joined',
+            rewardXp: 100,
+            joinedAt: firebase.firestore.FieldValue.serverTimestamp(),
+            earnedAt: null
           });
         }
-      } catch (e) {}
+      } catch (e) { /* nightly job backfills from referredBy */ }
       try { localStorage.removeItem('signup_referral'); } catch (e) {}
     }
 
@@ -651,7 +658,7 @@
         await db.collection('users').doc(user.uid).set(data, { merge: true });
         await publishPublicProfile(user.uid, displayName, username, null);
         await claimReferralCode(referralCode, user.uid);
-        await creditReferrer(referrer);
+        await creditReferrer(referrer, user.uid);
         clearSignupSource();
         resetCreateBtn(btn, spinner);
         if (selectedTier === 'pro') {
@@ -702,7 +709,7 @@
           await db.collection('users').doc(user.uid).set(data, { merge: true });
           await publishPublicProfile(user.uid, user.displayName || '', username, user.photoURL || null);
           await claimReferralCode(referralCode, user.uid);
-          await creditReferrer(referrer);
+          await creditReferrer(referrer, user.uid);
           clearSignupSource();
         }
         if (!doc.exists && selectedTier === 'pro') { handleProSelection(user.uid); return; }

@@ -1,0 +1,13 @@
+'use strict';
+const assert = require('assert');
+const { isEligible, MIN_AGE_MS } = require('./pay');
+const now = Date.UTC(2026, 11, 19, 12, 0, 0);
+const base = { inviterUid: 'a', inviteeUid: 'b', status: 'joined', joinedAt: now - MIN_AGE_MS };
+assert.strictEqual(isEligible(base, { createdAt: now - MIN_AGE_MS }, now, true), true, 'exactly 7d + arena pays');
+assert.strictEqual(isEligible({ ...base, joinedAt: now - MIN_AGE_MS + 1 }, {}, now, true), false, 'under 7d waits');
+assert.strictEqual(isEligible(base, {}, now, false), false, 'no arena entry waits');
+assert.strictEqual(isEligible({ ...base, status: 'earned' }, {}, now, true), false, 'earned never re-pays');
+assert.strictEqual(isEligible({ ...base, inviterUid: 'b' }, {}, now, true), false, 'self-referral blocked');
+assert.strictEqual(isEligible(base, null, now, true), false, 'missing invitee blocked');
+assert.strictEqual(isEligible({ ...base, joinedAt: { toMillis: () => now - MIN_AGE_MS - 1 } }, {}, now, true), true, 'timestamp objects read');
+console.log('referral-rewards eligibility tests passed');
