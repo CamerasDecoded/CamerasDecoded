@@ -147,6 +147,22 @@
           visibility: 'public'
         });
       }
+      /* daily XP goal crossed by this award (once, on the crossing) */
+      if (baseXp < xpGoal && newXp >= xpGoal) {
+        feed.add({
+          type: 'xp_milestone',
+          actorUid: uid,
+          actorName: actorName,
+          actorAvatar: actorAvatar,
+          text: actorName + ' hit the daily XP goal',
+          milestoneKind: 'xp',
+          xpGoal: xpGoal,
+          targetType: 'profile',
+          targetId: uid,
+          createdAt: ts,
+          visibility: 'public'
+        });
+      }
       /* badge unlocks */
       if (newlyUnlocked.length > 0) {
         feed.add({

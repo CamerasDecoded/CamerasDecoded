@@ -36,6 +36,22 @@
       var lapsed = s.last && s.last !== yest;
       var count = (s.last === yest) ? (s.count || 0) + 1 : 1;
       await ref.set({ dailyStreak: { last: today, count: count } }, { merge: true });
+      // Feed: streak milestones land in Signal All/Following.
+      if ([7, 14, 30, 60, 100, 365].indexOf(count) !== -1) {
+        try {
+          var actorName = (data && (data.displayName || data.name || data.username)) || 'Operator';
+          var FV = window.firebase && firebase.firestore && firebase.firestore.FieldValue;
+          db.collection('feedItems').add({
+            type: 'xp_milestone', actorUid: uid, actorName: actorName,
+            actorAvatar: (data && data.photoURL) || null,
+            text: actorName + ' hit a ' + count + '-day streak',
+            milestoneKind: 'streak', streakDays: count,
+            targetType: 'profile', targetId: uid,
+            createdAt: FV ? FV.serverTimestamp() : new Date(),
+            visibility: 'public'
+          }).catch(function () {});
+        } catch (e) { /* best-effort */ }
+      }
       if (count === 7 && window.CDBadges) {
         try { window.CDBadges.award(uid, 'streak-7', db); } catch (e) { /* best-effort */ }
       }

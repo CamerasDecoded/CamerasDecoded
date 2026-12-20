@@ -85,6 +85,21 @@
       upd.badges[badgeId] = ts;
       return ref.set(upd, { merge: true }).then(function () {
         queueSting(badgeId);
+        /* feed: badge milestone lands in Signal All/Following
+           (best-effort, never blocks the award). */
+        try {
+          var u = (snap.data() || {});
+          var actorName = u.displayName || u.name || u.username || 'Operator';
+          db.collection('feedItems').add({
+            type: 'xp_milestone', actorUid: uid, actorName: actorName,
+            actorAvatar: u.photoURL || null,
+            text: actorName + ' unlocked ' + (DEFS[badgeId].name || badgeId),
+            milestoneKind: 'badge', badgeIds: [badgeId],
+            badgeNames: [DEFS[badgeId].name || badgeId],
+            targetType: 'profile', targetId: uid,
+            createdAt: ts, visibility: 'public'
+          }).catch(function () {});
+        } catch (e) { /* best-effort */ }
         return true;
       });
     }).catch(function () { return false; });
