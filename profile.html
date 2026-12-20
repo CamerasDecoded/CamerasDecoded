@@ -23,7 +23,7 @@
   <script src="/scripts/haptics.js?v=20261006a"></script>
   <script src="/scripts/gear-awards.js?v=20261001a"></script>
   <script src="/scripts/gear-share.js?v=20261014a"></script>
-  <script src="/scripts/social.js?v=20261219e"></script>
+  <script src="/scripts/social.js?v=20261220a"></script>
   <script src="/scripts/duel-themes.js?v=20261203a"></script>
   <script src="/scripts/group-rivalry.js?v=20261217b"></script>
 
@@ -2982,6 +2982,26 @@
       var step = parseInt(d.setupStep, 10);
       if (step >= 1 && step <= 7) return true;
       if (ppSetupIsLegacy(d)) return false;
+      return true;
+    }
+    /* Blank-identity guard: a signed-in record with no username and no
+       name is a sparse duplicate (second sign-in method) or a role-only
+       doc. Rendering it shows a blank page of zeros and publishes a
+       blank public card. Route it into operator setup instead, where it
+       gets a real identity. ?setup=skipped is the deliberate escape. */
+    function ppHasIdentity(d) {
+      if (!d) return false;
+      var name = d.displayName || d.name || '';
+      return !!((d.username && String(d.username).trim()) ||
+                (name && String(name).trim()));
+    }
+    function ppBlankProfileRedirect(data) {
+      if (ppHasIdentity(data)) return false;
+      try {
+        var q = new URLSearchParams(window.location.search);
+        if (q.get('setup') === 'skipped') return false;
+      } catch (e) {}
+      window.location.replace('/operator-setup.html?from=blank-profile');
       return true;
     }
     function ppMaybeShowSetupRow(data) {
@@ -6880,8 +6900,8 @@ var _pfProCache = null;
       if (publicUid && (previewPublic || !viewerUid || publicUid !== viewerUid)) {
         try {
           var info = window.CDSocial ? await window.CDSocial.getPublicProfile(publicUid) : null;
-          if (!info) {
-            document.getElementById('loadingState').innerHTML = '<p>Profile not found.</p>';
+          if (!info || !ppHasIdentity(info)) {
+            document.getElementById('loadingState').innerHTML = '<p>This operator is still setting up.</p>';
             return;
           }
           renderPublicView(info, viewerUid);
@@ -6910,6 +6930,7 @@ var _pfProCache = null;
 
       try {
         const data = await getUserData(user);
+        if (ppBlankProfileRedirect(data)) return;
         renderProfile(data);
         ppMaybeShowSetupRow(data);
         ppMaybeOpenChallengeDeepLink();
@@ -6979,6 +7000,7 @@ var _pfProCache = null;
 
       userDocRef.onSnapshot((doc) => {
         if (doc.exists) {
+          if (ppBlankProfileRedirect(doc.data())) return;
           renderProfile(doc.data());
           if (window.CDSocial) window.CDSocial.syncPublicProfile(doc.data());
         }

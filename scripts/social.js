@@ -284,6 +284,13 @@
     var uid = currentUid();
     var d = db();
     if (!uid || !d || !data) return Promise.resolve();
+    /* Blank-identity guard: a sparse record (second sign-in method,
+       role-only admin doc) has no username and no name. Never publish
+       an all-blank public card for it; the card syncs normally once
+       setup gives the account an identity. */
+    var hasIdentity = !!((data.username && String(data.username).trim()) ||
+                         ((data.displayName || data.name) && String(data.displayName || data.name).trim()));
+    if (!hasIdentity) return Promise.resolve();
     var badges = data.badges || {};
     var payload = {
       displayName: data.displayName || data.name || '',
