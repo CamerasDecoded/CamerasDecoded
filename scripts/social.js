@@ -119,6 +119,18 @@
     document.head.appendChild(s);
   }
 
+  /* PTR shield: pull-to-refresh (scripts/ptr.js) listens on window and
+     keys off the PAGE scroll position, which is 0 while a sheet is open
+     over a page at the top — so pulling down inside the sheet (invite
+     full screen especially) triggered a page reload mid-scroll. Stop
+     sheet touches from reaching window; native sheet scrolling and the
+     sheet's own handlers are unaffected. PTR works again on close. */
+  function shieldPtr(node) {
+    ['touchstart', 'touchmove', 'touchend', 'touchcancel'].forEach(function (t) {
+      node.addEventListener(t, function (e) { e.stopPropagation(); }, { passive: true });
+    });
+  }
+
   function closeSheet() {
     if (_sheetKey) { document.removeEventListener('keydown', _sheetKey); _sheetKey = null; }
     if (_backdrop) {
@@ -148,6 +160,7 @@
       '</div>' +
       '</div>';
     document.body.appendChild(_backdrop);
+    shieldPtr(_backdrop);
     requestAnimationFrame(function () { _backdrop.classList.add('cds-open'); });
     _backdrop.querySelector('.cds-close').addEventListener('click', closeSheet);
     _backdrop.addEventListener('click', function (e) {
@@ -491,6 +504,7 @@
       '<div class="cds-ulist" data-list><div class="cds-uload"><div class="cds-spin"></div></div></div>' +
       '</div>';
     document.body.appendChild(_backdrop);
+    shieldPtr(_backdrop);
     requestAnimationFrame(function () { _backdrop.classList.add('cds-open'); });
     _backdrop.querySelector('.cds-close').addEventListener('click', closeSheet);
     _backdrop.addEventListener('click', function (e) {
@@ -1101,6 +1115,7 @@
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7l8 8 8-8"/></svg>' +
       '</div>';
     document.body.appendChild(_backdrop);
+    shieldPtr(_backdrop);
     requestAnimationFrame(function () { _backdrop.classList.add('cds-open'); });
     // Opens at three-quarter height on phones; only the user's own
     // scroll / swipe-up / grip drag takes it full screen (full width,
