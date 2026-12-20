@@ -507,7 +507,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
   <script src="/scripts/firebase-init.js?v=20261007b"></script>
-  <script src="/scripts/social.js?v=20261219e"></script>
+  <script src="/scripts/social.js?v=20261220a"></script>
   <script src="/scripts/follow-list.js?v=20261208a"></script>
 
   <script>
@@ -552,6 +552,15 @@
       });
     }
     function goProfile() { window.location.href = 'profile.html?welcome=onboarding'; }
+    /* Blank-identity guard (see profile.html): no username and no name
+       means setup must run even for old/legacy or setupComplete docs,
+       and Skip must not bounce back to the blank profile (redirect
+       loop) — it lands on the dashboard instead. */
+    function hasIdentity(d) {
+      var name = (d && (d.displayName || d.name)) || '';
+      return !!(((d && d.username) && String(d.username).trim()) ||
+                (name && String(name).trim()));
+    }
 
     /* ---- Camera Select shelf (mirrors camera-select.html DATA: the 30
        models with live lesson sets). cs = Camera Select brand key (deep
@@ -1280,7 +1289,16 @@
 
     function init() {
       var skip = el('suSkip');
-      if (skip) skip.addEventListener('click', goProfile);
+      if (skip) skip.addEventListener('click', function () {
+        /* Blank identity: profile would redirect straight back here.
+           Escape to the dashboard; setup row/redirect catches them
+           next profile visit until an identity exists. */
+        if (state.data && !hasIdentity(state.data)) {
+          window.location.href = 'operator-dashboard.html';
+          return;
+        }
+        goProfile();
+      });
       if (!hasFirebase || !auth || !db) { fatal(); return; }
       auth.onAuthStateChanged(function (user) {
         if (!user || !user.uid) { window.location.href = 'signup.html'; return; }
@@ -1289,13 +1307,15 @@
         state.ref.get().then(function (doc) {
           if (!doc.exists) { goProfile(); return; }
           var d = doc.data() || {};
-          if (d.setupComplete === true) { goProfile(); return; }
+          state.data = d;
+          var blank = !hasIdentity(d);
+          if (d.setupComplete === true && !blank) { goProfile(); return; }
           var step = parseInt(d.setupStep, 10);
           if (step >= 1 && step <= 8) {
             whenVeilGone(function () { begin(d, step); });
             return;
           }
-          if (isLegacy(d)) { goProfile(); return; }
+          if (isLegacy(d) && !blank) { goProfile(); return; }
           /* Fresh account: stamp step 1 so a bail-out can resume. */
           state.ref.update({ setupStep: 1 }).catch(function () {});
           whenVeilGone(function () { begin(d, 1); });
