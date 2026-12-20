@@ -478,7 +478,23 @@
       font: 900 15px 'Space Mono', monospace; letter-spacing: .18em; color: #c9ff72;
       background: linear-gradient(150deg, #1b2a20, #0d1512);
       border: 1px solid rgba(141,235,0,.47); box-shadow: 0 0 55px rgba(141,235,0,.30);
-      transform: rotate(-5deg);
+      transform: rotate(-5deg); overflow: hidden;
+    }
+    /* Self tile carries the signed-in operator's profile avatar
+       (owner directive 2026-12-19); "YOU" is only the fallback when
+       no avatar exists or the image fails to load. */
+    .pp-ch-tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    /* Browse-themes label: signature text shimmer (Field Manual
+       .fm-mshimmer recipe, green sheen) — a slow bright sweep
+       across the words. Static under reduced motion. */
+    .pp-shimmer-text {
+      background: linear-gradient(100deg, rgba(141,235,0,.55) 40%, #f2ffd9 50%, rgba(141,235,0,.55) 60%);
+      background-size: 200% 100%; -webkit-background-clip: text; background-clip: text;
+      -webkit-text-fill-color: transparent; color: transparent;
+    }
+    @keyframes ppShimmerText { to { background-position: -200% 0; } }
+    @media (prefers-reduced-motion: no-preference) {
+      .pp-shimmer-text { animation: ppShimmerText 4.5s linear infinite; }
     }
     .pp-ch-tile.rival {
       color: #aeeaff; font-size: 34px; letter-spacing: 0;
@@ -2310,11 +2326,11 @@
     <h3 id="ppChallengeH">Challenge <span class="sig" id="ppChallengeName">—</span></h3>
     <p class="pp-sheet-sub" id="ppChallengeSub">Pick a theme. They have 24 hours to accept, then you both have 24 hours to shoot it. The community votes on the winner — miss your shot and you lose by default.</p>
     <div class="pp-ch-vs" aria-hidden="true">
-      <div class="pp-ch-tile">YOU</div>
+      <div class="pp-ch-tile" id="ppChSelfTile">YOU</div>
       <img class="pp-ch-vsmark" src="/custom-site-titles/vs.png?v=20261219a" alt="" onerror="this.style.display='none';this.nextElementSibling.hidden=false;"><span class="pp-ch-vs-fb" hidden>VS</span>
       <div class="pp-ch-tile rival">?</div>
     </div>
-    <button type="button" class="pp-btn" id="ppBrowseThemes" style="width:100%;justify-content:center;margin-bottom:14px;">Browse duel themes</button>
+    <button type="button" class="pp-btn" id="ppBrowseThemes" style="width:100%;justify-content:center;margin-bottom:14px;"><span class="pp-shimmer-text">Browse duel themes</span></button>
     <label class="pp-field-label" for="ppThemeInput">Theme</label>
     <input type="text" class="pp-theme-input" id="ppThemeInput" maxlength="60" placeholder="Night neon" autocomplete="off">
     <label class="pp-field-label" for="ppBriefInput" style="margin-top:14px;">Brief — what you&rsquo;re both shooting</label>
@@ -5603,8 +5619,42 @@ var _pfProCache = null;
         grip.addEventListener('pointercancel', function () { gripY = null; });
       }
     }
+    /* Self tile: pull the signed-in operator's profile avatar into
+       the face-off (owner directive 2026-12-19) — same source the
+       send path stamps on the duel (public profile avatarUrl, else
+       the auth photo). "YOU" stays only as the fallback: no avatar
+       on file, signed out, or the image fails to load. */
+    var ppChSelfToken = 0;
+    function ppFillChallengeSelfTile() {
+      var tile = document.getElementById('ppChSelfTile');
+      if (!tile) return;
+      var token = (ppChSelfToken = (ppChSelfToken || 0) + 1);
+      tile.textContent = 'YOU';
+      var me = null;
+      try { me = (window.auth || auth) && (window.auth || auth).currentUser; } catch (e) {}
+      if (!me) return;
+      function show(url) {
+        if (!url || token !== ppChSelfToken) return;
+        var src = String(url).replace('/image/upload/', '/image/upload/w_256,h_256,c_fill,f_auto,q_auto/');
+        var img = document.createElement('img');
+        img.alt = '';
+        img.onerror = function () {
+          if (token === ppChSelfToken) tile.textContent = 'YOU';
+        };
+        img.src = src;
+        tile.textContent = '';
+        tile.appendChild(img);
+      }
+      if (me.photoURL) show(me.photoURL);
+      if (window.CDSocial && window.CDSocial.getPublicProfile) {
+        window.CDSocial.getPublicProfile(me.uid).then(function (mine) {
+          if (mine && mine.avatarUrl) show(mine.avatarUrl);
+        }).catch(function () {});
+      }
+    }
     function ppOpenChallengeSheet(info) {
       ppChallengeTarget = info;
+      ppFillChallengeSelfTile();
       var isOpen = !!(info && info.open);
       var nameEl = document.getElementById('ppChallengeName');
       if (nameEl) nameEl.textContent = isOpen ? 'anyone' : (info.displayName || info.username || 'Operator');
