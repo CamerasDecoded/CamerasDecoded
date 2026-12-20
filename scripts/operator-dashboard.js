@@ -1192,7 +1192,7 @@
   function renderReferral() {
     const u = vm.raw;
     const code = u.referralCode || '—';
-    const el = $('referralLink'); if (el) el.textContent = `camerasdecoded.com/ref/${code}`;
+    const el = $('referralLink'); if (el) el.textContent = `camerasdecoded.com/?ref=${code}`;
     const set = (id, v) => { const n = $(id); if (n) n.textContent = v; };
     set('totalReferrals', toNum(pick(u, ['totalReferrals','referralCount'], 0)));
     const comm = toNum(pick(u, ['totalCommission','commissionTotal','totalCommissionEarned'], 0));
@@ -1577,9 +1577,10 @@
       });
     });
 
-    $('inviteFriendsBtn')?.addEventListener('click', () => {
-      if (window.CDSocial) window.CDSocial.invite();
-    });
+    /* Invite door: icon only, over the dash hero top-right beside
+       the PRO / GO PRO label (owner 2026-12-19 — no text, no XP on
+       the door; Settings row keeps the words). */
+    $('inviteFriendsBtn')?.addEventListener('click', () => { if (window.CDSocial) window.CDSocial.invite(); });
 
     const diff = $('diffSelect'), launch = $('quizLaunchBtn');
     if (diff && launch) {
@@ -1726,11 +1727,7 @@
     let h = parseInt(m[1], 10); const ap = h >= 12 ? 'PM' : 'AM'; h = h % 12 || 12;
     return h + ':' + m[2] + ' ' + ap;
   }
-  function renderIssueLine() {
-    const el = $('heroIssue'); if (!el) return;
-    const p = chicagoParts();
-    const date = (p.weekday && p.month) ? (p.weekday + ' ' + p.month + ' ' + p.day) : '';
-    el.textContent = [vm.user.name || 'Operator', date].filter(Boolean).join(' · ');
+  function renderProPill() {
     const pill = $('cdProPillText');
     if (pill) pill.textContent = vm.user.tier === 'pro' ? 'PRO' : 'GO PRO';
     const pillLink = $('cdProPill');
@@ -1738,7 +1735,7 @@
   }
   async function loadRevampHero(uid) {
     const my = ++revampSeq;
-    renderIssueLine();
+    renderProPill();
     let tonight = null;
     try {
       const res = await fetch('/tonight.json', { cache: 'no-store' });
