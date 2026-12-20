@@ -637,7 +637,7 @@ border-radius:12px;padding:12px 14px;font-size:13px;line-height:1.55;margin-bott
   </div>
     <div class="duels-cta" id="duelsCta" hidden>
       <p class="duels-cta-line">One theme, 24 hours to shoot — the community picks the winner.</p>
-      <a class="duels-challenge-cta" href="/profile.html?challenge=open"><span>Challenge someone</span></a>
+      <a class="duels-challenge-cta" href="/profile.html?challenge=open&from=signal-duels"><span>Challenge someone</span></a>
     </div>
     <div class="sig-pill-wrap"><button id="sigPill" class="sig-pill" type="button"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg><span id="sigPillTxt">New signals</span></button></div>
     <div id="feedList"><div class="feed-loading">Loading the signal…</div></div>
@@ -984,7 +984,15 @@ async function loadPublicProfile(db, uid){
   return p;
 }
 
-let activeFilter = 'all';
+let activeFilter = (function(){
+  /* Return door from the challenge sheet (profile.html?challenge=open
+     &from=signal-duels): land back on the Duels tab, not All. */
+  try {
+    var t = new URLSearchParams(location.search).get('tab');
+    if (['all','following','arena','duels','photos','clubs'].indexOf(t) > -1) return t;
+  } catch (e) {}
+  return 'all';
+})();
 /* Deep-link hash already landed on. openDeepLink runs once per hash,
    not once per loadFeed: the old per-loadFeed flag re-ran on every
    filter switch after a search jump and yanked the view back to All. */
@@ -1060,8 +1068,10 @@ function syncDuelsCta(){
       chips.forEach(function(c){ c.style.transitionDelay = '0ms'; });
     }, 600);
   }
-  // set initial jelly state (All selected)
-  jellyTo(0);
+  // set initial jelly state (All, or the ?tab= deep link)
+  var startIdx = chips.findIndex(function(c){ return c.dataset.f === activeFilter; });
+  jellyTo(startIdx > -1 ? startIdx : 0);
+  syncDuelsCta();
   tabs.addEventListener('click', function(e){
     var b = e.target.closest('.jelly-chip');
     if(!b) return;
