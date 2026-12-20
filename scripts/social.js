@@ -1036,6 +1036,19 @@
     '.cds-inv-row div{flex:1;min-width:0}.cds-inv-row b{color:#fff}.cds-inv-row small{display:block;color:rgba(255,255,255,.53);margin-top:3px;line-height:1.4}' +
     '.cds-inv-pill{font-family:"Space Mono",monospace;font-size:10px;font-weight:800;letter-spacing:.1em;padding:7px 10px;border-radius:99px;color:#071100;background:' + NEON + ';white-space:nowrap}' +
     '.cds-inv-pill.joined{color:#aeeaff;background:transparent;border:1px solid rgba(53,207,255,.45)}' +
+    '@media (max-width:760px){.cds-invite-sheet{box-sizing:border-box;width:100%;height:75dvh;max-height:75dvh;overscroll-behavior:contain;touch-action:pan-y;transition:height .34s cubic-bezier(.2,.9,.25,1),max-height .34s cubic-bezier(.2,.9,.25,1),border-radius .34s ease,transform .26s cubic-bezier(.2,.9,.25,1)}' +
+    '.cds-invite-sheet.cds-inv-full{height:100dvh;max-height:100dvh;border-radius:0;border-left:0;border-right:0}' +
+    '.cds-invite-sheet .cds-grip{touch-action:none;cursor:grab;padding:10px 0;margin-top:-8px;background-clip:content-box}}' +
+    /* Subtle scroll cue: thin double chevrons over a soft bottom fade,
+       phones only, while the sheet sits at three-quarter height. No
+       container, no pill; fades out the moment the sheet expands. */
+    '.cds-inv-cue{display:none}' +
+    '@media (max-width:760px){.cds-inv-cue{position:absolute;left:0;right:0;bottom:0;z-index:2;height:76px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;padding-bottom:calc(8px + env(safe-area-inset-bottom));pointer-events:none;background:linear-gradient(to top,rgba(8,8,10,.9) 18%,rgba(8,8,10,0));transition:opacity .25s ease}' +
+    '.cds-inv-cue svg{width:22px;height:22px;display:block;color:' + NEON + ';animation:cdsInvCue 2.6s cubic-bezier(.37,0,.63,1) infinite}' +
+    '.cds-inv-cue svg+svg{margin-top:-13px;animation-delay:.3s}' +
+    '.cds-backdrop.cds-inv-expanded .cds-inv-cue{opacity:0}}' +
+    '@keyframes cdsInvCue{0%,100%{opacity:.35;transform:translateY(0)}50%{opacity:.85;transform:translateY(2px)}}' +
+    '@media (prefers-reduced-motion:reduce){.cds-invite-sheet{transition:none}.cds-inv-cue svg{animation:none;opacity:.7}}' +
     '@media (max-width:760px){.cds-invite-sheet{padding:16px 16px calc(22px + env(safe-area-inset-bottom))}.cds-inv-grid{grid-template-columns:1fr;gap:28px}.cds-inv-acct{display:none}.cds-inv-orb{width:104px;height:104px;font-size:32px}.cds-inv-pass{grid-template-columns:1fr 138px}.cds-inv-passmain{padding:20px}.cds-inv-passmain h3{font-size:30px}.cds-inv-stub{padding:16px 10px}.cds-inv-qr{width:106px;height:106px}.cds-inv-share button{font-size:11px;padding:12px 2px}}';
 
   function ensureInviteCSS() {
@@ -1082,9 +1095,59 @@
       '<div class="cds-inv-top"><span>INVITE FRIENDS</span>' +
       '<button class="cds-close" style="position:static" aria-label="Close">&times;</button></div>' +
       '<div data-invite-body><p class="cds-sub" style="margin-top:26px">Loading your guest pass…</p></div>' +
+      '</div>' +
+      '<div class="cds-inv-cue" aria-hidden="true">' +
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7l8 8 8-8"/></svg>' +
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7l8 8 8-8"/></svg>' +
       '</div>';
     document.body.appendChild(_backdrop);
     requestAnimationFrame(function () { _backdrop.classList.add('cds-open'); });
+    // Opens at three-quarter height on phones; only the user's own
+    // scroll / swipe-up / grip drag takes it full screen (full width,
+    // square corners). Swipe down at the top returns it to 3/4.
+    var invSheet = _backdrop.querySelector('.cds-invite-sheet');
+    function invExpand() {
+      invSheet.classList.add('cds-inv-full');
+      _backdrop.classList.add('cds-inv-expanded'); // scroll cue fades out
+    }
+    function invCollapse() {
+      invSheet.classList.remove('cds-inv-full');
+      _backdrop.classList.remove('cds-inv-expanded');
+    }
+    invSheet.addEventListener('scroll', function () {
+      if (invSheet.scrollTop > 24) invExpand();
+    }, { passive: true });
+    invSheet.addEventListener('wheel', function (e) {
+      if (e.deltaY > 0) invExpand();
+    }, { passive: true });
+    var invTouchY = null;
+    invSheet.addEventListener('touchstart', function (e) {
+      invTouchY = e.touches[0].clientY;
+    }, { passive: true });
+    invSheet.addEventListener('touchmove', function (e) {
+      if (invTouchY === null) return;
+      var dy = e.touches[0].clientY - invTouchY;
+      if (dy < -36) invExpand();
+      else if (dy > 72 && invSheet.scrollTop <= 0 && invSheet.classList.contains('cds-inv-full')) {
+        invCollapse(); invTouchY = null;
+      }
+    }, { passive: true });
+    var grip = invSheet.querySelector('.cds-grip');
+    if (grip) {
+      var gripY = null;
+      grip.addEventListener('pointerdown', function (e) { gripY = e.clientY; });
+      grip.addEventListener('pointermove', function (e) {
+        if (gripY === null) return;
+        if (e.clientY - gripY < -24) { invExpand(); gripY = null; }
+        else if (e.clientY - gripY > 56) {
+          if (invSheet.classList.contains('cds-inv-full')) invCollapse();
+          else closeSheet();
+          gripY = null;
+        }
+      });
+      grip.addEventListener('pointerup', function () { gripY = null; });
+      grip.addEventListener('pointercancel', function () { gripY = null; });
+    }
     var closeBtn = _backdrop.querySelector('.cds-close');
     closeBtn.addEventListener('click', closeSheet);
     _backdrop.addEventListener('click', function (e) { if (e.target === _backdrop) closeSheet(); });
