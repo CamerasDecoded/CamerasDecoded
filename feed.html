@@ -12,7 +12,7 @@
   <meta property="og:url" content="https://camerasdecoded.com/feed.html">
 
   <!-- ===== MASTER LOADER ===== -->
-  <script src="/scripts/master-loader.js?v=20261219a"></script>
+  <script src="/scripts/master-loader.js?v=20261220a"></script>
 
   <!-- ===== FIREBASE SDKs ===== -->
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
@@ -620,14 +620,11 @@ border-radius:12px;padding:12px 14px;font-size:13px;line-height:1.55;margin-bott
     <div id="searchResults" hidden></div>
     <div class="filter-tabs" id="filterTabs" role="radiogroup" aria-label="Feed filters">
       <button class="jelly-chip active" data-f="all" role="radio" aria-checked="true">All<span class="tab-dot" hidden></span></button>
-      <button class="jelly-chip" data-f="following" role="radio" aria-checked="false">Signals<span class="tab-dot" hidden></span></button>
+      <button class="jelly-chip" data-f="following" role="radio" aria-checked="false">Following<span class="tab-dot" hidden></span></button>
       <button class="jelly-chip" data-f="arena" role="radio" aria-checked="false">Arena<span class="tab-dot" hidden></span></button>
       <button class="jelly-chip" data-f="duels" role="radio" aria-checked="false">Duels<span class="tab-dot" hidden></span></button>
       <button class="jelly-chip" data-f="photos" role="radio" aria-checked="false">Photos<span class="tab-dot" hidden></span></button>
       <button class="jelly-chip" data-f="clubs" role="radio" aria-checked="false">Clubs<span class="tab-dot" hidden></span></button>
-      <button class="jelly-chip" data-f="ideas" role="radio" aria-checked="false">Ideas<span class="tab-dot" hidden></span></button>
-      <button class="jelly-chip" data-f="milestones" role="radio" aria-checked="false">Milestones<span class="tab-dot" hidden></span></button>
-      <button class="jelly-chip" data-f="content" role="radio" aria-checked="false">Articles<span class="tab-dot" hidden></span></button>
     </div>
     <p class="filter-context" id="filterContext" role="status">Everything in the room — posts, Arena nights, duels, clubs and transmissions in one feed.</p>
     <div class="group-room-entry" id="groupRoomEntry" hidden></div>
@@ -996,25 +993,19 @@ const FILTER_TYPES = {
   arena: ['arena_entry','arena_winner','arena_drop'],
   duels: ['duel_open','duel_entry','duel_result'],
   photos: ['post','club_post','arena_entry','arena_winner','duel_entry','duel_result'],
-  clubs: ['club_post'],
-  ideas: ['suggestion'],
-  milestones: ['xp_milestone'],
-  content: ['blog_post','protocol','podcast']
+  clubs: ['club_post']
 };
 /* What each tab actually shows, in plain words. The line under the tab
    row carries the active tab's context; the same copy rides each chip's
-   title for hover. Signals is the following feed and Articles also
-   carries protocols/podcast — the two labels that need explaining. */
+   title for hover. Six tabs only: Articles, Ideas and Milestones
+   were cut as bloat (Dec 20) — their items still land in All. */
 const FILTER_CONTEXT = {
   all: 'Everything in the room — posts, Arena nights, duels, clubs and transmissions in one feed.',
   following: 'Operators you follow — their posts and activity only.',
   arena: "Tonight's challenge, entries and winners from the nightly Arena.",
   duels: 'Open challenges, duel entries and head-to-head results.',
   photos: 'Photo posts only — operator shots, Arena frames and duel entries in a grid.',
-  clubs: 'Posts from clubs and crews.',
-  ideas: 'Suggestions from operators — ideas for Cameras Decoded.',
-  milestones: 'XP milestones operators have earned.',
-  content: 'Blog articles, protocols and podcast episodes.'
+  clubs: 'Posts from clubs and crews.'
 };
 function syncFilterContext(){
   const el = document.getElementById('filterContext');
@@ -1284,6 +1275,26 @@ async function loadFeed() {
            the loaded feed IS the followed items, so they ride along. */
         lastFeedItems = rawItems.concat(extra);
       }
+    }
+    /* Filtered tabs direct query (same pattern as Following): the
+       recent-50 window is blog/transmission heavy, so Arena, Duels,
+       Photos and Clubs items aged out of it and the tabs read empty.
+       Query by type directly (no orderBy — composite index), dedupe
+       against the window, keep the newest 50. */
+    if (types && activeFilter !== 'following') {
+      const seenIds = new Set(items.map(d => d._id));
+      try {
+        const qs = await db.collection('feedItems').where('type', 'in', types).get();
+        qs.forEach(doc => {
+          if (seenIds.has(doc.id)) return;
+          seenIds.add(doc.id);
+          const d = doc.data(); d._id = doc.id;
+          if (activeFilter === 'photos' && !getImageUrls(d).length) return;
+          items.push(d);
+        });
+      } catch (e) { /* window items still render */ }
+      items.sort((a, b) => sigMs(b.createdAt) - sigMs(a.createdAt));
+      if (items.length > 50) items.length = 50;
     }
     rawItems.forEach(d => { const ms = d.createdAt && d.createdAt.toMillis ? d.createdAt.toMillis() : 0; if (ms > sigLive.newestMs) sigLive.newestMs = ms; });
     const dropItem = await todaysDropItem(db);
@@ -2441,11 +2452,15 @@ async function loadFeed() {
           ? 'No duels yet.<br/>Challenge someone to start the first one.'
           : (activeFilter === 'following'
             ? (!firebase.auth().currentUser
-              ? 'Sign in to see your Signals.<br/><a href="/login.html?redirect=%2Ffeed.html">Sign in</a>'
+              ? 'Sign in to see operators you follow.<br/><a href="/login.html?redirect=%2Ffeed.html">Sign in</a>'
               : (following.size === 0
-                ? 'You\u2019re not receiving any signals yet.<br/>Search above to find operators, then follow them from their profile.'
+                ? 'You\u2019re not following anyone yet.<br/>Search above to find operators, then follow them from their profile.'
                 : 'Nothing from the operators you follow yet.<br/>Their posts, entries, and duels will land here.'))
-            : 'Nothing in this view yet.'));
+            : (activeFilter === 'arena'
+              ? 'No Arena frames yet.<br/><a href="/missions.html">Enter tonight\u2019s challenge</a> — entries close 7 PM CST.'
+              : (activeFilter === 'photos'
+                ? 'No photo posts yet.<br/>Use the composer above to post the first frame.'
+                : 'No club posts yet.<br/><a href="/groups.html">Find a club or crew</a> and start the conversation.'))));
       feedList.innerHTML = '<div class="feed-empty"><div class="big">◌</div><div>'+msg+'</div></div>';
       armSignalLive();
       updateTabDots(true);

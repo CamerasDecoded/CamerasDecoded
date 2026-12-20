@@ -63,6 +63,7 @@
     guide:    svg('<path d="M6 3h12v18l-6-4.2L6 21z"/>'),
     gift:     svg('<path d="M3 8h18v4H3z"/><path d="M5 12v9h14v-9"/><path d="M12 8v13"/><path d="M12 8c-4 0-4.6-4-2.8-4.7C11 2.7 12 4.5 12 8z"/><path d="M12 8c4 0 4.6-4 2.8-4.7C13 2.7 12 4.5 12 8z"/>'),
     download: svg('<path d="M12 3v12"/><path d="M6 11l6 6 6-6"/><path d="M4 21h16"/>'),
+    bulb:     svg('<path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-4 10.5c.8.7 1 1.5 1 2.5h6c0-1 .2-1.8 1-2.5A6 6 0 0 0 12 3z"/>'),
     close:    svg('<path d="M6 6l12 12M18 6 6 18"/>')
   };
 
@@ -114,6 +115,7 @@
         { href: '/groups.html',          icon: 'users',  title: 'Clubs & Crews', sub: 'Your groups, clubs, and Arena crews' },
         { href: '/leaderboard.html',     icon: 'trophy', title: 'Leaderboard',  sub: 'Top operators this week' },
         { href: '/decoders-crew.html',        icon: 'users',  title: 'Decoders Crew', sub: 'Meet your mentors' },
+        { href: '/suggestions.html',          icon: 'bulb',   title: 'Ideas',        sub: 'Suggest what we build next' },
         { href: '/partners.html',             icon: 'building', title: 'Partners',   sub: 'Your brand on Cameras Decoded' },
         { href: '/free.html',               icon: 'gift',   title: 'Free',         sub: 'Free drops, cards and downloads' },
         // Community cut for launch — returns as a post-launch web-app update.
