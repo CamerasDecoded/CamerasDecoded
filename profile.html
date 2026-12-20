@@ -821,16 +821,18 @@
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      border: 1px solid var(--green);
-      color: var(--green);
+      /* Harmonizes with the cover banner like the avatar ring, camera,
+         edit, and Pro mark; branded green when no banner is uploaded. */
+      border: 1px solid var(--avatar-ring);
+      color: var(--avatar-ring);
       background: rgba(12,14,12,.6);
-      transition: all 0.3s ease;
+      transition: background 0.3s ease, box-shadow 0.3s ease, border-color .6s ease, color .6s ease;
       white-space: nowrap;
     }
 
     .pp-cover-meta .btn:hover {
-      background: rgba(141,235,0,0.08);
-      box-shadow: 0 0 20px rgba(141,235,0,0.1);
+      background: rgba(var(--avatar-ring-rgb),0.08);
+      box-shadow: 0 0 20px rgba(var(--avatar-ring-rgb),0.1);
     }
 
     @media (max-width: 640px) {
@@ -3126,11 +3128,21 @@
       var emd = document.getElementById('emailDisplay');
       if (emd) emd.textContent = data.email || '—';
 
-      // Avatar
+      // Avatar. Same treatment the public view already has: serve a
+      // Cloudinary thumbnail (stored originals can be multi-MB, so the
+      // full-size load left an empty black circle), fall back to the
+      // icon if the image fails, and never recreate the img on snapshot
+      // re-renders — recreating it restarted the load and flashed the
+      // circle empty (seen right after a cover upload re-rendered).
       const avatarPreview = document.getElementById('avatarPreview');
       if (data.photoURL) {
-        avatarPreview.innerHTML = `<img src="${data.photoURL}" alt="Avatar" style="width:100%;height:100%;object-fit:cover;border-radius:50%;" />`;
+        if (avatarPreview.dataset.photoUrl !== data.photoURL) {
+          avatarPreview.dataset.photoUrl = data.photoURL;
+          var avThumb = data.photoURL.replace('/image/upload/', '/image/upload/w_256,h_256,c_fill,f_auto,q_auto/');
+          avatarPreview.innerHTML = `<img src="${avThumb}" alt="Avatar" style="width:100%;height:100%;object-fit:cover;border-radius:50%;" onerror="this.parentElement.innerHTML='<i class=&quot;fas fa-user&quot; style=&quot;font-size:32px;color:#555;&quot;></i>'" />`;
+        }
       } else {
+        delete avatarPreview.dataset.photoUrl;
         avatarPreview.innerHTML = '<i class="fas fa-user" style="font-size:32px;color:#555;"></i>';
       }
 
@@ -3445,7 +3457,9 @@
         ppClosePhotoSheet();
         if (!confirm('Remove your profile photo?')) return;
         await userDocRef.update({ photoURL: null });
-        document.getElementById('avatarPreview').innerHTML = '<i class="fas fa-user" style="font-size:32px;color:#555;"></i>';
+        var apRemove = document.getElementById('avatarPreview');
+        delete apRemove.dataset.photoUrl;
+        apRemove.innerHTML = '<i class="fas fa-user" style="font-size:32px;color:#555;"></i>';
         cdToast('Photo removed');
       });
       var photoClose = document.getElementById('ppPhotoClose');
@@ -3466,8 +3480,10 @@
           if (up && up.url) {
             const url = up.url;
             await userDocRef.update({ photoURL: url });
-            document.getElementById('avatarPreview').innerHTML =
-              `<img src="${url}" style="width:100%;height:100%;object-fit:cover;border-radius:50%;" />`;
+            var apUpload = document.getElementById('avatarPreview');
+            apUpload.dataset.photoUrl = url;
+            apUpload.innerHTML =
+              `<img src="${url.replace('/image/upload/', '/image/upload/w_256,h_256,c_fill,f_auto,q_auto/')}" style="width:100%;height:100%;object-fit:cover;border-radius:50%;" onerror="this.parentElement.innerHTML='<i class=&quot;fas fa-user&quot; style=&quot;font-size:32px;color:#555;&quot;></i>'" />`;
             statusEl.textContent = 'Done!';
           } else {
             throw new Error('Upload failed');
