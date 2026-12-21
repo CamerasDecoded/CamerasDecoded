@@ -141,8 +141,11 @@ input:focus{outline:2px solid #8deb00;border-color:transparent}
 .actions{display:flex;gap:10px;margin-top:16px;flex-wrap:wrap}
 .actions .sig{min-height:52px;padding:0 26px}
 .ghost{display:inline-flex;align-items:center;justify-content:center;min-height:52px;padding:0 22px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.16);color:#f4f7f0;font:inherit;font-size:12px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;cursor:pointer;text-decoration:none}
-.follow{position:fixed;left:14px;right:14px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:39;display:flex;gap:10px;padding:10px;border-radius:16px;background:rgba(8,11,8,.97);border:1px solid rgba(255,255,255,.14);backdrop-filter:blur(24px) saturate(170%);margin-top:0}
-.follow input{min-height:52px}
+.follow{position:fixed;left:14px;right:14px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:39;display:flex;gap:10px;padding:10px;border-radius:16px;background:linear-gradient(180deg,rgba(26,38,30,.94),rgba(9,13,11,.96));border:1px solid rgba(141,235,0,.15);box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 18px 44px rgba(0,0,0,.5);backdrop-filter:blur(26px) saturate(165%);-webkit-backdrop-filter:blur(26px) saturate(165%);margin-top:0}
+.follow input{min-height:52px;background:rgba(255,255,255,.05)}
+.savenote{font-size:12.5px;color:rgba(235,245,225,.5);line-height:1.55;margin-top:12px;max-width:640px}
+#savedBox{margin-bottom:26px}
+#savedBox:empty{display:none}
 .follow .sig{min-height:52px;padding:0 24px;flex:none}
 body.has-answer{padding-bottom:210px !important}
 @media(min-width:900px){
@@ -165,7 +168,7 @@ body.has-answer{padding-bottom:210px !important}
 <form id="askForm"><input id="q" type="text" placeholder="Ask a camera question..." autocomplete="off" aria-label="Ask a camera question"><button class="sig" type="submit">Ask</button></form>
 <div class="camline" id="camLine"></div>
 <div id="results"></div>
-<div class="try"><div class="lab">TRY ASKING</div><div id="chips"></div></div>
+<div class="try"><div id="savedBox"></div><div class="lab">TRY ASKING</div><div id="chips"></div></div>
 <div class="sheetwrap" id="camSheet" hidden>
 <div class="sheet" role="dialog" aria-label="Your cameras">
 <div class="handle"></div>
@@ -391,18 +394,49 @@ function fillTonight(){
   if(tonightCache){ apply(tonightCache); return; }
   try{ fetch("/tonight.json").then(function(r){return r.json();}).then(function(t){ tonightCache=t; apply(t); }).catch(function(){}); }catch(e){}
 }
+function savedAnswers(){
+  try{ var list=JSON.parse(localStorage.getItem("cd_saved_answers")||"[]"); return Array.isArray(list)?list:[]; }catch(e){ return []; }
+}
 function saveAnswer(btn){
+  /* Saved questions live on this device only (localStorage), signed in or
+     out. They do not sync to an account or other devices. */
   try{
-    var list=JSON.parse(localStorage.getItem("cd_saved_answers")||"[]");
+    var list=savedAnswers().filter(function(x){ return x && x.q && x.q!==lastQ; });
     list.unshift({q:lastQ, ts:Date.now()});
     localStorage.setItem("cd_saved_answers", JSON.stringify(list.slice(0,50)));
   }catch(e){}
-  if(btn) btn.textContent="Saved";
+  if(btn) btn.textContent="Saved on this device";
+  renderSaved();
+}
+function renderSaved(){
+  var box=document.getElementById("savedBox"); if(!box) return;
+  var list=savedAnswers().filter(function(x){ return x && x.q; }).slice(0,8);
+  box.innerHTML="";
+  if(!list.length) return;
+  var lab=document.createElement("div"); lab.className="lab"; lab.textContent="SAVED ON THIS DEVICE"; box.appendChild(lab);
+  list.forEach(function(x){
+    var b=document.createElement("button"); b.className="sug"; b.type="button";
+    var d=document.createElement("i"); var t=document.createElement("span");
+    t.style.marginLeft="0"; t.style.color="inherit"; t.style.fontWeight="600"; t.textContent=x.q;
+    var ch=document.createElement("span"); ch.textContent="\u203a";
+    b.appendChild(d); b.appendChild(t); b.appendChild(ch);
+    b.onclick=function(){ document.getElementById("q").value=x.q; render(x.q); window.scrollTo({top:0,behavior:"smooth"}); };
+    box.appendChild(b);
+  });
 }
 function followHtml(){
   return '<form class="follow" id="followForm"><input id="fq" type="text" placeholder="Ask a follow-up\u2026" autocomplete="off" aria-label="Ask a follow-up"><button class="sig" type="submit">Ask</button></form>';
 }
+function placeFollow(){
+  var f=document.getElementById("followForm"); if(!f) return;
+  if(window.innerWidth<900){ if(f.parentNode!==document.body) document.body.appendChild(f); }
+  else { var box=document.getElementById("results"); if(box && f.parentNode!==box) box.appendChild(f); }
+}
+window.addEventListener("resize", placeFollow);
 function wireAnswer(){
+  var old=document.querySelectorAll("body > .follow");
+  old.forEach(function(el){ if(el.id!=="followForm" || document.querySelectorAll("#followForm").length>1) el.remove(); });
+  placeFollow();
   var f=document.getElementById("followForm");
   if(f) f.addEventListener("submit",function(e){ e.preventDefault(); var v=document.getElementById("fq").value.trim(); if(!v) return; document.getElementById("q").value=v; render(v); window.scrollTo({top:0,behavior:"smooth"}); });
   fillTonight();
@@ -413,6 +447,7 @@ function setAnswerState(on){
   if(sub) sub.style.display=on?"none":"";
   if(form) form.style.display=on?"none":"";
   if(na) na.hidden=!on;
+  if(!on){ var f=document.getElementById("followForm"); if(f) f.remove(); }
 }
 function render(q){
   lastQ = q;
@@ -432,8 +467,8 @@ function render(q){
   var headline=card ? "Protect the shutter speed. Grain can be cleaned \u2014 motion blur cannot." : top.title;
   var lead=card ? '<p>Blurred feet and smeared faces are gone for good. Noise is not: a modern RAW file at ISO 6400 cleans up well, and a sharp grainy frame beats a clean blurry one every time.</p><p>So the order is fixed: <b>shutter first, aperture wide, ISO takes what is left.</b> If the frame is still too dark, raise the ISO cap before you touch the shutter.</p>' : "";
   var nextHtml=card
-    ? '<div class="next"><div class="label" style="margin-top:0">ONE NEXT STEP</div><p id="tonightLine">Tonight\u2019s Arena is open \u2014 shoot one frame after dark with these settings and enter before <b>7 PM CST</b>. Judged blind, winner 11 PM CST.</p><div class="actions"><a class="sig" href="/missions.html">Enter tonight</a><a class="ghost" href="'+esc(top.url)+'">Open source</a><button class="ghost" type="button" onclick="saveAnswer(this)">Save answer</button></div></div>'
-    : '<div class="next"><div class="label" style="margin-top:0">ONE NEXT STEP</div><p>'+(top.leadsTo?'Go deeper: <b>'+esc(top.leadsTo)+'</b>. ':'')+'Open the checked source below, then shoot it tonight \u2014 judged blind in the Arena, entries close <b>7 PM CST</b>.</p><div class="actions"><a class="sig" href="'+esc(top.url)+'">Open it</a><button class="ghost" type="button" onclick="saveAnswer(this)">Save answer</button></div></div>';
+    ? '<div class="next"><div class="label" style="margin-top:0">ONE NEXT STEP</div><p id="tonightLine">Tonight\u2019s Arena is open \u2014 shoot one frame after dark with these settings and enter before <b>7 PM CST</b>. Judged blind, winner 11 PM CST.</p><div class="actions"><a class="sig" href="/missions.html">Enter tonight</a><a class="ghost" href="'+esc(top.url)+'">Open source</a><button class="ghost" type="button" onclick="saveAnswer(this)">Save answer</button></div><p class="savenote">Saved questions stay on this device \u2014 no account needed, signed in or out. They do not sync to other devices.</p></div>'
+    : '<div class="next"><div class="label" style="margin-top:0">ONE NEXT STEP</div><p>'+(top.leadsTo?'Go deeper: <b>'+esc(top.leadsTo)+'</b>. ':'')+'Open the checked source below, then shoot it tonight \u2014 judged blind in the Arena, entries close <b>7 PM CST</b>.</p><div class="actions"><a class="sig" href="'+esc(top.url)+'">Open it</a><button class="ghost" type="button" onclick="saveAnswer(this)">Save answer</button></div><p class="savenote">Saved questions stay on this device \u2014 no account needed, signed in or out. They do not sync to other devices.</p></div>';
   var out=heroHtml(q, top)+(card?settingsHtml(eff, effLabel):"")+forLineHtml(named, eff, effLabel, usedModel)+'<div class="grid"><section class="answer rise"><div class="ahead"><img src="/cynetis-avatar.png" alt=""><b>CYNETIS-7</b><span>'+esc(status)+'</span></div><h2>'+esc(headline)+'</h2>'+lead+(card?"":'<p>'+esc(top.shortAnswer)+'</p>')+'<div id="aiSlot"></div>'+(card?tradeoffHtml()+stepsHtml(effLabel):"")+'<div class="meta">'+metaAccess(top.access)+'<span>'+esc(TYPEK[top.type]||"")+'</span></div>'+nextHtml+(top.source?'<p class="src">Source: '+esc(top.source)+'</p>':"")+'</section>';
   var learn=rest.filter(function(h){return ["lesson","protocol","manual","manual-chapter"].indexOf(h.item.type)>=0;});
   var read=rest.filter(function(h){return h.item.type==="article";});
@@ -455,6 +490,7 @@ document.getElementById("askForm").addEventListener("submit",function(e){e.preve
 document.getElementById("newAsk").addEventListener("click",function(){ setAnswerState(false); document.getElementById("results").innerHTML=""; lastQ=""; var q=document.getElementById("q"); q.value=""; window.scrollTo({top:0,behavior:"smooth"}); q.focus(); });
 loadCameras();
 renderCamLine();
+renderSaved();
 document.getElementById("camList").addEventListener("click",function(e){
   var b=e.target.closest("button[data-act]"); if(!b) return;
   var i=parseInt(b.getAttribute("data-i"),10); var c=camState.list[i]; if(!c) return;
