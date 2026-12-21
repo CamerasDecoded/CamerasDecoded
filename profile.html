@@ -1841,10 +1841,13 @@
     /* View-as-public preview bar: only on your own profile seen as a
        visitor (profile.html?u=<own-uid>&as=public). */
     #ppPreviewBar {
-      font-family:var(--mono); font-size:11px; letter-spacing:.5px;
+      font-family:var(--mono); font-size:10.5px; letter-spacing:.5px;
       color:var(--green); background:rgba(141,235,0,.07);
       border:1px solid rgba(141,235,0,.25); border-radius:10px;
-      padding:10px 12px; margin:0 0 16px; text-align:center;
+      /* margin-top keeps the bar clear of the floating header even when
+         the title row above it is not painting; it must never tuck
+         under the header (owner screenshot, 2026-12-21). */
+      padding:8px 12px; margin:14px 0 14px; text-align:center;
     }
     #ppPreviewBar a { color:#fff; }
     /* Pinned photos: the first three portfolio shots, above the grid. */
@@ -1954,7 +1957,7 @@
     <!-- ===== PUBLIC PROFILE VIEW (?u=) ===== -->
     <div id="publicProfileView">
       <!-- Shown only when viewing your own profile as a visitor. -->
-      <div id="ppPreviewBar" style="display:none;">You&rsquo;re seeing your profile as visitors see it. <a href="profile.html">Back to my profile</a></div>
+      <div id="ppPreviewBar" style="display:none;">Visitor preview &mdash; your public profile. <a href="profile.html">Back to my profile</a></div>
       <!-- Cover banner: the operator's cover photo, or the CD brand background. -->
       <div class="pp-hero-wrap">
       <div class="pp-cover" id="ppCover"></div>
@@ -4025,6 +4028,10 @@ var _pfProCache = null;
       // above both.
       var wrap = cover && cover.parentElement;
       if (meta && wrap && meta.parentElement !== wrap) wrap.appendChild(meta);
+      /* No duplicate Share: the public action row already carries a
+         Share button, so the cover share icon is own-view only. */
+      var coverShare = document.getElementById('shareProfileBtn');
+      if (coverShare) coverShare.style.display = coverId === 'ownCover' ? '' : 'none';
       // PRO goes in before the 200 so the row reads name -> PRO -> 200.
       var pTag = document.getElementById('proTag');
       var row = document.getElementById(nameRowId);
@@ -6954,13 +6961,23 @@ var _pfProCache = null;
         followBtn.textContent = 'Follow';
         likeLabel.textContent = 'Flash';
       } else {
-        // Own profile via ?u= — hide follow/like/challenge, keep share.
-        followBtn.style.display = 'none';
-        likeBtn.style.display = 'none';
-        if (challengeBtn) challengeBtn.style.display = 'none';
-        // View-as-public preview: say so, with a way back.
+        /* Own profile via ?u=&as=public — the preview must match the
+           real visitor view, so Follow / Flash / Challenge stay visible
+           (owner, 2026-12-21). Their handlers are preview-guarded
+           below: a tap explains instead of acting on yourself. */
+        followBtn.style.display = '';
+        likeBtn.style.display = '';
+        if (challengeBtn) challengeBtn.style.display = '';
+        followBtn.textContent = 'Follow';
+        likeLabel.textContent = 'Flash';
         var previewBar = document.getElementById('ppPreviewBar');
         if (previewBar) previewBar.style.display = 'block';
+      }
+      var isOwnPreview = !!(viewerUid && viewerUid === info.uid);
+      function previewGuard(action) {
+        if (!isOwnPreview) return false;
+        if (window.CDSocial) window.CDSocial.toast('Visitor preview \u2014 visitors ' + action + ' you from here');
+        return true;
       }
 
       /* Double-tap guard: the follow write is read-then-write, so two fast
@@ -6968,6 +6985,7 @@ var _pfProCache = null;
          counts. The flag blocks re-entry; disabled dims the button. */
       var followBusy = false;
       followBtn.onclick = function () {
+        if (previewGuard('follow')) return;
         if (followBusy) return;
         if (needAuth('Sign in to follow operators') || !window.CDSocial) return;
         followBusy = true;
@@ -7004,6 +7022,7 @@ var _pfProCache = null;
         likeBolt.classList.add('pp-bolt-burst');
       }
       likeBtn.onclick = function () {
+        if (previewGuard('flash')) return;
         if (likeBusy) return;
         if (needAuth('Sign in to flash operators') || !window.CDSocial) return;
         likeBusy = true;
@@ -7023,6 +7042,7 @@ var _pfProCache = null;
 
       if (challengeBtn) {
         challengeBtn.onclick = function () {
+          if (previewGuard('challenge')) return;
           if (needAuth('Sign in to challenge operators')) return;
           /* Arrived from a group room: the manual tap keeps the
              group stamp the deep link carried. */
