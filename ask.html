@@ -146,6 +146,12 @@ input:focus{outline:2px solid #8deb00;border-color:transparent}
 .savenote{font-size:12.5px;color:rgba(235,245,225,.5);line-height:1.55;margin-top:12px;max-width:640px}
 #savedBox{margin-bottom:26px}
 #savedBox:empty{display:none}
+.savedrow{display:flex;align-items:stretch;border-top:1px solid rgba(255,255,255,.09)}
+.savedrow:last-child{border-bottom:1px solid rgba(255,255,255,.09)}
+.savedrow .sug{flex:1;min-width:0;border-top:none;padding-right:8px}
+.savedrow .sug span{overflow-wrap:anywhere}
+.unsave{flex:none;background:none;border:none;color:rgba(235,245,225,.55);font:inherit;font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;cursor:pointer;padding:0 2px 0 14px}
+.unsave:hover,.unsave:focus-visible{color:#f4f7f0}
 .follow .sig{min-height:52px;padding:0 24px;flex:none}
 body.has-answer{padding-bottom:210px !important}
 @media(min-width:900px){
@@ -339,8 +345,76 @@ function forLineHtml(named, eff, effLabel, usedModel){
    where CD has a checked starting point to show; other answers get
    the same layout without invented settings. Lens/focal length,
    focus mode, and the low-light limit are part of the card. */
-function heroHtml(q, top){
-  if(top && top.img) return `<div class="hero rise"><img src="${esc(top.img)}" alt="" onerror="this.parentNode.className='qband rise';this.remove()"><div class="qbar"><i></i><p>${esc(q)}</p></div></div>`;
+function imgScore(item, qTokens, qNorm){
+  /* How well an item's image matches the question's keywords. Title and
+     topic matches count most; a generic camera-body shot or a text card
+     is penalized unless the question is actually about that camera. */
+  var score=0, seen={};
+  var GENERIC={photo:1,photos:1,photography:1,photographer:1,camera:1,setting:1,settings:1,best:1,shoot:1,shooting:1,picture:1,image:1};
+  function stem(w){ if(w.length>3) w=w.replace(/s$/,""); if(w.length>6) w=w.replace(/ing$/,""); return w; }
+  var titleT=AskCDSearch.tokens(item.title||"").map(stem);
+  qTokens.forEach(function(w0){
+    var w=stem(w0);
+    if(seen[w]||GENERIC[w0]||GENERIC[w]) return; seen[w]=1;
+    if(w==="soft" && qNorm.indexOf("soft")<0) return;
+    if(titleT.indexOf(w)>=0) score+=3;
+    (item.topics||[]).forEach(function(t){
+      var tn=AskCDSearch.norm(t);
+      if(stem(tn)===w) score+=5;
+      else if(tn.split(" ").map(stem).indexOf(w)>=0) score+=3;
+    });
+  });
+  (item.topics||[]).forEach(function(t){
+    var tn=AskCDSearch.norm(t);
+    if(tn.length>3 && qNorm.indexOf(tn)>=0) score+=4;
+  });
+  var img=item.img||"";
+  if(img.indexOf("/media/camera-select/")===0){
+    var camT=AskCDSearch.tokens((item.brand||"")+" "+(item.model||""));
+    var camHit=camT.some(function(w){ return qTokens.indexOf(w)>=0; });
+    if(!camHit) score-=8;
+  }
+  if(img.indexOf("protocol-cards")>=0) score-=10;
+  return score;
+}
+var ABSTRACT_IMG={"/blog-images/one-light-book-light-portrait-studio.jpg":1,"/blog-images/beauty-dish-vs-softbox.jpg":1,"/blog-images/rim-light-fill.jpg":1,"/blog-images/godox-im10-25-dollar-flash.jpg":1};
+function pickHeroImg(q, hits){
+  var qTokens=AskCDSearch.tokens(q), qNorm=AskCDSearch.norm(q);
+  var best=null, bestScore=2.5; /* below this, no image beats a wrong image */
+  (hits||[]).forEach(function(h, idx){
+    if(!h.item.img) return;
+    if(h.item.img.indexOf("protocol-cards")>=0) return; /* text cards collide with the question bar */
+    if(ABSTRACT_IMG[h.item.img]) return; /* abstract art, not a photographic frame */
+    var base=imgScore(h.item, qTokens, qNorm);
+    var sc=base>0 ? base+(10-idx)*0.3 : base;
+    if(sc>bestScore){ bestScore=sc; best=h.item.img; }
+  });
+  /* Also scan the library for a photographic image whose title/topics
+     match the keywords better than any hit carried (small handicap so
+     the answer's own frame wins ties). */
+  INDEX.forEach(function(item){
+    if(!item.img) return;
+    if(item.img.indexOf("/media/camera-select/")===0) return;
+    if(item.img.indexOf("protocol-cards")>=0) return;
+    if(ABSTRACT_IMG[item.img]) return;
+    var sc=imgScore(item, qTokens, qNorm)-1.5;
+    if(sc>bestScore){ bestScore=sc; best=item.img; }
+  });
+  if(qTokens.indexOf("portrait")>=0 || qTokens.indexOf("portraits")>=0){
+    if(qTokens.indexOf("light")>=0 || qTokens.indexOf("lighting")>=0)
+      return "/blog-images/photoshop-relight.jpg"; /* photographic portrait, lit */
+  }
+  if(!best){
+    /* Subjects the index only illustrates with protocol text cards get a
+       photographic frame by keyword instead. */
+    var KEYWORD_IMG={wedding:"/blog-images/fake-sunset-gray-wedding-day.jpg",weddings:"/blog-images/fake-sunset-gray-wedding-day.jpg",bride:"/blog-images/fake-sunset-gray-wedding-day.jpg"};
+    for(var i=0;i<qTokens.length;i++){ if(KEYWORD_IMG[qTokens[i]]){ best=KEYWORD_IMG[qTokens[i]]; break; } }
+  }
+  return best;
+}
+function heroHtml(q, top, hits){
+  var img=pickHeroImg(q, hits) || (top && top.img && imgScore(top, AskCDSearch.tokens(q), AskCDSearch.norm(q))>2 ? top.img : null);
+  if(img) return `<div class="hero rise"><img src="${esc(img)}" alt="" onerror="this.parentNode.className='qband rise';this.remove()"><div class="qbar"><i></i><p>${esc(q)}</p></div></div>`;
   return '<div class="qband rise"><i></i><p>'+esc(q)+'</p></div>';
 }
 function isLowLightMotion(q, top){
@@ -397,16 +471,33 @@ function fillTonight(){
 function savedAnswers(){
   try{ var list=JSON.parse(localStorage.getItem("cd_saved_answers")||"[]"); return Array.isArray(list)?list:[]; }catch(e){ return []; }
 }
+function isSaved(q){
+  return savedAnswers().some(function(x){ return x && x.q===q; });
+}
+function syncSaveBtn(){
+  var btns=document.querySelectorAll(".savebtn");
+  for(var i=0;i<btns.length;i++) btns[i].textContent=isSaved(lastQ)?"Unsave":"Save answer";
+}
+function unsaveAnswer(q){
+  try{
+    var list=savedAnswers().filter(function(x){ return x && x.q && x.q!==q; });
+    localStorage.setItem("cd_saved_answers", JSON.stringify(list));
+  }catch(e){}
+  renderSaved();
+  syncSaveBtn();
+}
 function saveAnswer(btn){
   /* Saved questions live on this device only (localStorage), signed in or
-     out. They do not sync to an account or other devices. */
+     out. They do not sync to an account or other devices. The button
+     toggles: Save answer <-> Unsave. */
+  if(isSaved(lastQ)){ unsaveAnswer(lastQ); return; }
   try{
     var list=savedAnswers().filter(function(x){ return x && x.q && x.q!==lastQ; });
     list.unshift({q:lastQ, ts:Date.now()});
     localStorage.setItem("cd_saved_answers", JSON.stringify(list.slice(0,50)));
   }catch(e){}
-  if(btn) btn.textContent="Saved on this device";
   renderSaved();
+  syncSaveBtn();
 }
 function renderSaved(){
   var box=document.getElementById("savedBox"); if(!box) return;
@@ -415,13 +506,18 @@ function renderSaved(){
   if(!list.length) return;
   var lab=document.createElement("div"); lab.className="lab"; lab.textContent="SAVED ON THIS DEVICE"; box.appendChild(lab);
   list.forEach(function(x){
+    var rowEl=document.createElement("div"); rowEl.className="savedrow";
     var b=document.createElement("button"); b.className="sug"; b.type="button";
     var d=document.createElement("i"); var t=document.createElement("span");
     t.style.marginLeft="0"; t.style.color="inherit"; t.style.fontWeight="600"; t.textContent=x.q;
     var ch=document.createElement("span"); ch.textContent="\u203a";
     b.appendChild(d); b.appendChild(t); b.appendChild(ch);
     b.onclick=function(){ document.getElementById("q").value=x.q; render(x.q); window.scrollTo({top:0,behavior:"smooth"}); };
-    box.appendChild(b);
+    var u=document.createElement("button"); u.className="unsave"; u.type="button";
+    u.textContent="Unsave"; u.setAttribute("aria-label","Unsave: "+x.q);
+    u.onclick=function(){ unsaveAnswer(x.q); };
+    rowEl.appendChild(b); rowEl.appendChild(u);
+    box.appendChild(rowEl);
   });
 }
 function followHtml(){
@@ -467,9 +563,9 @@ function render(q){
   var headline=card ? "Protect the shutter speed. Grain can be cleaned \u2014 motion blur cannot." : top.title;
   var lead=card ? '<p>Blurred feet and smeared faces are gone for good. Noise is not: a modern RAW file at ISO 6400 cleans up well, and a sharp grainy frame beats a clean blurry one every time.</p><p>So the order is fixed: <b>shutter first, aperture wide, ISO takes what is left.</b> If the frame is still too dark, raise the ISO cap before you touch the shutter.</p>' : "";
   var nextHtml=card
-    ? '<div class="next"><div class="label" style="margin-top:0">ONE NEXT STEP</div><p id="tonightLine">Tonight\u2019s Arena is open \u2014 shoot one frame after dark with these settings and enter before <b>7 PM CST</b>. Judged blind, winner 11 PM CST.</p><div class="actions"><a class="sig" href="/missions.html">Enter tonight</a><a class="ghost" href="'+esc(top.url)+'">Open source</a><button class="ghost" type="button" onclick="saveAnswer(this)">Save answer</button></div><p class="savenote">Saved questions stay on this device \u2014 no account needed, signed in or out. They do not sync to other devices.</p></div>'
-    : '<div class="next"><div class="label" style="margin-top:0">ONE NEXT STEP</div><p>'+(top.leadsTo?'Go deeper: <b>'+esc(top.leadsTo)+'</b>. ':'')+'Open the checked source below, then shoot it tonight \u2014 judged blind in the Arena, entries close <b>7 PM CST</b>.</p><div class="actions"><a class="sig" href="'+esc(top.url)+'">Open it</a><button class="ghost" type="button" onclick="saveAnswer(this)">Save answer</button></div><p class="savenote">Saved questions stay on this device \u2014 no account needed, signed in or out. They do not sync to other devices.</p></div>';
-  var out=heroHtml(q, top)+(card?settingsHtml(eff, effLabel):"")+forLineHtml(named, eff, effLabel, usedModel)+'<div class="grid"><section class="answer rise"><div class="ahead"><img src="/cynetis-avatar.png" alt=""><b>CYNETIS-7</b><span>'+esc(status)+'</span></div><h2>'+esc(headline)+'</h2>'+lead+(card?"":'<p>'+esc(top.shortAnswer)+'</p>')+'<div id="aiSlot"></div>'+(card?tradeoffHtml()+stepsHtml(effLabel):"")+'<div class="meta">'+metaAccess(top.access)+'<span>'+esc(TYPEK[top.type]||"")+'</span></div>'+nextHtml+(top.source?'<p class="src">Source: '+esc(top.source)+'</p>':"")+'</section>';
+    ? '<div class="next"><div class="label" style="margin-top:0">ONE NEXT STEP</div><p id="tonightLine">Tonight\u2019s Arena is open \u2014 shoot one frame after dark with these settings and enter before <b>7 PM CST</b>. Judged blind, winner 11 PM CST.</p><div class="actions"><a class="sig" href="/missions.html">Enter tonight</a><a class="ghost" href="'+esc(top.url)+'">Open source</a><button class="ghost savebtn" type="button" onclick="saveAnswer(this)">'+(isSaved(q)?"Unsave":"Save answer")+'</button></div><p class="savenote">Saved questions stay on this device \u2014 no account needed, signed in or out. They do not sync to other devices.</p></div>'
+    : '<div class="next"><div class="label" style="margin-top:0">ONE NEXT STEP</div><p>'+(top.leadsTo?'Go deeper: <b>'+esc(top.leadsTo)+'</b>. ':'')+'Open the checked source below, then shoot it tonight \u2014 judged blind in the Arena, entries close <b>7 PM CST</b>.</p><div class="actions"><a class="sig" href="'+esc(top.url)+'">Open it</a><button class="ghost savebtn" type="button" onclick="saveAnswer(this)">'+(isSaved(q)?"Unsave":"Save answer")+'</button></div><p class="savenote">Saved questions stay on this device \u2014 no account needed, signed in or out. They do not sync to other devices.</p></div>';
+  var out=heroHtml(q, top, r.hits)+(card?settingsHtml(eff, effLabel):"")+forLineHtml(named, eff, effLabel, usedModel)+'<div class="grid"><section class="answer rise"><div class="ahead"><img src="/cynetis-avatar.png" alt=""><b>CYNETIS-7</b><span>'+esc(status)+'</span></div><h2>'+esc(headline)+'</h2>'+lead+(card?"":'<p>'+esc(top.shortAnswer)+'</p>')+'<div id="aiSlot"></div>'+(card?tradeoffHtml()+stepsHtml(effLabel):"")+'<div class="meta">'+metaAccess(top.access)+'<span>'+esc(TYPEK[top.type]||"")+'</span></div>'+nextHtml+(top.source?'<p class="src">Source: '+esc(top.source)+'</p>':"")+'</section>';
   var learn=rest.filter(function(h){return ["lesson","protocol","manual","manual-chapter"].indexOf(h.item.type)>=0;});
   var read=rest.filter(function(h){return h.item.type==="article";});
   var shop=rest.filter(function(h){return ["product","tool"].indexOf(h.item.type)>=0;});
