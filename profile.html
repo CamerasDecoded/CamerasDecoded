@@ -1077,6 +1077,33 @@
       cursor: pointer;
     }
     .biz-ghost-btn:hover { border-color: var(--green); color: var(--green); }
+    /* Categories picker: grouped shelves — four labeled rows of
+       sideways-scrolling rectangular chips (not pills), selected
+       pinned on top in green glass. contain:inline-size keeps a
+       shelf's scroll width from widening the page. */
+    .biz-cat-pinned { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    .biz-cat-pinned-empty { font-size: 13px; color: var(--text-muted); }
+    .biz-cat-shelf-label {
+      font-family: var(--mono); font-size: 11px; letter-spacing: 2px;
+      text-transform: uppercase; color: var(--text-muted); margin: 14px 0 0;
+    }
+    .biz-cat-shelf {
+      display: flex; gap: 8px; margin-top: 8px; padding-bottom: 4px;
+      overflow-x: auto; contain: inline-size; scrollbar-width: none;
+      -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain;
+    }
+    .biz-cat-shelf::-webkit-scrollbar { display: none; }
+    .biz-cat-chip {
+      flex: 0 0 auto; white-space: nowrap;
+      padding: 10px 14px; border-radius: 10px; cursor: pointer;
+      background: rgba(255,255,255,0.03); border: 1px solid var(--border-dim);
+      color: var(--text-muted); font-family: 'Montserrat', sans-serif;
+      font-size: 14px; font-weight: 600;
+    }
+    .biz-cat-chip[aria-pressed="true"] {
+      background: rgba(141,235,0,0.12); border-color: var(--green); color: #fff;
+    }
+    .biz-cat-chip:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
 
     /* Sessions packages (own editor + public display). Divider rows in
        the booking card's language; the public Book button is the branded
@@ -5193,7 +5220,8 @@ var _pfProCache = null;
     function ppLocDisplay(loc) {
       if (!loc) return '';
       if (typeof loc === 'string') return loc;
-      return loc.display || loc.city || '';
+      if (loc.display) return loc.display;
+      return [loc.city, loc.region].filter(Boolean).join(', ');
     }
     /* Parse the location field out of a Firestore REST document: legacy
        profiles carry a stringValue, picked cities a mapValue. Numbers
@@ -5202,7 +5230,7 @@ var _pfProCache = null;
       if (!v) return '';
       if (v.stringValue) return v.stringValue;
       var m = (v.mapValue || {}).fields || {};
-      if (!m.display) return '';
+      if (!m.display && !m.city) return '';
       function ms(k) { return (m[k] && m[k].stringValue) || ''; }
       function mn(k) {
         var n = m[k];
@@ -5212,7 +5240,7 @@ var _pfProCache = null;
         return 0;
       }
       return {
-        display: ms('display'), city: ms('city'),
+        display: ms('display'), city: ms('city'), region: ms('region'),
         regionSlug: ms('regionSlug'), citySlug: ms('citySlug'),
         countryCode: ms('countryCode'), geohash: ms('geohash'),
         lat: mn('lat'), lng: mn('lng'), geoId: mn('geoId')
@@ -5230,7 +5258,22 @@ var _pfProCache = null;
     var sessEditing = null;    // package index | 'new' | null
     var sessFormImage = '';    // background image URL in the open form (unsaved until Save)
     var SESS_MAX = 6;
+    /* Grouped shelves: four labeled rows, each scrolling sideways,
+       so the list can grow without turning into one long wall. */
+    var BIZ_CAT_SHELVES = [
+      { label: 'People', cats: ['Portraits', 'Weddings', 'Events', 'Family',
+        'Newborn', 'Fashion', 'Beauty', 'Sports'] },
+      { label: 'Places', cats: ['Street', 'Landscape', 'Wildlife',
+        'Real Estate', 'Architecture', 'Automotive'] },
+      { label: 'Business', cats: ['Product', 'Food', 'Editorial', 'Studio',
+        'Commercial', 'Corporate', 'E-comm'] },
+      { label: 'Motion', cats: ['Video', 'Content', 'Vlogging', 'Streaming',
+        'Documentaries'] }
+    ];
+    var BIZ_CAT_MAX = 4;
+    var bizCatSelected = null; // working copy while the picker is open
     var bizFields = [
+      { kind: 'categories', label: 'What you shoot' },
       { kind: 'location', label: 'Location', placeholder: 'Start typing your city \u2014 e.g. Chicago, IL', autocomplete: 'off' },
       { kind: 'instagram', label: 'Instagram', placeholder: '@handle or link' },
       { kind: 'website', label: 'Website', placeholder: 'https://yoursite.com', url: true },
@@ -5248,14 +5291,32 @@ var _pfProCache = null;
     function bizRowHtml(f) {
       var v = bizLoaded ? (bizLoaded[f.kind] || '') : '';
       if (f.kind === 'location') v = ppLocDisplay(v);
+      if (f.kind === 'categories') v = Array.isArray(v) ? v.join(' \u00b7 ') : '';
       var unknown = bizLoaded === null;
       var html = '<div class="biz-row" data-kind="' + f.kind + '">';
       html += '<div class="biz-row-head"><span class="biz-row-label">' + f.label + '</span>';
-      if (bizEditing !== f.kind) {
+      if (bizEditing !== f.kind && !(unknown && f.kind === 'categories')) {
         html += '<button type="button" class="biz-row-btn" data-act="edit">' + (v ? 'Edit' : (unknown ? 'Edit' : 'Add')) + '</button>';
       }
       html += '</div>';
-      if (bizEditing === f.kind) {
+      if (bizEditing === f.kind && f.kind === 'categories') {
+        var sel = bizCatSelected || [];
+        html += '<p class="biz-row-note">Pick up to ' + BIZ_CAT_MAX + ' (' + sel.length + '/' + BIZ_CAT_MAX + ' picked). These show under your name on your profile.</p>';
+        /* Selected pinned on top; tapping one there removes it. */
+        html += '<div class="biz-cat-pinned" role="group" aria-label="Selected categories">';
+        html += sel.length ? sel.map(function (c) {
+          return '<button type="button" class="biz-cat-chip" data-cat="' + ppEsc(c) + '" aria-pressed="true">' + ppEsc(c) + '</button>';
+        }).join('') : '<span class="biz-cat-pinned-empty">Nothing picked yet — choose from the shelves below.</span>';
+        html += '</div>';
+        html += BIZ_CAT_SHELVES.map(function (shelf) {
+          return '<p class="biz-cat-shelf-label">' + ppEsc(shelf.label) + '</p>' +
+            '<div class="biz-cat-shelf" role="group" aria-label="' + ppEsc(shelf.label) + ' categories">' +
+            shelf.cats.map(function (c) {
+              return '<button type="button" class="biz-cat-chip" data-cat="' + ppEsc(c) + '" aria-pressed="' + (sel.indexOf(c) !== -1) + '">' + ppEsc(c) + '</button>';
+            }).join('') + '</div>';
+        }).join('');
+        html += '<div class="biz-row-actions"><button type="button" class="btn-save" data-act="save">Save</button><button type="button" class="biz-ghost-btn" data-act="cancel">Cancel</button></div>';
+      } else if (bizEditing === f.kind) {
         /* type=text on purpose: type=url drops a scheme-less address on
            Safari before ppNormUrl can add https://. inputmode=url keeps
            the URL keyboard. */
@@ -5486,7 +5547,29 @@ var _pfProCache = null;
         });
       }
     }
+    function bizSaveCategories(btn) {
+      if (!currentUser || !db || !bizLoaded) return;
+      var value = (bizCatSelected || []).slice(0, BIZ_CAT_MAX);
+      var prev = bizLoaded.categories || [];
+      if (value.join('|') === prev.join('|')) { bizEditing = null; bizCatSelected = null; bizRenderRows(); return; }
+      if (btn) btn.disabled = true;
+      db.collection('publicProfiles').doc(currentUser.uid).set({
+        categories: value,
+        bizInfoUpdatedAt: firebase.firestore.FieldValue.serverTimestamp()
+      }, { merge: true }).then(function () {
+        if (btn) btn.disabled = false;
+        bizLoaded.categories = value;
+        bizEditing = null; bizCatSelected = null;
+        bizRenderRows();
+        ppRenderOwnHeaderMeta();
+        cdToast('What you shoot saved');
+      }).catch(function () {
+        if (btn) btn.disabled = false;
+        cdToast('Your categories could not be saved. Check your connection and try again.', 'error');
+      });
+    }
     function bizSaveField(kind, btn) {
+      if (kind === 'categories') { bizSaveCategories(btn); return; }
       if (!currentUser || !db) return;
       var rows = document.getElementById('bizRows');
       var input = rows ? rows.querySelector('[data-input="' + kind + '"]') : null;
@@ -5565,6 +5648,23 @@ var _pfProCache = null;
     function setupBookingCard() {
       var rows = document.getElementById('bizRows');
       if (rows) rows.addEventListener('click', function (e) {
+        var chip = e.target.closest('[data-cat]');
+        if (chip) {
+          var c = chip.getAttribute('data-cat');
+          bizCatSelected = bizCatSelected || [];
+          var i = bizCatSelected.indexOf(c);
+          if (i !== -1) bizCatSelected.splice(i, 1);
+          else if (bizCatSelected.length >= BIZ_CAT_MAX) { cdToast('Pick up to ' + BIZ_CAT_MAX + ' \u2014 remove one first.', 'error'); return; }
+          else bizCatSelected.push(c);
+          /* Re-render so the pinned row and count stay true; keep each
+             shelf where the finger left it. */
+          var shelfScroll = Array.prototype.map.call(
+            rows.querySelectorAll('.biz-cat-shelf'), function (s) { return s.scrollLeft; });
+          bizRenderRows();
+          Array.prototype.forEach.call(
+            rows.querySelectorAll('.biz-cat-shelf'), function (s, n) { s.scrollLeft = shelfScroll[n] || 0; });
+          return;
+        }
         var btn = e.target.closest('[data-act]');
         if (!btn) return;
         var row = btn.closest('.biz-row');
@@ -5572,11 +5672,13 @@ var _pfProCache = null;
         if (!kind) return;
         if (btn.getAttribute('data-act') === 'edit') {
           bizEditing = kind;
+          if (kind === 'categories') bizCatSelected = ((bizLoaded && bizLoaded.categories) || []).slice();
           bizRenderRows();
         } else if (btn.getAttribute('data-act') === 'save') {
           bizSaveField(kind, btn);
         } else if (btn.getAttribute('data-act') === 'cancel') {
           bizEditing = null;
+          bizCatSelected = null;
           bizRenderRows();
         }
       });
