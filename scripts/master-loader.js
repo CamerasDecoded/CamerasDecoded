@@ -228,7 +228,7 @@
     const files = [
       '/styles/design-system.css?v=20261208b',
       '/styles/components.css',
-      '/header.css?v=20261204a'
+      '/header.css?v=20261221b'
     ];
     files.forEach(href => {
       if (document.querySelector(`link[href="${href}"]`)) return;
@@ -298,9 +298,9 @@
       </div>
       <div class="announce-popover" id="headerAnnouncePanel" role="dialog" aria-labelledby="headerAnnounceTitle" hidden>
         <div class="announce-head">
-          <h2 id="headerAnnounceTitle">Announcements</h2>
+          <h2 id="headerAnnounceTitle"><img class="announce-title-art" src="/custom-site-titles/announcements.png?v=20261221a" alt="Announcements" onerror="this.style.display='none';document.getElementById('headerAnnounceTitleFb').hidden=false"><span id="headerAnnounceTitleFb" hidden>Announcements</span></h2>
           <button class="announce-close" id="headerAnnounceClose" type="button" aria-label="Dismiss announcements">
-            <i class="fas fa-xmark" aria-hidden="true"></i>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
           </button>
         </div>
         <div class="announce-body" id="headerAnnounceBody">
