@@ -1488,12 +1488,11 @@
           // real Stripe payment — never by this simulation.
           return Promise.resolve();
         }).then(() => {
-          // If referredBy exists, award commission to referrer
-          if (referredBy) {
-            return awardCommission(referredBy, total, userId);
-          } else {
-            return Promise.resolve();
-          }
+          // Commissions are server-written only (instructor commission
+          // ledger job: 40% of a first weekly/monthly payment,
+          // 25% of a first annual payment).
+          // No client code may create or alter a commission amount.
+          return Promise.resolve();
         });
       }).then(() => {
         // Clear cart
@@ -1509,59 +1508,6 @@
       }).catch(err => {
         console.error('Checkout error:', err);
         alert('Error processing purchase: ' + err.message);
-      });
-    }
-
-    // ----- Award commission to referrer -----
-    function awardCommission(referralCode, purchaseTotal, buyerUid) {
-      const db = firebase.firestore();
-      // Look up the referrer's UID from referralCodes collection
-      return db.collection('referralCodes').doc(referralCode).get().then(doc => {
-        if (!doc.exists) {
-          console.warn('Referral code not found:', referralCode);
-          return;
-        }
-        const referrerUid = doc.data().uid;
-        if (!referrerUid) return;
-
-        // Get referrer's role and tier to determine commission rate
-        return db.collection('users').doc(referrerUid).get().then(refDoc => {
-          if (!refDoc.exists) return;
-          const refData = refDoc.data();
-          const role = refData.role || 'Operator';
-          let rate = 0;
-          if (role === 'Operator') {
-            const tier = refData.ambassadorTier || 'signal';
-            if (tier === 'signal') rate = 0.30;
-            else if (tier === 'operator') rate = 0.40;
-            else if (tier === 'transmission_elite') rate = 0.50;
-          } else if (role === 'Partner' || role === 'Instructor') {
-            rate = 0.20;
-          }
-          if (rate === 0) return;
-
-          const commissionAmount = purchaseTotal * rate;
-          // Create commission document in referrer's subcollection
-          const commissionRef = db.collection('users').doc(referrerUid).collection('commissions').doc();
-          return commissionRef.set({
-            productName: 'Multiple items (purchase)',
-            amount: commissionAmount,
-            status: 'pending',
-            createdAt: firebase.firestore.FieldValue.serverTimestamp(),
-            purchaseId: 'purchase_' + Date.now(),
-            purchaseAmount: purchaseTotal,
-            rate: rate,
-            tier: refData.ambassadorTier || 'signal',
-            buyerUid: buyerUid
-          }).then(() => {
-            // Increment totalCommissionEarned on referrer
-            return db.collection('users').doc(referrerUid).update({
-              totalCommissionEarned: firebase.firestore.FieldValue.increment(commissionAmount)
-            });
-          });
-        });
-      }).catch(err => {
-        console.error('Commission award error:', err);
       });
     }
 

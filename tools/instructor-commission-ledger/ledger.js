@@ -2,7 +2,9 @@
  * (.github/workflows/instructor-commission-ledger.yml).
  *
  * The nightly job that makes instructor commission REAL. The plan
- * (§3, §11.5) decided: 40% of the FIRST Pro payment only, recorded
+ * (§3, §11.5) decided: 40% of the FIRST weekly/monthly Pro
+ * payment, 25% of the FIRST annual payment (annual revised
+ * Dec 22, 2026), recorded
  * at the admin/server tier-flip step, with a nightly reconciliation
  * job as backstop. This job IS that recording + reconciliation:
  *
@@ -13,7 +15,7 @@
  *      exists, the student was enrolled at or before the
  *      conversion, and no commission exists yet for that buyer,
  *      create users/{instructorUid}/commissions/pro_{buyerUid}
- *      (amount = 40% of the verified first Pro payment, rate 0.40,
+ *      (amount = the plan rate of the verified first Pro payment,
  *      status 'pending', buyerUid, proRequestId, createdAt) and
  *      increment totalCommissionEarned / totalReferrals on the
  *      instructor doc. One commission per buyerUid ever — the
@@ -275,6 +277,7 @@ async function runLedger(db, nowMs, stripePrices) {
     toCredit.push({
       req, instructorUid: iid, plan: r.plan,
       priceCents: pricing.priceCents,
+      rate: pricing.rate,
       commissionCents: pricing.commissionCents,
       stripeVerified,
       buyerName: r.displayName || (student && (student.displayName || student.username)) || null,
@@ -295,12 +298,14 @@ async function runLedger(db, nowMs, stripePrices) {
       buyerName: c.buyerName,
       plan: c.plan,
       priceCents: c.priceCents,
+      rate: c.rate,
       commissionCents: c.commissionCents,
       stripeVerified: c.stripeVerified,
       nowMs,
     }));
     recorded.push({
       buyerUid: c.req.id, instructorUid: c.instructorUid, plan: c.plan,
+      rate: c.rate,
       commissionCents: c.commissionCents, stripeVerified: c.stripeVerified,
     });
     toMark.push({ ref: c.req.ref, fields: {
@@ -461,7 +466,7 @@ function buildReport(counts, recorded, noLedger, orphans, repaired, unverified, 
   if (recorded.length) {
     for (const r of recorded) {
       L.push(`- [RECORDED] buyer \`${r.buyerUid}\` -> instructor \`${r.instructorUid}\` — ${r.plan} — ` +
-        `commission $${logic.centsToDollars(r.commissionCents).toFixed(2)} (40% of ` +
+        `commission $${logic.centsToDollars(r.commissionCents).toFixed(2)} (${Math.round((r.rate != null ? r.rate : logic.commissionRateForPlan(r.plan)) * 100)}% of ` +
         `$${logic.centsToDollars(logic.PRO_PLAN_PRICES_CENTS[r.plan]).toFixed(2)}) — Stripe verified: ${r.stripeVerified ? "yes" : "no"}`);
     }
   } else {

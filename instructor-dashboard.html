@@ -607,14 +607,15 @@
     </div>
 
     <!-- EARNINGS (Phase B1) — the A2 commission ledger
-         (users/{uid}/commissions, 40% of a linked student's first Pro
-         payment). No payout UI: Stripe Connect is not built yet. -->
+         (users/{uid}/commissions: 40% of a linked student's first
+         weekly/monthly Pro payment, 25% of a first annual payment).
+         No payout UI: Stripe Connect is not built yet. -->
     <div class="users-table-wrap" id="earningsSection" style="margin-bottom:24px;">
       <h3>
         <i class="fas fa-coins"></i> Earnings
       </h3>
       <div id="earningsBody"><p class="invite-note">Loading earnings…</p></div>
-      <p class="invite-note">Payouts are not set up yet — when Stripe Connect lands, your payout account status will show here. There is no payout action on this page.</p>
+      <p class="invite-note">Commissions stay pending until payout through Stripe Connect. Payout accounts are not connected yet, so there is no payout action on this page — pending amounts above are what will be owed.</p>
     </div>
 
     <!-- YOUR CLASSES (Phase B1 — 2-class model) -->
@@ -2059,7 +2060,8 @@
     // The A2 ledger read path (same as scripts/commission-card.js):
     // totals off the instructor's own users doc
     // (totalCommissionEarned / totalReferrals) + the last 10
-    // users/{uid}/commissions docs (pro_{buyerUid}: amount, rate 0.40,
+    // users/{uid}/commissions docs (pro_{buyerUid}: amount, rate
+    // 0.40 weekly/monthly or 0.25 annual,
     // status 'pending', buyerUid, proRequestId, createdAt). The ledger
     // carries no buyer name, so rows say "Pro upgrade" with amount,
     // date and status — never an invented name. No payout UI: Stripe
@@ -2100,13 +2102,30 @@
         l2.textContent = 'Referrals';
         t2.appendChild(n2);
         t2.appendChild(l2);
+        var pendingCents = 0;
+        rows.forEach(function (c) {
+          if ((c.payoutStatus || c.status || 'pending') === 'pending') {
+            pendingCents += (typeof c.amountCents === 'number') ? c.amountCents : Math.round((Number(c.amount) || 0) * 100);
+          }
+        });
+        var t3 = document.createElement('div');
+        t3.className = 'earn-total';
+        var n3 = document.createElement('div');
+        n3.className = 'earn-num';
+        n3.textContent = money(pendingCents / 100);
+        var l3 = document.createElement('div');
+        l3.className = 'earn-label';
+        l3.textContent = 'Pending payout';
+        t3.appendChild(n3);
+        t3.appendChild(l3);
         totals.appendChild(t1);
+        totals.appendChild(t3);
         totals.appendChild(t2);
         body.appendChild(totals);
         if (!rows.length) {
           var empty = document.createElement('p');
           empty.className = 'invite-note';
-          empty.textContent = 'No commissions yet — when a linked student upgrades to Pro, 40% of their first payment lands here.';
+          empty.textContent = 'No commissions yet — when a linked student upgrades to Pro, commission on their first payment lands here: 40% on weekly or monthly, 25% on annual.';
           body.appendChild(empty);
           return;
         }
@@ -2116,12 +2135,15 @@
           var left = document.createElement('div');
           var what = document.createElement('div');
           what.className = 'earn-what';
-          what.textContent = 'Pro upgrade';
+          what.textContent = c.productName ? String(c.productName) + ' — first payment' : 'Pro upgrade — first payment';
           var meta = document.createElement('div');
           meta.className = 'earn-meta';
           var when = fmtEnrolledDate(c.createdAt);
           var status = c.status ? String(c.status).charAt(0).toUpperCase() + String(c.status).slice(1) : 'Pending';
-          meta.textContent = (when !== '—' ? when + ' · ' : '') + status + ' · 40%';
+          var ratePct = (typeof c.rate === 'number' && c.rate > 0)
+            ? Math.round(c.rate * 100)
+            : (c.plan === 'annual' ? 25 : 40);
+          meta.textContent = (when !== '—' ? when + ' · ' : '') + status + ' payout · ' + ratePct + '% of first payment';
           left.appendChild(what);
           left.appendChild(meta);
           var amt = document.createElement('div');

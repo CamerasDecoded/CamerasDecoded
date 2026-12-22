@@ -2,8 +2,9 @@
  * ledger.js + stripe.js). Run: node test.js (no credentials, no
  * network, no install).
  * Proves:
- *   - pure logic: 40% math per plan (weekly $4.99 -> $2.00, monthly
- *     $14.99 -> $6.00, annual $119 -> $47.60), unknown plan -> null;
+ *   - pure logic: rate math per plan (weekly 40% $4.99 -> $2.00,
+ *     monthly 40% $14.99 -> $6.00, annual 25% $119 -> $29.75),
+ *     unknown plan -> null;
  *     instructor resolution (link wins, user-doc fallback, mismatch
  *     skips, neither skips); enrollment-before-conversion boundary
  *     (enrolled exactly at conversion credits, 1ms after does not);
@@ -29,14 +30,17 @@ const { parsePaymentLinksResponse } = require("./stripe");
 const HOUR = 3600000;
 
 // ---- pure logic ----
-assert.deepEqual(L.commissionForPlan("weekly"), { plan: "weekly", priceCents: 499, commissionCents: 200 });
-assert.deepEqual(L.commissionForPlan("monthly"), { plan: "monthly", priceCents: 1499, commissionCents: 600 });
-assert.deepEqual(L.commissionForPlan("annual"), { plan: "annual", priceCents: 11900, commissionCents: 4760 });
+assert.deepEqual(L.commissionForPlan("weekly"), { plan: "weekly", priceCents: 499, rate: 0.4, commissionCents: 200 });
+assert.deepEqual(L.commissionForPlan("monthly"), { plan: "monthly", priceCents: 1499, rate: 0.4, commissionCents: 600 });
+assert.deepEqual(L.commissionForPlan("annual"), { plan: "annual", priceCents: 11900, rate: 0.25, commissionCents: 2975 });
 assert.equal(L.commissionForPlan("lifetime"), null);
 assert.equal(L.commissionForPlan(undefined), null);
 assert.equal(L.commissionDocId("buyer1"), "pro_buyer1");
-assert.equal(L.centsToDollars(4760), 47.6);
-console.log("pure logic: 40% math per plan, unknown plan -> null, doc id, cents->dollars — OK");
+assert.equal(L.centsToDollars(2975), 29.75);
+assert.equal(L.commissionRateForPlan("annual"), 0.25);
+assert.equal(L.commissionRateForPlan("monthly"), 0.4);
+assert.equal(L.buildCommissionDoc({ buyerUid: "ax", plan: "annual", priceCents: 11900, commissionCents: 2975, nowMs: 0 }).rate, 0.25);
+console.log("pure logic: weekly/monthly 40%, annual 25%, unknown plan -> null, doc id, cents->dollars — OK");
 
 const linkA = { instructorUid: "inst1", studentUid: "s1", status: "active" };
 assert.deepEqual(L.resolveInstructor(linkA, { instructorId: "inst1" }), { instructorUid: "inst1", source: "link" });
@@ -216,7 +220,8 @@ const seed = {
   "proRequests/s7": { uid: "s7", email: "s7@example.com", displayName: "Student Seven", plan: "monthly", status: "active", createdAt: ts(T0), fulfilledAt: ts(T0 + HOUR) },
   "proRequests/s8": { uid: "s8", email: "s8@example.com", displayName: "Student Eight", plan: "annual", status: "active", createdAt: ts(T0), fulfilledAt: ts(T0 + HOUR) },
   "proRequests/s9": { uid: "s9", email: "s9@example.com", displayName: "Student Nine", plan: "weekly", status: "declined", createdAt: ts(T0) },
-  // Already-credited conversion (s5) + a pre-existing ledger entry
+  // Already-credited conversion (s5, recorded at the old 40%
+  // annual rate — history is never rewritten) + a pre-existing ledger entry
   // for inst2 that the repair pass must leave alone, + a demo row
   // under inst1 (partner-dashboard style) that must be ignored.
   // The inst2/s9 doc is the ORPHAN: buyer s9's request was declined,
@@ -280,6 +285,8 @@ async function main() {
   assert.equal(c1.amount, 2);
   assert.equal(c1.rate, 0.4);
   assert.equal(c1.status, "pending");
+  assert.equal(c1.payoutMethod, "stripe-connect");
+  assert.equal(c1.payoutStatus, "pending");
   assert.equal(c1.buyerUid, "s1");
   assert.equal(c1.proRequestId, "s1");
   assert.equal(c1.plan, "weekly");
@@ -295,6 +302,7 @@ async function main() {
   const c7 = state["users/inst2/commissions/pro_s7"];
   assert.equal(c7.amountCents, 600);
   assert.equal(c7.amount, 6);
+  assert.equal(c7.rate, 0.4);
   assert.equal(c7.stripeVerified, true);
   assert.equal(state["users/inst2"].totalCommissionEarnedCents, 1200);
   assert.equal(state["users/inst2"].totalCommissionEarned, 12);

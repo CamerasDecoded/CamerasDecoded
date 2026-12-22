@@ -1,9 +1,10 @@
 # Instructor commission ledger
 
 Nightly job that makes instructor commission real. Owner decisions
-(Dec 10, 2026): **40% of the FIRST Pro payment only** when a linked
-student converts to Pro; payout via Stripe Connect (spec only — NOT
-this job); the ledger records at the admin/server tier-flip step
+(Dec 10, 2026; annual rate revised Dec 22, 2026): **40% of the
+FIRST weekly/monthly Pro payment, 25% of the FIRST annual Pro
+payment** when a linked student converts to Pro; payout via
+Stripe Connect (spec only — NOT this job); the ledger records at the admin/server tier-flip step
 with this nightly reconciliation job as backstop (D15, plan §11.5).
 
 ## What it does
@@ -39,8 +40,8 @@ approval IS the payment verification. So:
 
 - **Amount source: the plan → price mapping** in
   `ledger-logic.js` (`weekly 499 / monthly 1499 / annual 11900`
-  cents). Commission = 40%, rounded to the cent: weekly $2.00,
-  monthly $6.00, annual $47.60.
+  cents). Commission, rounded to the cent: weekly 40% = $2.00,
+  monthly 40% = $6.00, annual 25% = $29.75.
 - **Stripe cross-check:** when `STRIPE_SECRET_KEY` is set, the job
   lists Stripe Payment Links, matches each plan's URL from
   `config/payments`, and compares the live `unit_amount` to the
@@ -73,9 +74,9 @@ approval IS the payment verification. So:
   only `recorded` is terminal.
 - Demo rows are ignored: partner-dashboard `simulatePurchase`
   (`isDemo: true`) and products.html `awardCommission` (no `source`
-  field) never count toward ledger sums or totals. Both client
-  writers are denied once the Dec 10 rules paste lands; removing
-  them is Phase 4 work, out of scope here. The totals repair
+  field) never count toward ledger sums or totals. Client writers are removed (products.html awardCommission deleted
+  Dec 22, 2026) and denied by the Dec 10 rules; the ledger job is
+  the only writer. The totals repair
   corrects demo-inflated totals to the real ledger sum and logs it.
 
 ## Commission doc schema
@@ -83,7 +84,9 @@ approval IS the payment verification. So:
 `users/{instructorUid}/commissions/pro_{buyerUid}`:
 
 ```
-amount, amountCents, currency: 'usd', rate: 0.40, status: 'pending',
+amount, amountCents, currency: 'usd', rate: 0.40 | 0.25 (annual),
+status: 'pending',
+payoutMethod: 'stripe-connect', payoutStatus: 'pending',
 buyerUid, buyerName (when known — never email), proRequestId,
 plan, productName ('Pro — Weekly' / 'Pro — Monthly' / 'Pro — Annual'),
 priceCents, stripeVerified, amountSource: 'plan-price-map',
