@@ -31,8 +31,10 @@
  *     Pro Payment Links are one-time payments, not subscriptions,
  *     which is why the reconciliation job sees none.)
  *
- * Commission (owner-decided Dec 10, 2026): 40% of the FIRST Pro
- * payment only. One commission per buyerUid ever. Amounts in integer
+ * Commission (owner-decided Dec 10, 2026; annual rate revised
+ * Dec 22, 2026): 40% of the FIRST weekly/monthly Pro payment,
+ * 25% of the FIRST annual Pro payment. One commission per
+ * buyerUid ever. Amounts in integer
  * cents everywhere; the dollars field the dashboard card reads
  * (scripts/commission-card.js: amount.toFixed(2)) is derived by
  * rounding cents / 100.
@@ -49,7 +51,14 @@
  */
 "use strict";
 
-const COMMISSION_RATE = 0.40;
+/* First-payment commission rate by plan. Annual is lower
+ * (owner, Dec 22, 2026): 25% of $119 = $29.75, vs 40% weekly/
+ * monthly ($2.00 / $6.00). */
+const COMMISSION_RATES = {
+  weekly: 0.40,
+  monthly: 0.40,
+  annual: 0.25,
+};
 
 /* Pro plan -> first-payment price, integer cents. The buyer-facing
  * prices, agreed in why-pro.html, pro-checkout.html, signup.html
@@ -72,16 +81,24 @@ function commissionDocId(buyerUid) {
   return "pro_" + buyerUid;
 }
 
-/** 40% of a plan's first payment, in integer cents (rounded to the
- * cent), or null when the plan is unknown. Never guess an amount:
- * an unknown plan has no price, so it has no commission. */
+/** The commission rate for a plan, or null when unknown. */
+function commissionRateForPlan(plan) {
+  const rate = COMMISSION_RATES[plan];
+  return typeof rate === "number" ? rate : null;
+}
+
+/** The plan's first-payment commission, in integer cents (rounded
+ * to the cent), or null when the plan is unknown. Never guess an
+ * amount: an unknown plan has no price, so it has no commission. */
 function commissionForPlan(plan) {
   const priceCents = PRO_PLAN_PRICES_CENTS[plan];
-  if (typeof priceCents !== "number") return null;
+  const rate = commissionRateForPlan(plan);
+  if (typeof priceCents !== "number" || rate == null) return null;
   return {
     plan,
     priceCents,
-    commissionCents: Math.round(priceCents * COMMISSION_RATE),
+    rate,
+    commissionCents: Math.round(priceCents * rate),
   };
 }
 
@@ -147,8 +164,10 @@ function buildCommissionDoc(opts) {
     amount: centsToDollars(opts.commissionCents),
     amountCents: opts.commissionCents,
     currency: "usd",
-    rate: COMMISSION_RATE,
+    rate: typeof opts.rate === "number" ? opts.rate : commissionRateForPlan(opts.plan),
     status: "pending",
+    payoutMethod: "stripe-connect",
+    payoutStatus: "pending",
     buyerUid: opts.buyerUid,
     proRequestId: opts.buyerUid,
     plan: opts.plan,
@@ -179,7 +198,8 @@ function sumLedgerCommissions(commissionDocs) {
 }
 
 module.exports = {
-  COMMISSION_RATE,
+  COMMISSION_RATES,
+  commissionRateForPlan,
   PRO_PLAN_PRICES_CENTS,
   PRO_PLAN_LABELS,
   commissionDocId,
