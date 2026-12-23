@@ -105,6 +105,12 @@ box-shadow:0 12px 40px rgba(0,0,0,.55)}
 #cdClubToast.show{opacity:1;transform:translate(-50%,0)}
 #cdClubToast.err{border-color:rgba(255,90,90,.55)}
 .btn-create:disabled{opacity:.55;cursor:wait}
+.dupe-banner{background:rgba(8,12,8,.82);backdrop-filter:blur(14px) saturate(1.4);
+border:1px solid var(--green-border);border-radius:16px;padding:16px;margin-bottom:14px}
+.dupe-banner p{font-size:14px;line-height:1.55;color:var(--text);margin-bottom:12px}
+.dupe-banner button{background:var(--green);border:none;color:#0a0a0a;border-radius:12px;
+padding:12px 18px;font-family:var(--font-d);font-size:13px;font-weight:700;cursor:pointer;min-height:44px}
+.dupe-banner button:disabled{opacity:.55;cursor:wait}
 @media(max-width:640px){.club-card{margin-left:-16px;margin-right:-16px;border:none;border-radius:0}.club-hero{min-height:300px}}
 @media(min-width:768px){.wrap{padding-top:24px}.modal{align-items:center}.sheet{border-radius:20px}}
 /* ============================================================
@@ -147,7 +153,7 @@ box-shadow:0 12px 40px rgba(0,0,0,.55)}
     <section id="ownSection" style="display:none">
       <div class="sec-title"><img src="/custom-site-titles/your-group.png?v=20261217a" alt="Your Group"
         onerror="this.style.display='none';this.nextElementSibling.hidden=false" /><span class="title-fallback" hidden>YOUR GROUPS</span></div>
-      <div id="ownList"></div>
+      <div id="dupeBanner"></div><div id="ownList"></div>
     </section>
     <div class="sec-title" id="discoverTitle" style="display:none"><img src="/custom-site-titles/clubs.png?v=20261011a" alt="Clubs"
       onerror="this.style.display='none';this.nextElementSibling.hidden=false" /><span class="title-fallback" hidden>CLUBS</span></div>
@@ -172,6 +178,49 @@ box-shadow:0 12px 40px rgba(0,0,0,.55)}
 (function(){
 const list = document.getElementById('clubList');
 function esc(s){ const d=document.createElement('div'); d.textContent=s||''; return d.innerHTML; }
+
+/* Duplicate clubs (2026-12-23): repeated taps on the old silent
+   Create button minted copies (Light Benders xN). One identity for
+   a club is owner + type + normalized name. Lists show one card
+   per identity — most members wins, oldest breaks the tie — and
+   the owner gets a cleanup that only removes copies proven empty. */
+function normName(s){ return String(s||'').trim().toLowerCase().replace(/\s+/g,' '); }
+function clubKey(d){ return (d.ownerUid||'')+'|'+(d.type||'club')+'|'+normName(d.name); }
+function createdMs(d){
+  if(d.createdAt&&d.createdAt.toMillis) return d.createdAt.toMillis();
+  if(d.createdAt&&d.createdAt.seconds) return d.createdAt.seconds*1000;
+  return 0;
+}
+function keeperOf(items){
+  return items.slice().sort(function(a,b){
+    const dm=(b.d.memberCount||1)-(a.d.memberCount||1);
+    if(dm) return dm;
+    const am=createdMs(a.d), bm=createdMs(b.d);
+    if(am&&bm) return am-bm;
+    return am?-1:(bm?1:0);
+  })[0];
+}
+function dedupeClubs(items){
+  const groups=new Map();
+  items.forEach(function(it){
+    const k=clubKey(it.d);
+    if(!groups.has(k)) groups.set(k,[]);
+    groups.get(k).push(it);
+  });
+  const keep=new Set();
+  groups.forEach(function(g){ keep.add(keeperOf(g).id); });
+  return items.filter(function(it){ return keep.has(it.id); });
+}
+function duplicateGroups(items,uid){
+  const groups=new Map();
+  items.forEach(function(it){
+    if(it.d.ownerUid!==uid) return;
+    const k=clubKey(it.d);
+    if(!groups.has(k)) groups.set(k,[]);
+    groups.get(k).push(it);
+  });
+  return Array.from(groups.values()).filter(function(g){ return g.length>1; });
+}
 
 function clubCard(id,d,unreadTotal){
   const el=document.createElement('div');
@@ -239,13 +288,115 @@ async function loadOwnGroups(){
         .catch(function(){ return {}; });
     }
     own.innerHTML='';
-    mine.forEach(function(m){
+    dedupeClubs(mine).forEach(function(m){
       own.appendChild(clubCard(m.id,m.d,(badges[m.id]||{}).total||0));
     });
+    renderDupeBanner(duplicateGroups(mine,u.uid));
     sec.style.display='block';
     const dt=document.getElementById('discoverTitle');
     if(dt) dt.style.display='flex';
   }catch(e){ /* own list is a door, never a blocker for discovery */ }
+}
+
+function renderDupeBanner(dupes){
+  const host=document.getElementById('dupeBanner');
+  if(!host) return;
+  host.innerHTML='';
+  if(!dupes.length) return;
+  const names=dupes.map(function(g){ return g[0].d.name+' \u00d7'+g.length; }).join(', ');
+  const box=document.createElement('div');
+  box.className='dupe-banner';
+  const p=document.createElement('p');
+  p.textContent='Duplicate clubs found: '+names+'. Clean up keeps the original and removes only copies with no other members and no posts or chat.';
+  const btn=document.createElement('button');
+  btn.type='button'; btn.textContent='Clean up duplicates';
+  btn.onclick=function(){ cleanupDuplicates(btn); };
+  box.appendChild(p); box.appendChild(btn);
+  host.appendChild(box);
+}
+
+async function copyIsEmpty(db,uid,id){
+  /* Proven-empty or it stays: any other member, post, chat
+     message, or unreadable check keeps the copy. */
+  try{
+    const members=await db.collection('groups').doc(id).collection('members').limit(5).get();
+    let others=false;
+    members.forEach(function(doc){ if(doc.id!==uid) others=true; });
+    if(others) return false;
+    const posts=await db.collection('groups').doc(id).collection('posts').limit(1).get();
+    if(!posts.empty) return false;
+    const msgs=await db.collection('groups').doc(id).collection('messages').limit(1).get();
+    if(!msgs.empty) return false;
+    return true;
+  }catch(e){ return false; }
+}
+
+async function deleteClubCopy(db,uid,id){
+  for(const sub of ['members','posts','messages']){
+    for(let page=0; page<10; page++){
+      const snap=await db.collection('groups').doc(id).collection(sub).limit(100).get();
+      if(snap.empty) break;
+      const batch=db.batch();
+      snap.forEach(function(doc){ batch.delete(doc.ref); });
+      await batch.commit();
+      if(snap.size<100) break;
+    }
+  }
+  try{
+    const feed=await db.collection('feedItems').where('targetId','==',id).limit(20).get();
+    const batch=db.batch(); let n=0;
+    feed.forEach(function(doc){
+      const d=doc.data()||{};
+      if(d.actorUid===uid&&d.type==='club_post'){ batch.delete(doc.ref); n++; }
+    });
+    if(n) await batch.commit();
+  }catch(e){ /* announcement cleanup never blocks the club delete */ }
+  await db.collection('groups').doc(id).delete();
+  try{
+    await db.collection('users').doc(uid).update({
+      joinedGroupIds:firebase.firestore.FieldValue.arrayRemove(id)
+    });
+  }catch(e){}
+}
+
+async function cleanupDuplicates(btn){
+  const u=firebase.auth().currentUser;
+  if(!u) return;
+  const db=firebase.firestore();
+  btn.disabled=true; btn.textContent='Checking copies\u2026';
+  try{
+    const snap=await db.collection('groups').where('ownerUid','==',u.uid).limit(60).get();
+    const mine=[];
+    snap.forEach(function(doc){ mine.push({id:doc.id,d:doc.data()||{}}); });
+    const removable=[]; let kept=0;
+    for(const g of duplicateGroups(mine,u.uid)){
+      const keeper=keeperOf(g);
+      for(const copy of g){
+        if(copy.id===keeper.id) continue;
+        if((copy.d.memberCount||1)<=1 && await copyIsEmpty(db,u.uid,copy.id)) removable.push(copy);
+        else kept++;
+      }
+    }
+    if(!removable.length){
+      clubToast(kept?'Those copies have members or posts, so they stay.':'No duplicates left to clean.');
+      btn.disabled=false; btn.textContent='Clean up duplicates';
+      return;
+    }
+    if(!confirm('Remove '+removable.length+' empty duplicate club'+(removable.length>1?'s':'')+'? The original stays. This cannot be undone.')){
+      btn.disabled=false; btn.textContent='Clean up duplicates';
+      return;
+    }
+    btn.textContent='Removing\u2026';
+    let removed=0;
+    for(const copy of removable){
+      try{ await deleteClubCopy(db,u.uid,copy.id); removed++; }catch(e){}
+    }
+    clubToast(removed+' duplicate'+(removed===1?'':'s')+' removed.'+(kept?' '+kept+' kept \u2014 members or posts inside.':''));
+    loadOwnGroups(); loadClubs();
+  }catch(e){
+    btn.disabled=false; btn.textContent='Clean up duplicates';
+    clubToast('Could not check for duplicates. Try again.',true);
+  }
 }
 
 async function loadClubs(){
@@ -273,7 +424,7 @@ async function loadClubs(){
       return;
     }
     list.innerHTML='';
-    docs.forEach(({id,d})=>{ list.appendChild(clubCard(id,d,0)); });
+    dedupeClubs(docs).forEach(({id,d})=>{ list.appendChild(clubCard(id,d,0)); });
   } catch(e){ list.innerHTML='<div class="empty"><div>Could not load clubs.</div></div>'; }
 }
 
@@ -310,13 +461,56 @@ document.getElementById('btnCreate').onclick=async()=>{
   let ref=null;
   try{
     const gtype=document.getElementById('fType').value||'club';
-    ref=await db.collection('groups').add({
+    /* Idempotent create: the same owner starting the same club
+       again — double-tap, retry, second device — lands in the
+       club that already exists instead of minting a copy. First
+       the legacy check (random-id clubs from before this fix),
+       then a deterministic doc id written in a transaction, so
+       even simultaneous creates resolve to one club. */
+    try{
+      const owned=await db.collection('groups').where('ownerUid','==',u.uid).limit(60).get();
+      let existing=null;
+      owned.forEach(function(doc){
+        const d=doc.data()||{};
+        if(!existing&&(d.type||'club')===gtype&&normName(d.name)===normName(name)) existing=doc;
+      });
+      if(existing){
+        modal.classList.remove('open');
+        clubToast('You already have '+name+' \u2014 opening it.');
+        setTimeout(()=>{ location.href='/group.html?id='+existing.id; },900);
+        return;
+      }
+    }catch(e){ /* check is a guard, never a blocker */ }
+    let hash=0x811c9dc5;
+    const seed=gtype+'|'+normName(name);
+    for(let i=0;i<seed.length;i++){ hash^=seed.charCodeAt(i); hash=Math.imul(hash,0x01000193)>>>0; }
+    ref=db.collection('groups').doc('club_'+u.uid+'_'+hash.toString(36));
+    const clubDoc={
       name:name, description:desc, type:gtype,
       ownerUid:u.uid, ownerName:userName, memberCount:1,
       createdAt:firebase.firestore.FieldValue.serverTimestamp(),
       hostSinceAt:firebase.firestore.FieldValue.serverTimestamp(),
       visibility:'public', mode:'shared'
+    };
+    let created=true;
+    await db.runTransaction(async function(tx){
+      const snap=await tx.get(ref);
+      if(snap.exists){ created=false; return; }
+      tx.set(ref,clubDoc);
     });
+    if(!created){
+      const snap=await ref.get();
+      const d=snap.exists?(snap.data()||{}):{};
+      if(normName(d.name)===normName(name)){
+        modal.classList.remove('open');
+        clubToast('You already have '+name+' \u2014 opening it.');
+        setTimeout(()=>{ location.href='/group.html?id='+ref.id; },900);
+        return;
+      }
+      /* The deterministic id belongs to a since-renamed club;
+         this is a genuinely new club, so mint it normally. */
+      ref=await db.collection('groups').add(clubDoc);
+    }
     /* Seat the owner. Rules read the group doc, so this must follow
        the create; one retry, then open the club anyway — the room
        heals membership on visit. Never leave a created club behind
@@ -331,14 +525,19 @@ document.getElementById('btnCreate').onclick=async()=>{
       try{ await grc.rememberGroup(u.uid,ref.id); await grc.markSeen(u.uid,ref.id); }catch(e){}
     }
     /* Signal presence: announce in All + the Clubs tab. */
-    const announce=()=>db.collection('feedItems').add({
-      type:'club_post', actorUid:u.uid, actorName:userName,
-      actorAvatar:(window.USER&&window.USER.avatar)||u.photoURL||null,
-      text:userName+' started '+name, clubName:name,
-      imageUrl:null, targetType:'group', targetId:ref.id,
-      createdAt:firebase.firestore.FieldValue.serverTimestamp(),
-      visibility:'public'
-    });
+    const announce=async()=>{
+      const aref=db.collection('feedItems').doc('clubpost_'+ref.id);
+      const ex=await aref.get().catch(function(){ return null; });
+      if(ex&&ex.exists) return;
+      await aref.set({
+        type:'club_post', actorUid:u.uid, actorName:userName,
+        actorAvatar:(window.USER&&window.USER.avatar)||u.photoURL||null,
+        text:userName+' started '+name, clubName:name,
+        imageUrl:null, targetType:'group', targetId:ref.id,
+        createdAt:firebase.firestore.FieldValue.serverTimestamp(),
+        visibility:'public'
+      });
+    };
     try{ await announce(); }catch(e1){ try{ await announce(); }catch(e2){} }
     modal.classList.remove('open');
     clubToast(name+' is live \u2014 opening your club.');
