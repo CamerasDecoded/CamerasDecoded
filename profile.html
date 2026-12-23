@@ -1020,6 +1020,13 @@
     .own-book-status .pp-book-links { margin-top: 10px; }
     .pp-book-line { font-size: 15px; font-weight: 600; margin: 0 0 2px; }
     .pp-book-sub { font-size: 13px; color: var(--text-muted); margin: 0 0 12px; }
+    /* About story: public mirror text + own editor (same words both views). */
+    .pp-about-text { font-size: 15px; line-height: 1.6; color: var(--text); margin: 0 0 12px; white-space: pre-line; overflow-wrap: break-word; }
+    .pp-about-input { width: 100%; box-sizing: border-box; background: #141414; border: 1px solid var(--border-dim); border-radius: 10px; color: #fff; padding: 12px; font-size: 15px; font-family: inherit; line-height: 1.55; resize: vertical; min-height: 110px; }
+    .pp-about-input:focus { outline: none; border-color: var(--green); }
+    .pp-about-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; }
+    .pp-about-count { font-family: var(--mono); font-size: 11px; color: var(--text-muted); letter-spacing: 1px; }
+    .btn-save:disabled { opacity: .55; cursor: default; }
     .pp-book-links { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
     .pp-book-links a { font-family: var(--mono); font-size: 13px; color: var(--green); display: inline-flex; align-items: center; gap: 6px; }
     /* Signature title head for Book a shoot / About panels: same sizing
@@ -2510,6 +2517,13 @@
             <img src="/custom-site-titles/profile-about.png?v=20261217a" alt="About" onerror="this.style.display='none';this.nextElementSibling.hidden=false;" />
             <span class="title-fallback" hidden>About</span>
           </div>
+          <p class="biz-note">Your story, in your words. This is the About visitors read on your public profile — who you shoot, where, and what working with you is like.</p>
+          <label for="ppAboutInput" style="position:absolute;left:-9999px;">Your About</label>
+          <textarea class="pp-about-input" id="ppAboutInput" maxlength="600" rows="5" placeholder="I shoot portraits and small weddings around Minneapolis. Calm on the day, fast with the gallery — most clients have their photos inside a week."></textarea>
+          <div class="pp-about-row">
+            <span class="pp-about-count" id="ppAboutCount">0 / 600</span>
+            <button type="button" class="btn-save" id="ppAboutSaveBtn">Save About</button>
+          </div>
         </div>
             <div class="card" id="statsCard">
         <div class="card-header">
@@ -3458,10 +3472,12 @@
         setupSelectedWork();
         setupCoverUpload();
         setupBioEditor();
+        setupAboutEditor();
         setupProfileTabs();
         setupOwnCta();
         pfRefreshPro();
       }
+      ppFillAboutEditor(data.about || '');
       // Booking card fill retries on every render until it lands once
       // (bizLoaded is set only on success).
       bizLoadCard();
@@ -4290,6 +4306,54 @@ var _pfProCache = null;
           cdToast('Pitch saved');
         } catch (err) {
           cdToast('Could not save your pitch. Check your connection and try again.', 'error');
+        }
+      });
+    }
+
+    // About editor (own About tab): the long story visitors read in the
+    // public About card. Stored on publicProfiles.about (the public
+    // record) and mirrored to users.about so Settings reads the same
+    // words. One batch — both land or neither, and a failed save says
+    // so plainly instead of toasting success over an unchanged profile.
+    var ppAboutDirty = false;
+    function ppAboutCount() {
+      var input = document.getElementById('ppAboutInput');
+      var count = document.getElementById('ppAboutCount');
+      if (input && count) count.textContent = input.value.length + ' / 600';
+    }
+    function ppFillAboutEditor(v) {
+      var input = document.getElementById('ppAboutInput');
+      if (!input || ppAboutDirty) return;
+      input.value = String(v || '').slice(0, 600);
+      ppAboutCount();
+    }
+    function setupAboutEditor() {
+      var input = document.getElementById('ppAboutInput');
+      var btn = document.getElementById('ppAboutSaveBtn');
+      if (!input || !btn || btn.dataset.ppBound) return;
+      btn.dataset.ppBound = '1';
+      input.addEventListener('input', function () { ppAboutDirty = true; ppAboutCount(); });
+      btn.addEventListener('click', async function () {
+        if (!currentUser || !db || btn.disabled) return;
+        var v = input.value.trim().slice(0, 600);
+        btn.disabled = true;
+        btn.textContent = 'Saving…';
+        try {
+          var batch = db.batch();
+          batch.set(db.collection('publicProfiles').doc(currentUser.uid),
+            { about: v, updatedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
+          batch.update(db.collection('users').doc(currentUser.uid), { about: v });
+          await batch.commit();
+          ppAboutDirty = false;
+          input.value = v;
+          ppAboutCount();
+          if (bizLoaded) bizLoaded.about = v;
+          cdToast(v ? 'About saved — live on your public profile' : 'About cleared');
+        } catch (err) {
+          cdToast('Your About could not be saved — nothing was changed. Check your connection and try again.', 'error');
+        } finally {
+          btn.disabled = false;
+          btn.textContent = 'Save About';
         }
       });
     }
@@ -5289,7 +5353,8 @@ var _pfProCache = null;
       var body = document.getElementById('ppBookingBody');
       if (!card || !body) return;
       var soc = (info && info.socials) || {};
-      var hasAny = !!(info && (info.location || info.craft || (info.categories && info.categories.length) ||
+      var aboutText = info && info.about ? String(info.about).trim() : '';
+      var hasAny = !!(info && (aboutText || info.location || info.craft || (info.categories && info.categories.length) ||
         info.availability || info.bookingLink || soc.instagram || soc.website));
       if (!hasAny) { card.style.display = 'none'; return; }
       var line = '';
@@ -5302,6 +5367,7 @@ var _pfProCache = null;
       if (info.availability === 'open') sub.push('Booking now');
       else if (info.availability === 'booked') sub.push('Currently booked');
       var html = '';
+      if (aboutText) html += '<p class="pp-about-text">' + ppEsc(aboutText) + '</p>';
       if (line) html += '<p class="pp-book-line">' + ppEsc(line) + '</p>';
       if (sub.length) html += '<p class="pp-book-sub">' + ppEsc(sub.join(' \u00b7 ')) + '</p>';
       var calUrl = info.bookingLink ? ppIsCalendly(info.bookingLink) : '';
@@ -5611,6 +5677,7 @@ var _pfProCache = null;
             craft: str(fields.craft),
             availability: str(fields.availability),
             openToHire: (fields.openToHire && fields.openToHire.booleanValue) === true,
+            about: str(fields.about),
             categories: catVals.map(function (v) { return (v && v.stringValue) || ''; }).filter(Boolean)
           };
           /* Sessions packages ride the same read: an array of maps.
@@ -5638,6 +5705,7 @@ var _pfProCache = null;
           bizRenderRows();
           sessRenderRows();
           ppRenderOwnHeaderMeta();
+          if (bizLoaded.about) ppFillAboutEditor(bizLoaded.about);
         })
         .catch(function () {
           /* A failed read retries on the next render — and the rows stay
