@@ -1162,6 +1162,13 @@
     }
 
     /* ===== Profile selectors (camera brand / lenses / interests) ===== */
+
+    .pp-club-row{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid rgba(255,255,255,.08);text-decoration:none;color:inherit}
+    .pp-club-row:last-child{border-bottom:none}
+    .pp-club-av{width:42px;height:42px;border-radius:50%;flex:0 0 auto;display:flex;align-items:center;justify-content:center;background:rgba(141,235,0,.12);border:1px solid rgba(141,235,0,.35);color:var(--green);font-family:var(--mono);font-weight:700}
+    .pp-club-name{font-weight:700;font-size:15px}
+    .pp-club-meta{font-size:12px;color:var(--text-dim);margin-top:2px}
+    .pp-club-go{margin-left:auto;color:var(--green);font-family:var(--mono);font-size:11px;letter-spacing:1px}
     .prof-group { margin-bottom: 22px; }
     .prof-group > .prof-label {
       display: block;
@@ -2174,6 +2181,10 @@
           <div class="pp-sig-head"><img src="/custom-site-titles/profile-about.png?v=20261217a" alt="About" onerror="this.style.display='none';this.nextElementSibling.hidden=false;" /><span class="title-fallback" hidden>About</span></div>
           <div id="ppBookingBody"></div>
         </div>
+        <div class="pp-card" id="ppClubsCardPublic" style="display:none;margin-top:12px;">
+          <div class="pp-sig-head"><img src="/custom-site-titles/clubs.png?v=20261011a" alt="Clubs" onerror="this.style.display='none';this.nextElementSibling.hidden=false;" /><span class="title-fallback" hidden>Clubs</span></div>
+          <div id="ppClubsListPublic"></div>
+        </div>
       </div>
       <!-- Book panel: booking action + sessions. About stays the
            story (craft, place, links); everything a client needs to
@@ -2491,6 +2502,14 @@
           <div class="info-item"><span class="label">Points</span><span class="value" id="pointsDisplay">0</span></div>
           <div class="info-item"><span class="label">Streak</span><span class="value" id="streakDisplay">0</span></div>
         </div>
+      </div>
+      <div class="card" id="clubsCard" style="display:none;">
+        <div class="card-header">
+          <img src="/custom-site-titles/clubs.png?v=20261011a" alt="Clubs" onerror="this.style.display='none';this.nextElementSibling.hidden=false;" />
+          <span class="title-fallback" hidden>Clubs</span>
+          <a href="/groups.html" class="pp-club-go" style="text-decoration:none;">FIND CLUBS</a>
+        </div>
+        <div id="ppClubsList"></div>
       </div>
       </div>
       <div id="ppTabPosts" hidden>
@@ -4278,7 +4297,7 @@ var _pfProCache = null;
       awards: ['badgeCard'],
       duels: ['duelsCard'],
       book: ['bookingCard', 'sessionsCard'],
-      about: ['statsCard']
+      about: ['statsCard', 'clubsCard']
     };
     function ppScrollTabIntoView(stripId, name) {
       var strip = document.getElementById(stripId);
@@ -4312,6 +4331,7 @@ var _pfProCache = null;
       // card; it renders from the same cache the card loads.
       if (name === 'duels') ppRenderOwnDuelsShowcase();
       if (name === 'book') ppRenderOwnBookStatus();
+      if (name === 'about') ppLoadOwnClubs();
     }
     /* Own Book status: setup state + what clients see. Reads the same
        loaded booking data as the editor cards (bizLoaded / sessList);
@@ -4348,6 +4368,65 @@ var _pfProCache = null;
         '<p>' + ppEsc(bits.join(' \u00b7 ')) + '. Clients see the Book tab and Book a shoot on your public profile.</p>' +
         (uid ? '<div class="pp-book-links"><a href="profile.html?u=' + encodeURIComponent(uid) + '&as=public&tab=book">Preview what clients see</a></div>' : '');
     }
+
+    /* Clubs presence: own About lists every joined club (private
+       included, from joinedGroupIds); public About lists the public
+       clubs this operator hosts. Joined-but-not-hosted clubs stay
+       private to the owner until a public mirror exists. */
+    function ppClubRow(id, d) {
+      var initial = ppEsc(((d.name || 'C').trim()[0] || 'C').toUpperCase());
+      var members = d.memberCount || 1;
+      return '<a class="pp-club-row" href="/group.html?id=' + encodeURIComponent(id) + '">' +
+        '<span class="pp-club-av">' + initial + '</span>' +
+        '<span><span class="pp-club-name">' + ppEsc(d.name || 'Club') + '</span>' +
+        '<span class="pp-club-meta" style="display:block;">' + members + ' member' + (members > 1 ? 's' : '') +
+        (d.visibility !== 'public' ? ' \u00b7 Private' : '') + '</span></span>' +
+        '<span class="pp-club-go">VIEW</span></a>';
+    }
+    var _ppOwnClubsLoaded = false;
+    async function ppLoadOwnClubs() {
+      if (_ppOwnClubsLoaded) return;
+      var card = document.getElementById('clubsCard');
+      var list = document.getElementById('ppClubsList');
+      if (!card || !list || typeof firebase === 'undefined' || !firebase.apps.length) return;
+      var u = firebase.auth().currentUser;
+      if (!u) return;
+      _ppOwnClubsLoaded = true;
+      try {
+        var db = firebase.firestore();
+        var us = await db.collection('users').doc(u.uid).get();
+        var ids = (us.exists && Array.isArray(us.data().joinedGroupIds)) ? us.data().joinedGroupIds.slice(0, 30) : [];
+        var snaps = await Promise.all(ids.map(function (id) {
+          return db.collection('groups').doc(id).get()
+            .then(function (sn) { return sn.exists ? { id: id, d: sn.data() || {} } : null; })
+            .catch(function () { return null; });
+        }));
+        var mine = snaps.filter(Boolean);
+        list.innerHTML = mine.length ? mine.map(function (m) { return ppClubRow(m.id, m.d); }).join('')
+          : '<p style="font-size:13px;color:var(--text-dim);padding:8px 0;">No clubs yet. <a href="/groups.html" style="color:var(--green);">Find or start one</a>.</p>';
+        card.style.display = 'block';
+      } catch (e) { _ppOwnClubsLoaded = false; }
+    }
+    var _ppPublicClubsLoaded = false;
+    async function ppLoadPublicClubs() {
+      if (_ppPublicClubsLoaded) return;
+      var card = document.getElementById('ppClubsCardPublic');
+      var list = document.getElementById('ppClubsListPublic');
+      if (!card || !list || typeof firebase === 'undefined' || !firebase.apps.length) return;
+      var uid = (typeof publicUid !== 'undefined' && publicUid) ? publicUid
+        : (firebase.auth().currentUser || {}).uid;
+      if (!uid) return;
+      _ppPublicClubsLoaded = true;
+      try {
+        var snap = await firebase.firestore().collection('groups')
+          .where('visibility', '==', 'public').where('ownerUid', '==', uid).limit(12).get();
+        var rows = [];
+        snap.forEach(function (doc) { rows.push(ppClubRow(doc.id, doc.data() || {})); });
+        if (!rows.length) return;
+        list.innerHTML = rows.join('');
+        card.style.display = 'block';
+      } catch (e) { _ppPublicClubsLoaded = false; }
+    }
     function ppShowTabPublic(name) {
       _ppActivePublicTab = name;
       var port = document.getElementById('ppTabPublicPortfolio');
@@ -4367,6 +4446,7 @@ var _pfProCache = null;
       if (name === 'posts') ppOpenPostsTab('pub');
       // Duels showcase loads lazily on first open, same as posts.
       if (name === 'duels') ppLoadPublicDuels();
+      if (name === 'about') ppLoadPublicClubs();
     }
     function setupProfileTabs() {
       if (window._ppTabsWired) return;
