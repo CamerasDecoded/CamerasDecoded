@@ -57,6 +57,11 @@
 
   var _toast = null;
   function toast(msg) {
+    /* The toast styles live in the sheet CSS below — inject them here
+       too, or a toast fired before any sheet opens (visitor-preview
+       Flash/Follow guard, signed-out prompt) renders as unstyled text
+       at the page bottom and the tap looks dead (owner, 2026-12-23). */
+    ensureCSS();
     if (!_toast) {
       _toast = document.createElement('div');
       _toast.className = 'cds-toast';
@@ -101,11 +106,15 @@
     '.cds-ghost:active{background:rgba(141,235,0,.08)}' +
     '.cds-close{position:absolute;top:10px;right:14px;background:none;border:0;color:#777;' +
     'font-size:22px;cursor:pointer;line-height:1;padding:6px}' +
-    '.cds-toast{position:fixed;left:50%;bottom:calc(28px + env(safe-area-inset-bottom));' +
-    'transform:translateX(-50%) translateY(8px);background:#101010;color:#fff;' +
+    /* Below the floating header, clear of the safe zone (standing toast
+       rule) — bottom placement sat on the bottom nav. Wraps instead of
+       nowrap so long messages never run off a phone screen. */
+    '.cds-toast{position:fixed;left:50%;top:calc(max(12px, env(safe-area-inset-top)) + 66px);' +
+    'transform:translateX(-50%) translateY(-8px);background:#101010;color:#fff;' +
     'border:1px solid rgba(141,235,0,.4);border-radius:10px;padding:11px 18px;' +
     'font-family:"Space Mono",monospace;font-size:12px;letter-spacing:.05em;z-index:22001;' +
-    'opacity:0;pointer-events:none;transition:opacity .2s ease,transform .2s ease;white-space:nowrap}' +
+    'opacity:0;pointer-events:none;transition:opacity .2s ease,transform .2s ease;' +
+    'width:max-content;max-width:calc(100vw - 32px);text-align:center;line-height:1.5}' +
     '.cds-toast.cds-show{opacity:1;transform:translateX(-50%) translateY(0)}' +
     '@media (prefers-reduced-motion:reduce){.cds-backdrop,.cds-sheet,.cds-toast{transition:none}' +
     '.cds-sheet{transform:none}}' +
