@@ -344,6 +344,17 @@
   // after signup (seat claim), applies partner branding from the tenant
   // config record, and exposes window.CDPartner. Loader-owned like
   // user-state; skipped when the page loads it directly (join.html does).
+  // Presence: presence.js heartbeats lastSeenAt while signed in and
+  // powers the always-visible "Online now" dot (no hide/opt-out,
+  // owner 2026-12-23). Loader-owned so it runs on every page.
+  function loadPresence() {
+    if (document.querySelector('script[src*="presence.js"]')) return;
+    if (window.CDPresence) return;
+    const script = document.createElement('script');
+    script.src = '/scripts/presence.js?v=20261223a';
+    document.body.appendChild(script);
+  }
+
   function loadPartnerSeats() {
     if (document.querySelector('script[src*="partner-seats.js"]')) return;
     if (window.CDPartner) return;
@@ -471,6 +482,7 @@
     loadCfAnalytics();
     injectFloatingHeader();
     loadUserState();
+    loadPresence();
     loadPartnerSeats();
     loadInstructorLinks();
     loadHeaderBehavior();
