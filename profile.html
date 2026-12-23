@@ -23,7 +23,7 @@
   <script src="/scripts/haptics.js?v=20261006a"></script>
   <script src="/scripts/gear-awards.js?v=20261001a"></script>
   <script src="/scripts/gear-share.js?v=20261014a"></script>
-  <script src="/scripts/social.js?v=20261222a"></script>
+  <script src="/scripts/social.js?v=20261223a"></script>
   <script src="/scripts/duel-themes.js?v=20261203a"></script>
   <script src="/scripts/group-rivalry.js?v=20261217b"></script>
 
@@ -261,7 +261,11 @@
        lines on phones and stays one line on desktop. */
     .pp-stats { display: flex; justify-content: center; gap: 28px; margin-bottom: 20px; flex-wrap: wrap; }
     .pp-stat { text-align: center; }
-    .pp-stat b { display: block; font-size: 20px; font-weight: 800; color: var(--green); }
+    /* Network/Signals/Flashes numbers harmonize with the cover banner
+       via --avatar-ring, same sampling as the avatar ring, edit and
+       camera icons (owner, 2026-12-23). Settings stays excluded.
+       Branded green is the fallback when no cover is uploaded. */
+    .pp-stat b { display: block; font-size: 20px; font-weight: 800; color: var(--avatar-ring); text-shadow: 0 0 12px rgba(var(--avatar-ring-rgb),.35); transition: color .6s ease, text-shadow .6s ease; }
     .pp-stat span { font-family: var(--mono); font-size: 10px; letter-spacing: 1.5px; color: var(--text-faint); text-transform: uppercase; }
     .pp-tappable { cursor: pointer; border-radius: 8px; padding: 4px 6px; margin: -4px -6px; transition: background .15s ease; }
     .pp-tappable:hover { background: rgba(141,235,0,.06); }
@@ -1913,7 +1917,7 @@
     /* Own view: Network/Signals/Flashes ride directly under the hero,
        above the five glass cards (owner marks, 2026-12-21). They stay
        bare numbers with dividers — not cards. */
-    #profileContent .pp-stats-wrap { margin-top: 2px; max-width: 720px; margin-left: auto; margin-right: auto; }
+    #profileContent .pp-stats-wrap, #publicProfileView .pp-stats-wrap { margin-top: 2px; max-width: 720px; margin-left: auto; margin-right: auto; }
     /* Quiet profile tools under the stats: visible at a glance, out of
        the way of the three F's. Same IDs as the old CTA row, so
        setupOwnCta keeps working unchanged. margin-bottom 14px matches
@@ -1949,7 +1953,8 @@
     .pp-door:hover, .pp-door:focus-visible { border-color: rgba(141,235,0,.45); }
     .pp-door:active { transform: scale(.98); }
     @media (prefers-reduced-motion: reduce) { .pp-door { transition: none; } }
-    /* Tabs: Portfolio / Posts / Awards / Duels / About (own), Portfolio / Posts / About (public).
+    /* Tabs: Portfolio / Posts / Awards / Duels / Book / About, same
+       order own and public (public Book only when booking exists).
        Five tabs are wider than a 320–360px phone, so the row scrolls
        horizontally instead of widening the page (no visible scrollbar). */
     /* Ghost-label fix (owner video 2026-12-17): a transparent horizontal
@@ -1994,6 +1999,18 @@
     .pp-post-imgs.multi { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
     .pp-post-imgs.multi img { aspect-ratio:1; object-fit:cover; }
     .pp-posts-more { margin:16px auto 4px; display:block; }
+    /* Subtle detail, both views (owner, 2026-12-23): a quiet Signal
+       origin label beside the date and a soft press state — detail,
+       not decoration. */
+    .pp-post-meta { display:flex; align-items:baseline; gap:8px; margin-bottom:6px; }
+    .pp-post-meta .pp-post-time { margin-bottom:0; }
+    .pp-post-origin { font-family:var(--mono); font-size:9.5px; letter-spacing:1.6px; text-transform:uppercase; color:var(--green); opacity:.75; }
+    .pp-post:active { background:rgba(141,235,0,.04); }
+    /* Public Awards: earned tiles only, same tile language as the own
+       Badge Case, in a wrapping grid instead of swipe tracks. */
+    .pp-awards-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:10px; margin-top:14px; }
+    .pp-awards-grid .badge-tile { width:auto; }
+    .pp-awards-empty { font-size:13px; color:var(--text-muted); padding:10px 0 4px; }
     .pp-posts-empty, .pp-posts-error {
       padding:24px 8px; text-align:center; color:var(--text-muted); font-size:14px;
     }
@@ -2163,6 +2180,16 @@
         </div>
       </div>
       </div>
+      <!-- Stats row mirrors the own view exactly: bare Network/Signals/
+           Flashes numbers in equal divided columns directly under the
+           hero, above the action row (owner, 2026-12-23). -->
+      <div class="pp-stats-wrap">
+        <div class="hero-stats">
+          <div class="pp-stat pp-tappable" id="ppFollowersStat" role="button" tabindex="0" aria-label="View network"><b id="ppFollowers">0</b><span>Network</span></div>
+          <div class="pp-stat pp-tappable" id="ppFollowingStat" role="button" tabindex="0" aria-label="View signals"><b id="ppFollowing">0</b><span>Signals</span></div>
+          <div class="pp-stat pp-tappable" id="ppLikesStat" role="button" tabindex="0" aria-label="View flashes"><b id="ppLikes">0</b><span>Flashes</span></div>
+        </div>
+      </div>
       <!-- Book a shoot: the loudest action (filled by ppRenderBooking when a booking link exists). -->
       <div class="pp-cta" id="ppTopCta" style="display:none;"></div>
       <div class="pp-actions" style="margin-bottom:16px;">
@@ -2170,11 +2197,6 @@
         <button type="button" class="pp-btn" id="ppLikeBtn"><img src="/media/icons/streak-bolt.png?v=20261004b" class="pp-bolt" alt="" aria-hidden="true"><span id="ppLikeLabel">Flash</span></button>
         <button type="button" class="pp-btn" id="ppShareBtn"><i class="fas fa-share-alt"></i> Share</button>
         <button type="button" class="pp-btn" id="ppChallengeBtn">Challenge</button>
-      </div>
-      <div class="pp-stats" style="border-top:1px solid var(--border-dim);border-bottom:1px solid var(--border-dim);padding:12px 0;">
-        <div class="pp-stat pp-tappable" id="ppFollowersStat" role="button" tabindex="0" aria-label="View network"><b id="ppFollowers">0</b><span>Network</span></div>
-        <div class="pp-stat pp-tappable" id="ppFollowingStat" role="button" tabindex="0" aria-label="View signals"><b id="ppFollowing">0</b><span>Signals</span></div>
-        <div class="pp-stat pp-tappable" id="ppLikesStat" role="button" tabindex="0" aria-label="View flashes"><b id="ppLikes">0</b><span>Flashes</span></div>
       </div>
       <!-- Pinned photos: explicitly picked, independent of portfolio order. -->
       <div id="ppPinsSection" style="display:none;">
@@ -2187,6 +2209,7 @@
       <div class="pp-tabs" id="ppTabsPublic" role="tablist">
         <button type="button" class="pp-tab active" data-tab="portfolio" role="tab">Portfolio</button>
         <button type="button" class="pp-tab" data-tab="posts" role="tab">Posts</button>
+        <button type="button" class="pp-tab" data-tab="awards" role="tab">Awards</button>
         <button type="button" class="pp-tab" data-tab="duels" role="tab">Duels</button>
         <!-- Book tab: shown by ppUpdateBookTab only when the operator
              has booking set up (a booking link or session packages).
@@ -2243,8 +2266,22 @@
           <button type="button" class="pp-btn pp-posts-more" id="ppPostsMorePublic" hidden>Load more</button>
         </div>
       </div>
+      <div id="ppTabPublicAwards" hidden>
+        <div class="pp-card" style="margin-top:12px;">
+          <div class="card-header">
+            <img src="/custom-site-titles/badge-case.png?v=20261119a" alt="Badge Case" onerror="this.style.display='none';this.nextElementSibling.hidden=false;" />
+            <span class="title-fallback" hidden>Badge Case</span>
+            <span class="badge" id="ppAwardsCount">0 earned</span>
+          </div>
+          <div id="ppAwardsGridPublic"></div>
+        </div>
+      </div>
       <div id="ppTabPublicDuels" hidden>
         <div class="pp-card" style="margin-top:12px;">
+          <div class="card-header">
+            <img src="/custom-site-titles/duels.png?v=20261119a" alt="Duels" onerror="this.style.display='none';this.nextElementSibling.hidden=false;" />
+            <span class="title-fallback" hidden>Duels</span>
+          </div>
           <div id="ppDuelsShowcasePublic"><p class="ppd-empty">Loading duels…</p></div>
         </div>
       </div>
@@ -4640,16 +4677,68 @@ var _pfProCache = null;
         card.style.display = 'block';
       } catch (e) { _ppPublicClubsLoaded = false; }
     }
+    /* Public Awards: earned badges only — no locked tiles, chase list,
+       share or replay (those are the owner's). Reads earnedBadges,
+       the id list syncPublicProfile mirrors onto publicProfiles;
+       badgeCount alone cannot name them. Profiles that have not
+       synced since the mirror shipped say so plainly instead of
+       showing an empty case that reads as "no awards". */
+    function ppRenderPublicAwards(info) {
+      var grid = document.getElementById('ppAwardsGridPublic');
+      var count = document.getElementById('ppAwardsCount');
+      if (!grid) return;
+      var defs = (window.CDBadges && typeof window.CDBadges.defs === 'function') ? window.CDBadges.defs() : {};
+      var ids = (info && Array.isArray(info.earnedBadges)) ? info.earnedBadges.filter(function (id) { return !!defs[id]; }) : null;
+      if (ids === null) {
+        if (count) count.textContent = ((info && info.badgeCount) || 0) + ' earned';
+        grid.innerHTML = '<p class="pp-awards-empty">' + (((info && info.badgeCount) || 0) > 0
+          ? 'Awards appear here once this operator\u2019s profile syncs.'
+          : 'No awards yet.') + '</p>';
+        return;
+      }
+      if (count) count.textContent = ids.length + ' earned';
+      if (!ids.length) {
+        grid.innerHTML = '<p class="pp-awards-empty">No awards yet.</p>';
+        return;
+      }
+      grid.innerHTML = '';
+      var wrap = document.createElement('div');
+      wrap.className = 'pp-awards-grid';
+      ids.forEach(function (id) {
+        var b = defs[id];
+        var tile = document.createElement('div');
+        tile.className = 'badge-tile' + (b.rarity ? ' rarity-' + b.rarity : '');
+        if (b.art) {
+          var img = document.createElement('img');
+          img.className = 'badge-art'; img.src = b.art; img.alt = b.name; img.loading = 'lazy';
+          tile.appendChild(img);
+        } else {
+          var em = document.createElement('span');
+          em.className = 'badge-emoji'; em.textContent = b.emoji || '';
+          tile.appendChild(em);
+        }
+        var nm = document.createElement('div');
+        nm.className = 'badge-name'; nm.textContent = b.name;
+        tile.appendChild(nm);
+        var ds = document.createElement('div');
+        ds.className = 'badge-desc'; ds.textContent = b.desc || '';
+        tile.appendChild(ds);
+        wrap.appendChild(tile);
+      });
+      grid.appendChild(wrap);
+    }
     function ppShowTabPublic(name) {
       _ppActivePublicTab = name;
       var port = document.getElementById('ppTabPublicPortfolio');
       var posts = document.getElementById('ppTabPublicPosts');
       var duels = document.getElementById('ppTabPublicDuels');
+      var awards = document.getElementById('ppTabPublicAwards');
       var about = document.getElementById('ppTabPublicAbout');
       var book = document.getElementById('ppTabPublicBook');
       if (port) port.hidden = (name !== 'portfolio');
       if (posts) posts.hidden = (name !== 'posts');
       if (duels) duels.hidden = (name !== 'duels');
+      if (awards) awards.hidden = (name !== 'awards');
       if (about) about.hidden = (name !== 'about');
       if (book) book.hidden = (name !== 'book');
       document.querySelectorAll('#ppTabsPublic .pp-tab').forEach(function (b) {
@@ -4712,10 +4801,17 @@ var _pfProCache = null;
       a.className = 'pp-post';
       a.href = 'feed.html#' + encodeURIComponent(id);
       var ms = (typeof ppTsMs === 'function') ? ppTsMs(d.createdAt) : 0;
-      var time = document.createElement('div');
+      var meta = document.createElement('div');
+      meta.className = 'pp-post-meta';
+      var origin = document.createElement('span');
+      origin.className = 'pp-post-origin';
+      origin.textContent = 'Signal';
+      meta.appendChild(origin);
+      var time = document.createElement('span');
       time.className = 'pp-post-time';
       time.textContent = ppFmtPostDate(ms);
-      a.appendChild(time);
+      meta.appendChild(time);
+      a.appendChild(meta);
       if (d.text) {
         var t = document.createElement('div');
         t.className = 'pp-post-text';
@@ -7398,6 +7494,7 @@ var _pfProCache = null;
       // Public view: the cover toggle shows the operator's state, display only.
       ppSetOth(info.openToHire === true, false);
       ppRenderPublicBadges(info);
+      ppRenderPublicAwards(info);
       ppPlaceHeaderBits('ppCover', 'ppNameRow');
       setupProfileTabs();
       document.getElementById('ppXP').textContent = info.xp || 0;
