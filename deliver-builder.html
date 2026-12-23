@@ -726,10 +726,17 @@ $('copyDeliverPageLink').addEventListener('click', function () {
   }
 });
 
-/* ---------- Showcase toggle (Selected Work on profile, max 6) ---------- */
+/* ---------- Showcase toggle (Selected Work on profile, max 6) ----------
+   The profile reads ONLY the showcaseGalleries mirror, so the private
+   flag and the mirror write commit as one batch: either both land or
+   neither does. A failed save shows an error and stays on this page —
+   never a success toast for a showcase the profile cannot see, and
+   never a route away before the save is confirmed. */
 var MAX_SHOWCASE = 6;
+var showcaseBusy = false;
 async function toggleShowcase(uid, gid, title, on) {
-  if (!window.db) return;
+  if (!window.db || showcaseBusy) return;
+  showcaseBusy = true;
   var userRef = window.db.collection('users').doc(uid);
   var col = userRef.collection('galleries');
   try {
@@ -737,6 +744,23 @@ async function toggleShowcase(uid, gid, title, on) {
     if (!privateSnap.exists) throw new Error('gallery-missing');
     var galleryData = privateSnap.data() || {};
     if (on) {
+      /* Galleries the profile would silently filter out (no photos,
+         expired) or the rules would reject (mirror caps at 50 images)
+         get a plain reason here instead of a fake success. */
+      var photoCount = (galleryData.images || []).length;
+      if (!photoCount) {
+        toast('Add photos to this gallery first — an empty gallery cannot show on your profile.');
+        return;
+      }
+      if (photoCount > 50) {
+        toast('Showcase holds up to 50 photos. This gallery has ' + photoCount + ' — trim it first.');
+        return;
+      }
+      if (galleryData.expiresAt && galleryData.expiresAt.toDate &&
+          galleryData.expiresAt.toDate() < new Date()) {
+        toast('This gallery has expired — extend it before showcasing.');
+        return;
+      }
       var snap = await col.where('showcase', '==', true).get();
       if (!galleryData.showcase && snap.size >= MAX_SHOWCASE) {
         toast('You can showcase up to ' + MAX_SHOWCASE + ' shoots. Remove one first.');
@@ -744,29 +768,33 @@ async function toggleShowcase(uid, gid, title, on) {
       }
       if (!confirm('Show "' + title + '" on your public profile? Anyone visiting your profile will see this gallery.')) return;
       var showcaseAt = galleryData.showcaseAt || firebase.firestore.FieldValue.serverTimestamp();
-      await col.doc(gid).update({ showcase: true, showcaseAt: showcaseAt });
       galleryData.showcase = true;
       galleryData.showcaseAt = showcaseAt;
-      try {
-        await userRef.collection('showcaseGalleries').doc(gid)
-          .set(showcasePayload(gid, galleryData));
-      } catch (mirrorErr) {
-        console.warn('Showcase mirror deferred to migration:', mirrorErr);
-      }
+      var addBatch = window.db.batch();
+      addBatch.update(col.doc(gid), { showcase: true, showcaseAt: showcaseAt });
+      addBatch.set(userRef.collection('showcaseGalleries').doc(gid),
+        showcasePayload(gid, galleryData));
+      await addBatch.commit();
       toast('Added to your profile showcase.');
+      /* Save confirmed — now route to the profile so the operator sees
+         it standing in Selected Work instead of guessing. */
+      setTimeout(function () {
+        window.location.href = '/profile.html#selectedWorkCard';
+      }, 900);
     } else {
-      await col.doc(gid).update({ showcase: false });
-      try {
-        await userRef.collection('showcaseGalleries').doc(gid).delete();
-      } catch (mirrorErr) {
-        console.warn('Showcase mirror delete deferred:', mirrorErr);
-      }
+      var removeBatch = window.db.batch();
+      removeBatch.update(col.doc(gid), { showcase: false });
+      removeBatch.delete(userRef.collection('showcaseGalleries').doc(gid));
+      await removeBatch.commit();
       toast('Removed from showcase.');
+      loadGalleries();
     }
-    loadGalleries();
   } catch (e) {
     console.warn('Showcase toggle failed:', e);
-    toast('Could not update showcase — try again.');
+    toast('Could not update showcase — nothing was saved. Try again.');
+    loadGalleries();
+  } finally {
+    showcaseBusy = false;
   }
 }
 
