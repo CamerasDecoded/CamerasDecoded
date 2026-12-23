@@ -44,7 +44,7 @@ padding:16px;margin-bottom:12px;cursor:pointer;animation:fadeUp .4s var(--ease)}
 display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .club-meta{display:flex;align-items:center;gap:12px;font-family:var(--font-d);font-size:11px;color:var(--muted-2)}
 .club-meta .members{color:var(--green)}
-.club-card.branded{border-left:3px solid var(--card-accent,var(--green))}
+.club-card.branded{border-color:var(--card-accent,var(--green))}
 .mode-chip{font-family:var(--font-d);font-size:9px;letter-spacing:.08em;border:1px solid var(--card-accent,var(--green));color:var(--card-accent,var(--green));border-radius:999px;padding:2px 8px}
 .discovery-note{font-size:13px;color:var(--muted);line-height:1.55;margin-bottom:16px}
 .sec-title{display:flex;align-items:center;gap:12px;margin:26px 0 12px}
@@ -75,7 +75,37 @@ border-radius:10px;color:var(--text);font-family:var(--font-b);font-size:14px;pa
 border-radius:10px;padding:12px;font-family:var(--font-d);font-size:13px;cursor:pointer}
 .btn-create{flex:2;background:var(--green);border:none;color:#0a0a0a;border-radius:10px;
 padding:12px;font-family:var(--font-d);font-size:13px;font-weight:700;cursor:pointer}
-@media(max-width:640px){.club-card{background:transparent;border:none;border-bottom:1px solid var(--border);border-radius:0;padding-left:0;padding-right:0}.club-card.branded{border-left:none}}
+.club-card{padding:0;overflow:hidden;border-radius:20px}
+.club-hero{position:relative;min-height:300px;display:flex;flex-direction:column;justify-content:flex-end;
+padding:20px;background:linear-gradient(160deg,#16240f,#0a0f08 55%,#050605)}
+.club-hero img.bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.club-hero::after{content:'';position:absolute;inset:0;
+background:linear-gradient(180deg,rgba(0,0,0,.25),transparent 35%,rgba(0,0,0,.82))}
+.club-hero>*{position:relative;z-index:1}
+.avatar-stack{display:flex;align-items:center;margin-bottom:10px}
+.avatar-stack .av{width:38px;height:38px;border-radius:50%;border:2px solid rgba(255,255,255,.85);
+background:#1c2b12;color:var(--green);display:flex;align-items:center;justify-content:center;
+font-family:var(--font-d);font-size:13px;font-weight:700;margin-left:-10px}
+.avatar-stack .av:first-child{margin-left:0}
+.avatar-stack .more{background:rgba(10,14,8,.85);color:#fff;font-size:11px}
+.club-hero .club-name{font-size:26px;line-height:1.15;text-shadow:0 2px 14px rgba(0,0,0,.6)}
+.club-hero .club-desc{color:rgba(255,255,255,.85);font-size:14px}
+.club-hero .club-meta{color:rgba(255,255,255,.75)}
+.club-foot{display:flex;align-items:center;gap:10px;margin-top:14px}
+.view-club{margin-left:auto;background:rgba(10,14,8,.72);backdrop-filter:blur(10px);
+border:1px solid var(--green-border);color:#fff;border-radius:12px;padding:11px 18px;
+font-family:var(--font-d);font-size:12px;font-weight:700;cursor:pointer;min-height:44px}
+.view-club:active{transform:scale(.98)}
+#cdClubToast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 96px);
+transform:translate(-50%,16px);z-index:300;max-width:min(92vw,440px);opacity:0;pointer-events:none;
+background:rgba(8,12,8,.82);backdrop-filter:blur(16px) saturate(1.4);
+border:1px solid var(--green-border);border-radius:14px;padding:13px 18px;color:#fff;
+font-size:14px;font-weight:600;text-align:center;transition:opacity .25s var(--ease),transform .25s var(--ease);
+box-shadow:0 12px 40px rgba(0,0,0,.55)}
+#cdClubToast.show{opacity:1;transform:translate(-50%,0)}
+#cdClubToast.err{border-color:rgba(255,90,90,.55)}
+.btn-create:disabled{opacity:.55;cursor:wait}
+@media(max-width:640px){.club-card{margin-left:-16px;margin-right:-16px;border:none;border-radius:0}.club-hero{min-height:300px}}
 @media(min-width:768px){.wrap{padding-top:24px}.modal{align-items:center}.sheet{border-radius:20px}}
 /* ============================================================
    DESKTOP LAYOUT (2026-11-17) — the clubs container uses the content area
@@ -137,6 +167,7 @@ padding:12px;font-family:var(--font-d);font-size:13px;font-weight:700;cursor:poi
     </div>
   </div>
 
+<div id="cdClubToast" role="status" aria-live="polite"></div>
 <script>
 (function(){
 const list = document.getElementById('clubList');
@@ -151,14 +182,27 @@ function clubCard(id,d,unreadTotal){
   const kind=d.type==='crew'?'Crew':d.type==='cohort'?'Shared group':'Club';
   const tag=(branding&&branding.tagline)||d.description||'';
   const priv=d.visibility!=='public';
-  el.innerHTML='<div class="club-name-row"><div class="club-name">'+esc(d.name)+'</div>'+
+  const members=d.memberCount||1;
+  const initial=esc(((d.ownerName||'O').trim()[0]||'O').toUpperCase());
+  const banner=(branding&&branding.bannerUrl)||d.bannerUrl||'';
+  el.innerHTML='<div class="club-hero">'+
+    '<div class="avatar-stack"><span class="av">'+initial+'</span>'+
+    (members>1?'<span class="av more">+'+(members-1)+'</span>':'')+'</div>'+
+    '<div class="club-name-row"><div class="club-name">'+esc(d.name)+'</div>'+
     (unreadTotal?'<span class="unread-badge" aria-label="'+unreadTotal+' unread">'+
       (window.CDGroupRoom?window.CDGroupRoom.badgeText(unreadTotal):unreadTotal)+'</span>':'')+'</div>'+
     (tag?'<div class="club-desc">'+esc(tag)+'</div>':'')+
-    '<div class="club-meta"><span class="members">'+(d.memberCount||1)+' member'+((d.memberCount||1)>1?'s':'')+'</span><span class="mode-chip">'+kind.toUpperCase()+'</span>'+
+    '<div class="club-foot"><div class="club-meta"><span class="members">'+members+' member'+(members>1?'s':'')+'</span><span class="mode-chip">'+kind.toUpperCase()+'</span>'+
     (priv?'<span class="mode-chip">PRIVATE</span>':'')+
     ((branding&&branding.town)?'<span>'+esc(branding.town)+'</span>':'')+
-    '<span>by '+esc(d.ownerName||'Operator')+'</span></div>';
+    '<span>by '+esc(d.ownerName||'Operator')+'</span></div>'+
+    '<button type="button" class="view-club">View club</button></div></div>';
+  if(banner){
+    const bg=document.createElement('img');
+    bg.className='bg'; bg.alt=''; bg.loading='lazy'; bg.src=banner;
+    bg.onerror=()=>bg.remove();
+    el.querySelector('.club-hero').prepend(bg);
+  }
   el.onclick=()=>{ location.href='/group.html?id='+id; };
   return el;
 }
@@ -242,34 +286,68 @@ document.getElementById('btnNew').onclick=()=>{
 };
 document.getElementById('btnCancel').onclick=()=>modal.classList.remove('open');
 modal.onclick=(e)=>{ if(e.target===modal) modal.classList.remove('open'); };
+let clubToastTimer=null;
+function clubToast(msg,isErr){
+  const t=document.getElementById('cdClubToast');
+  if(!t) return;
+  t.textContent=msg;
+  t.className='show'+(isErr?' err':'');
+  clearTimeout(clubToastTimer);
+  clubToastTimer=setTimeout(()=>{ t.className=''; },3600);
+}
+let creating=false;
 document.getElementById('btnCreate').onclick=async()=>{
+  if(creating) return;
   const name=document.getElementById('fName').value.trim();
   const desc=document.getElementById('fDesc').value.trim();
-  if(!name){ return; }
+  if(!name){ clubToast('Name your club first.',true); document.getElementById('fName').focus(); return; }
   const u=firebase.auth().currentUser;
-  if(!u) return;
+  if(!u){ clubToast('Sign in to create a club.',true); location.href='/login.html?next=/groups.html'; return; }
+  const btn=document.getElementById('btnCreate');
+  creating=true; btn.disabled=true; btn.textContent='Creating\u2026';
   const userName=(window.USER&&window.USER.name)||u.displayName||'Operator';
+  const db=firebase.firestore();
+  let ref=null;
   try{
     const gtype=document.getElementById('fType').value||'club';
-    const ref=await firebase.firestore().collection('groups').add({
+    ref=await db.collection('groups').add({
       name:name, description:desc, type:gtype,
       ownerUid:u.uid, ownerName:userName, memberCount:1,
       createdAt:firebase.firestore.FieldValue.serverTimestamp(),
       hostSinceAt:firebase.firestore.FieldValue.serverTimestamp(),
       visibility:'public', mode:'shared'
     });
-    await ref.collection('members').doc(u.uid).set({
+    /* Seat the owner. Rules read the group doc, so this must follow
+       the create; one retry, then open the club anyway — the room
+       heals membership on visit. Never leave a created club behind
+       a silent button again. */
+    const seat=()=>ref.collection('members').doc(u.uid).set({
       role:'owner', uid:u.uid,
       joinedAt:firebase.firestore.FieldValue.serverTimestamp()
     });
+    try{ await seat(); }catch(e1){ try{ await seat(); }catch(e2){} }
     if(window.CDGroupRoom){
-      const grc=window.CDGroupRoom.createGroupRoom(
-        {db:firebase.firestore(),firebase:firebase});
-      await grc.rememberGroup(u.uid,ref.id);
-      await grc.markSeen(u.uid,ref.id);
+      const grc=window.CDGroupRoom.createGroupRoom({db:db,firebase:firebase});
+      try{ await grc.rememberGroup(u.uid,ref.id); await grc.markSeen(u.uid,ref.id); }catch(e){}
     }
-    location.href='/group.html?id='+ref.id;
-  }catch(e){}
+    /* Signal presence: announce in All + the Clubs tab. */
+    const announce=()=>db.collection('feedItems').add({
+      type:'club_post', actorUid:u.uid, actorName:userName,
+      actorAvatar:(window.USER&&window.USER.avatar)||u.photoURL||null,
+      text:userName+' started '+name, clubName:name,
+      imageUrl:null, targetType:'group', targetId:ref.id,
+      createdAt:firebase.firestore.FieldValue.serverTimestamp(),
+      visibility:'public'
+    });
+    try{ await announce(); }catch(e1){ try{ await announce(); }catch(e2){} }
+    modal.classList.remove('open');
+    clubToast(name+' is live \u2014 opening your club.');
+    setTimeout(()=>{ location.href='/group.html?id='+ref.id; },900);
+  }catch(e){
+    if(ref){ location.href='/group.html?id='+ref.id; return; }
+    creating=false; btn.disabled=false; btn.textContent='Create Club';
+    clubToast('Could not create that club. Check your connection and try again.',true);
+  }
 };
 
 loadClubs();
