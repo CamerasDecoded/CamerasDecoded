@@ -4829,6 +4829,27 @@ var _pfProCache = null;
         (d.visibility !== 'public' ? ' \u00b7 Private' : '') + '</span></span>' +
         '<span class="pp-club-go">VIEW</span></a>';
     }
+    function ppDedupeClubs(items) {
+      var groups = {};
+      items.forEach(function (it) {
+        var k = (it.d.ownerUid || '') + '|' + (it.d.type || 'club') + '|' +
+          String(it.d.name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+        (groups[k] = groups[k] || []).push(it);
+      });
+      var keep = {};
+      Object.keys(groups).forEach(function (k) {
+        var best = groups[k].slice().sort(function (a, b) {
+          var dm = (b.d.memberCount || 1) - (a.d.memberCount || 1);
+          if (dm) return dm;
+          var am = a.d.createdAt && a.d.createdAt.toMillis ? a.d.createdAt.toMillis() : 0;
+          var bm = b.d.createdAt && b.d.createdAt.toMillis ? b.d.createdAt.toMillis() : 0;
+          if (am && bm) return am - bm;
+          return am ? -1 : (bm ? 1 : 0);
+        })[0];
+        keep[best.id] = true;
+      });
+      return items.filter(function (it) { return keep[it.id]; });
+    }
     var _ppOwnClubsLoaded = false;
     async function ppLoadOwnClubs() {
       if (_ppOwnClubsLoaded) return;
@@ -4847,7 +4868,7 @@ var _pfProCache = null;
             .then(function (sn) { return sn.exists ? { id: id, d: sn.data() || {} } : null; })
             .catch(function () { return null; });
         }));
-        var mine = snaps.filter(Boolean);
+        var mine = ppDedupeClubs(snaps.filter(Boolean));
         list.innerHTML = mine.length ? mine.map(function (m) { return ppClubRow(m.id, m.d); }).join('')
           : '<p style="font-size:13px;color:var(--text-dim);padding:8px 0;">No clubs yet. <a href="/groups.html" style="color:var(--green);">Find or start one</a>.</p>';
         card.style.display = 'block';
@@ -4866,8 +4887,9 @@ var _pfProCache = null;
       try {
         var snap = await firebase.firestore().collection('groups')
           .where('visibility', '==', 'public').where('ownerUid', '==', uid).limit(12).get();
-        var rows = [];
-        snap.forEach(function (doc) { rows.push(ppClubRow(doc.id, doc.data() || {})); });
+        var found = [];
+        snap.forEach(function (doc) { found.push({ id: doc.id, d: doc.data() || {} }); });
+        var rows = ppDedupeClubs(found).map(function (m) { return ppClubRow(m.id, m.d); });
         if (!rows.length) return;
         list.innerHTML = rows.join('');
         card.style.display = 'block';
