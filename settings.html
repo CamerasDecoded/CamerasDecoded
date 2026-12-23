@@ -165,6 +165,12 @@
     .conf-slider { width: 100%; accent-color: var(--green); }
     .conf-scale { display: flex; justify-content: space-between; font-size: 10px; color: #666; margin-top: 6px; }
     .pain-counter { font-size: 12px; color: var(--text-muted); margin-top: 8px; }
+    /* Profile About editor: same words as the profile About tab. */
+    .about-text-input { width: 100%; box-sizing: border-box; background: #141414; border: 1px solid var(--border-dim); border-radius: 10px; color: #fff; padding: 12px; font-size: 15px; font-family: inherit; line-height: 1.55; resize: vertical; min-height: 110px; }
+    .about-text-input:focus { outline: none; border-color: var(--green); }
+    .about-text-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; }
+    .about-text-count { font-family: var(--mono); font-size: 11px; color: var(--text-muted); letter-spacing: 1px; }
+    .btn-save:disabled { opacity: .55; cursor: default; }
 
     /* Delete account (danger zone) */
     .danger-card { border-color: rgba(255,107,107,.35); }
@@ -394,6 +400,18 @@
     </div>
     <div class="prof-hint" id="profileHint">Pick your brand, at least one lens, and at least one interest.</div>
     <div class="save-row"><button class="btn-save" id="saveGearBtn"><i class="fas fa-save"></i> Save</button></div>
+  </div>
+
+  <!-- Your About: the story on the public profile About tab -->
+  <div class="card" id="profileAboutCard">
+    <div class="card-header"><span class="title-fallback">Your About</span></div>
+    <p class="prof-hint" style="margin-top:0;">Your story, in your words. This is the About visitors read on your public profile — who you shoot, where, and what working with you is like.</p>
+    <label for="profileAboutInput" style="position:absolute;left:-9999px;">Your About</label>
+    <textarea class="about-text-input" id="profileAboutInput" maxlength="600" rows="5" placeholder="I shoot portraits and small weddings around Minneapolis. Calm on the day, fast with the gallery — most clients have their photos inside a week."></textarea>
+    <div class="about-text-row">
+      <span class="about-text-count" id="profileAboutCount">0 / 600</span>
+      <button type="button" class="btn-save" id="saveProfileAboutBtn">Save About</button>
+    </div>
   </div>
 
   <!-- About You -->
@@ -681,6 +699,7 @@ const ABOUT_SELECTS = [
 ];
 
 document.addEventListener('DOMContentLoaded', function() {
+  setupProfileAbout(null, {});
   if (!window.firebase || !firebase.auth) { cdToast('Sign in required'); return; }
   firebase.auth().onAuthStateChanged(function(user) {
     if (!user) { window.location.href = '/login.html'; return; }
@@ -740,6 +759,7 @@ async function loadSettings(user) {
       var c = document.querySelector('#interestRow .chip[data-interest="' + i + '"]');
       if (c) c.classList.add('selected');
     });
+    setupProfileAbout(user, d);
     // About selects
     ABOUT_SELECTS.forEach(function(pair) {
       var sel = document.getElementById(pair[0]);
@@ -917,6 +937,63 @@ function setupInstructorAvatar(user, d) {
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(link).then(function () { done(true); }, function () { done(false); });
     } else { done(false); }
+  });
+}
+
+/* Profile About editor (Settings door): same field the profile About
+   tab edits — publicProfiles.about, mirrored to users.about in one
+   batch so the two doors can never disagree. The public record is
+   what visitors read, so it wins on load when it has words. */
+var profileAboutDirty = false;
+function profileAboutCount() {
+  var input = document.getElementById('profileAboutInput');
+  var count = document.getElementById('profileAboutCount');
+  if (input && count) count.textContent = input.value.length + ' / 600';
+}
+function setupProfileAbout(user, d) {
+  var input = document.getElementById('profileAboutInput');
+  var btn = document.getElementById('saveProfileAboutBtn');
+  if (!input || !btn) return;
+  if (!profileAboutDirty) {
+    input.value = String((d && d.about) || '').slice(0, 600);
+    profileAboutCount();
+  }
+  if (window.db && user) {
+    window.db.collection('publicProfiles').doc(user.uid).get().then(function (snap) {
+      var pub = snap && snap.exists ? String((snap.data() || {}).about || '') : '';
+      if (pub && !profileAboutDirty) {
+        input.value = pub.slice(0, 600);
+        profileAboutCount();
+      }
+    }).catch(function () {});
+  }
+  if (btn.dataset.bound) return;
+  btn.dataset.bound = '1';
+  input.addEventListener('input', function () { profileAboutDirty = true; profileAboutCount(); });
+  btn.addEventListener('click', async function () {
+    if (!window.db || !userDocRef || btn.disabled) return;
+    var uid = (window.firebase && firebase.auth && firebase.auth().currentUser)
+      ? firebase.auth().currentUser.uid : null;
+    if (!uid) { cdToast('Sign in to save your About.', 'error'); return; }
+    var v = input.value.trim().slice(0, 600);
+    btn.disabled = true;
+    btn.textContent = 'Saving…';
+    try {
+      var batch = window.db.batch();
+      batch.set(window.db.collection('publicProfiles').doc(uid),
+        { about: v, updatedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
+      batch.update(userDocRef, { about: v });
+      await batch.commit();
+      profileAboutDirty = false;
+      input.value = v;
+      profileAboutCount();
+      cdToast(v ? 'About saved — live on your public profile' : 'About cleared');
+    } catch (e) {
+      cdToast('Your About could not be saved — nothing was changed. Check your connection and try again.', 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Save About';
+    }
   });
 }
 
