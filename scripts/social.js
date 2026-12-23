@@ -299,6 +299,9 @@
       coverPhoto: data.coverPhoto || '',
       bio: data.bio || '',
       badgeCount: Object.keys(badges).length,
+      // Earned badge ids, so the public Awards tab can name them
+      // (badgeCount alone cannot). Ids only — no dates, no progress.
+      earnedBadges: Object.keys(badges).slice(0, 200),
       streakDays: (data.dailyStreak && data.dailyStreak.count) || data.streak || 0,
       // Trophy stats the public view renders. xp/arenaWins were read by
       // the public trophy but never written here, so visitors always saw
@@ -321,7 +324,7 @@
       if (e && e.code === 'permission-denied') {
         var legacy = {};
         Object.keys(payload).forEach(function (k) {
-          if (k !== 'xp' && k !== 'arenaWins') legacy[k] = payload[k];
+          if (k !== 'xp' && k !== 'arenaWins' && k !== 'earnedBadges') legacy[k] = payload[k];
         });
         return ref.set(legacy, { merge: true }).catch(function () {});
       }
