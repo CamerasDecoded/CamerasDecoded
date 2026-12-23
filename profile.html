@@ -1998,7 +1998,7 @@
       padding:8px 12px; margin:14px 0 14px; text-align:center;
     }
     #ppPreviewBar a { color:#fff; }
-    /* Pinned photos: the first three portfolio shots, above the grid. */
+    /* Pinned photos: explicitly picked (pinRank), independent of portfolio order. */
     .pp-pins-head {
       font-family: var(--mono); font-size: 10px; letter-spacing: 2px;
       text-transform: uppercase; color: var(--text-faint); margin: 0 0 10px;
@@ -2009,6 +2009,26 @@
     .pp-pin { position: relative; aspect-ratio: 3/4; border-radius: 12px; overflow: hidden; border: 1px solid var(--border-dim); cursor: pointer; background: rgba(255,255,255,.02); }
     .pp-pin img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .pp-pin:active { transform: scale(.97); }
+    .pp-pins-edit {
+      -webkit-appearance: none; appearance: none; background: none; border: none;
+      color: var(--green); font-family: var(--mono); font-size: 10px; letter-spacing: 1px;
+      text-transform: uppercase; cursor: pointer; padding: 6px 0 6px 12px;
+    }
+    .pp-pins-empty { font-size: 13px; color: var(--text-muted); margin: 0 0 20px; }
+    .pp-pin-pick-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 16px; }
+    .pp-pin-pick {
+      position: relative; aspect-ratio: 1; border-radius: 12px; overflow: hidden;
+      border: 2px solid transparent; cursor: pointer; padding: 0; background: rgba(255,255,255,.02);
+    }
+    .pp-pin-pick img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .pp-pin-pick.selected { border-color: var(--green); }
+    .pp-pin-pick .rank {
+      position: absolute; top: 6px; right: 6px; width: 22px; height: 22px; border-radius: 50%;
+      background: var(--green); color: #06130a; font: 800 12px 'Montserrat', sans-serif;
+      display: none; align-items: center; justify-content: center;
+    }
+    .pp-pin-pick.selected .rank { display: flex; }
+    #ppPinSheet { padding-bottom: calc(28px + env(safe-area-inset-bottom, 0px)); }
     /* Portfolio placeholders: branded CSS/SVG tiles, never fake photos.
        One tap opens the upload flow; after the first save they all go away. */
     .pf-item.pf-placeholder {
@@ -2144,7 +2164,7 @@
         <div class="pp-stat pp-tappable" id="ppFollowingStat" role="button" tabindex="0" aria-label="View signals"><b id="ppFollowing">0</b><span>Signals</span></div>
         <div class="pp-stat pp-tappable" id="ppLikesStat" role="button" tabindex="0" aria-label="View flashes"><b id="ppLikes">0</b><span>Flashes</span></div>
       </div>
-      <!-- Pinned photos: the first three portfolio shots. -->
+      <!-- Pinned photos: explicitly picked, independent of portfolio order. -->
       <div id="ppPinsSection" style="display:none;">
         <div class="pp-pins-head">Pinned <span class="tag" id="ppPinsTag"></span></div>
         <div class="pp-pins" id="ppPinsRow"></div>
@@ -2322,9 +2342,9 @@
         <i class="fas fa-chevron-right" aria-hidden="true"></i>
       </a>
 
-      <!-- Pinned photos: the first three portfolio shots. -->
+      <!-- Pinned photos: explicitly picked, independent of portfolio order. -->
       <div id="pinsSection" style="display:none;">
-        <div class="pp-pins-head">Pinned <span class="tag" id="pinsTag"></span></div>
+        <div class="pp-pins-head"><span>Pinned <span class="tag" id="pinsTag"></span></span><button type="button" class="pp-pins-edit" id="pinsEditBtn">Edit pinned</button></div>
         <div class="pp-pins" id="pinsRow"></div>
       </div>
 
@@ -2612,6 +2632,20 @@
       <button type="button" class="pp-photo-row" id="ppPhotoChange"><i class="fas fa-camera"></i> Change photo</button>
       <button type="button" class="pp-photo-row danger" id="ppPhotoRemove">Remove photo</button>
     </div>
+  </div>
+
+  <!-- Edit pinned sheet: pick up to three portfolio photos to pin.
+       Pinned picks are stored per photo (pinRank) and never move when
+       the portfolio is reordered. Body-level like every sheet. -->
+  <div class="pp-sheet" id="ppPinSheet" role="dialog" aria-modal="true" aria-labelledby="ppPinH" hidden>
+    <div class="grab" aria-hidden="true"></div>
+    <button class="pp-close" id="ppPinClose" type="button" aria-label="Close">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+    <h3 id="ppPinH">Edit <span class="sig">pinned</span></h3>
+    <p class="pp-sheet-sub">Pick up to three. They sit above your tabs in the order you tap them, and reordering your portfolio will not change them.</p>
+    <div class="pp-pin-pick-grid" id="ppPinGrid"></div>
+    <button type="button" class="pp-btn chasing-border" id="ppPinSave" style="width:100%;justify-content:center;">Save pinned</button>
   </div>
 
   <!-- ===== BOTTOM NAV CONTAINER – with data-role="operator" ===== -->
@@ -3772,7 +3806,8 @@ var _pfProCache = null;
           if (v.url) pfItems.push({ id: d.id, url: v.url, order: v.order || 0,
             collection: (typeof v.collection === 'string' && v.collection.trim()) ? v.collection.trim() : '',
             views: (typeof v.views === 'number' && v.views >= 0) ? v.views : null,
-            deliveredThrough: v.deliveredThrough === true });
+            deliveredThrough: v.deliveredThrough === true,
+            pinRank: (typeof v.pinRank === 'number') ? v.pinRank : null });
         });
       } catch (e) { pfItems = []; }
     }
@@ -3891,7 +3926,7 @@ var _pfProCache = null;
       d.className = 'pf-empty-teach';
       d.style.columnSpan = 'all';
       d.innerHTML = '<b>Add your six strongest frames</b>' +
-        '<p>Clients book what they can see. Your first three shots pin above the tabs — lead with the work you want more of.</p>';
+        '<p>Clients book what they can see. Pin your three strongest above the tabs with Edit pinned — lead with the work you want more of.</p>';
       return d;
     }
 
@@ -3907,7 +3942,7 @@ var _pfProCache = null;
       count.classList.remove('is-preview');
       grid.innerHTML = '';
       grid.classList.toggle('pf-editing', pfEditing);
-      ppRenderPins('pinsRow', 'pinsSection');
+      ppRenderPins('pinsRow', 'pinsSection', true);
 
       if (!isPro) {
         editBar.style.display = 'none';
@@ -3967,15 +4002,35 @@ var _pfProCache = null;
       return d;
     }
 
-    // Pinned photos: the first three portfolio shots (the operator's own
-    // order — reorder in Edit mode to change which three are pinned).
-    function ppRenderPins(rowId, sectionId) {
+    // Pinned photos: explicitly picked per photo via pinRank (0, 1, 2),
+    // stored on the portfolio doc itself. Portfolio reorder writes only
+    // `order`, so it can never change the pins (owner bug, 2026-12-23:
+    // pins used to BE the first three in portfolio order, so every
+    // reorder silently re-pinned). Legacy profiles with no pinRank
+    // anywhere still show their first three until the owner saves an
+    // explicit pick; pinRank 99 is the explicit "pin nothing" marker so
+    // clearing every pin does not resurrect the legacy first three.
+    function pfPinnedItems() {
+      var ranked = pfItems.filter(function (it) {
+        return it.pinRank !== null && it.pinRank >= 0 && it.pinRank <= 2;
+      }).sort(function (a, b) { return a.pinRank - b.pinRank; });
+      if (ranked.length) return ranked.slice(0, 3);
+      if (pfItems.some(function (it) { return it.pinRank === 99; })) return [];
+      return pfItems.slice(0, 3);
+    }
+    function ppRenderPins(rowId, sectionId, isOwn) {
       var row = document.getElementById(rowId);
       var section = document.getElementById(sectionId);
       if (!row || !section) return;
       row.innerHTML = '';
-      var pins = pfItems.slice(0, 3);
-      if (!pins.length) { section.style.display = 'none'; return; }
+      var pins = pfPinnedItems();
+      if (!pins.length && !(isOwn && pfItems.length)) { section.style.display = 'none'; return; }
+      if (!pins.length) {
+        var empty = document.createElement('p');
+        empty.className = 'pp-pins-empty';
+        empty.textContent = 'Nothing pinned. Tap Edit pinned to pick up to three.';
+        row.appendChild(empty);
+      }
       pins.forEach(function (it, i) {
         var d = document.createElement('div');
         d.className = 'pp-pin';
@@ -3984,10 +4039,91 @@ var _pfProCache = null;
         d.appendChild(img);
         var crown = pfCrownEl(it);
         if (crown) d.appendChild(crown);
-        d.onclick = function () { pfOpenLightbox(i); };
+        d.onclick = function () { pfOpenLightbox(pfItems.indexOf(it)); };
         row.appendChild(d);
       });
       section.style.display = 'block';
+      if (isOwn) {
+        var editBtn = document.getElementById('pinsEditBtn');
+        if (editBtn) editBtn.onclick = ppOpenPinSheet;
+      }
+    }
+
+    /* Edit pinned picker: tap order is pin order. Saving writes pinRank
+       only — portfolio `order` is never touched here, and pfMove never
+       touches pinRank. The two stay independent. */
+    var _ppPinPicks = [];
+    var _ppPinSaving = false;
+    function ppRenderPinPicker() {
+      var grid = document.getElementById('ppPinGrid');
+      if (!grid) return;
+      grid.innerHTML = '';
+      pfItems.forEach(function (it) {
+        var rank = _ppPinPicks.indexOf(it.id);
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'pp-pin-pick' + (rank >= 0 ? ' selected' : '');
+        b.setAttribute('aria-pressed', rank >= 0 ? 'true' : 'false');
+        b.setAttribute('aria-label', rank >= 0 ? 'Pinned ' + (rank + 1) + ' — tap to unpin' : 'Pin this photo');
+        var img = document.createElement('img');
+        img.src = it.url; img.alt = ''; img.loading = 'lazy';
+        b.appendChild(img);
+        var badge = document.createElement('span');
+        badge.className = 'rank';
+        badge.textContent = rank >= 0 ? String(rank + 1) : '';
+        b.appendChild(badge);
+        b.onclick = function () {
+          var at = _ppPinPicks.indexOf(it.id);
+          if (at >= 0) _ppPinPicks.splice(at, 1);
+          else if (_ppPinPicks.length >= 3) { cdToast('Three pinned max — unpin one first', 'error'); return; }
+          else _ppPinPicks.push(it.id);
+          ppRenderPinPicker();
+        };
+        grid.appendChild(b);
+      });
+    }
+    function ppOpenPinSheet() {
+      var v = document.getElementById('ppVeil'), sh = document.getElementById('ppPinSheet');
+      if (!v || !sh) return;
+      _ppPinPicks = pfPinnedItems().map(function (it) { return it.id; });
+      ppRenderPinPicker();
+      sh.hidden = false;
+      requestAnimationFrame(function () { v.classList.add('open'); sh.classList.add('open'); });
+    }
+    function ppClosePinSheet() {
+      var v = document.getElementById('ppVeil'), sh = document.getElementById('ppPinSheet');
+      if (v) v.classList.remove('open');
+      if (sh) sh.classList.remove('open');
+      setTimeout(function () { if (sh && !sh.classList.contains('open')) sh.hidden = true; }, 340);
+    }
+    async function ppSavePins() {
+      if (_ppPinSaving || !currentUser) return;
+      _ppPinSaving = true;
+      var saveBtn = document.getElementById('ppPinSave');
+      if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Saving…'; }
+      try {
+        var batch = db.batch();
+        pfItems.forEach(function (it) {
+          var rank = _ppPinPicks.indexOf(it.id);
+          var ref = pfCollection(currentUser.uid).doc(it.id);
+          if (rank >= 0) batch.update(ref, { pinRank: rank });
+          else if (!_ppPinPicks.length && it === pfItems[0]) batch.update(ref, { pinRank: 99 });
+          else if (it.pinRank !== null) batch.update(ref, { pinRank: firebase.firestore.FieldValue.delete() });
+        });
+        await batch.commit();
+        pfItems.forEach(function (it) {
+          var rank = _ppPinPicks.indexOf(it.id);
+          it.pinRank = rank >= 0 ? rank : (!_ppPinPicks.length && it === pfItems[0] ? 99 : null);
+        });
+        ppClosePinSheet();
+        pfRenderOwn();
+        cdToast(_ppPinPicks.length ? 'Pinned updated' : 'Pinned cleared');
+      } catch (e) {
+        cdToast('Pinned could not be saved — nothing changed. Try again.', 'error');
+      } finally {
+        _ppPinSaving = false;
+        if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'Save pinned'; }
+      }
     }
 
     // Cover banner: the operator's own photo, or the CD brand background
@@ -4664,7 +4800,18 @@ var _pfProCache = null;
     async function pfDelete(it) {
       if (!confirm('Delete this photo from your portfolio?')) return;
       try {
-        await pfCollection(currentUser.uid).doc(it.id).delete();
+        var wasRanked = it.pinRank !== null && it.pinRank >= 0 && it.pinRank <= 2;
+        var remaining = pfItems.filter(function (x) { return x.id !== it.id; });
+        var rankedLeft = remaining.some(function (x) {
+          return x.pinRank !== null && x.pinRank >= 0 && x.pinRank <= 2;
+        });
+        var batch = db.batch();
+        batch.delete(pfCollection(currentUser.uid).doc(it.id));
+        if (wasRanked && !rankedLeft && remaining.length &&
+            !remaining.some(function (x) { return x.pinRank === 99; })) {
+          batch.update(pfCollection(currentUser.uid).doc(remaining[0].id), { pinRank: 99 });
+        }
+        await batch.commit();
         await pfReloadOwn();
         cdToast('Photo deleted');
       } catch (e) { cdToast('Delete failed', 'error'); }
@@ -4827,6 +4974,10 @@ var _pfProCache = null;
       // Edit toggle
       var et = document.getElementById('pfEditToggle');
       if (et) et.onclick = function () { pfEditing = !pfEditing; pfRenderOwn(); };
+      var pinClose = document.getElementById('ppPinClose');
+      if (pinClose) pinClose.onclick = ppClosePinSheet;
+      var pinSave = document.getElementById('ppPinSave');
+      if (pinSave) pinSave.onclick = ppSavePins;
 
       // Pro upsell
       var ub = document.getElementById('pfUnlockBtn');
@@ -4994,7 +5145,7 @@ var _pfProCache = null;
       if (!card || !grid) return;
       await pfLoad(uid);
       await pfLoadWins(uid);
-      ppRenderPins('ppPinsRow', 'ppPinsSection');
+      ppRenderPins('ppPinsRow', 'ppPinsSection', false);
       grid.innerHTML = '';
       if (!pfItems.length) {
         // Teaser: this operator's Arena entries as a portfolio preview
@@ -7072,9 +7223,9 @@ var _pfProCache = null;
       var closeBtn = document.getElementById('ppChallengeClose');
       if (closeBtn) closeBtn.addEventListener('click', ppCloseChallengeSheet);
       var veil = document.getElementById('ppVeil');
-      if (veil) veil.addEventListener('click', function () { ppCloseChallengeSheet(); ppCloseDuelsSheet(); ppClosePhotoSheet(); });
+      if (veil) veil.addEventListener('click', function () { ppCloseChallengeSheet(); ppCloseDuelsSheet(); ppClosePhotoSheet(); ppClosePinSheet(); });
       document.addEventListener('keydown', function (e) {
-        if (e.key === 'Escape') { ppCloseChallengeSheet(); ppCloseDuelsSheet(); ppClosePhotoSheet(); }
+        if (e.key === 'Escape') { ppCloseChallengeSheet(); ppCloseDuelsSheet(); ppClosePhotoSheet(); ppClosePinSheet(); }
       });
       var browseThemes = document.getElementById('ppBrowseThemes');
       if (browseThemes) browseThemes.addEventListener('click', ppOpenThemeSheet);
