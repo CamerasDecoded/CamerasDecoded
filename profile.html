@@ -1183,6 +1183,8 @@
     .pp-club-name{font-weight:700;font-size:15px}
     .pp-club-meta{font-size:12px;color:var(--text-dim);margin-top:2px}
     .pp-club-go{margin-left:auto;color:var(--green);font-family:var(--mono);font-size:11px;letter-spacing:1px}
+    .pp-club-main{margin-left:10px;background:none;border:1px solid rgba(141,235,0,.35);border-radius:8px;color:var(--green);font-family:var(--mono);font-size:10px;letter-spacing:1px;padding:6px 9px;cursor:pointer;flex:0 0 auto}
+    .pp-club-main.on{background:rgba(141,235,0,.14);border-color:var(--green)}
     .prof-group { margin-bottom: 22px; }
     .prof-group > .prof-label {
       display: block;
@@ -4843,7 +4845,12 @@ var _pfProCache = null;
        included, from joinedGroupIds); public About lists the public
        clubs this operator hosts. Joined-but-not-hosted clubs stay
        private to the owner until a public mirror exists. */
-    function ppClubRow(id, d) {
+    /* Main club (owner 2026-12-23): one public club an operator stands
+       behind; its name rides the Signal byline. Chosen here, stored on
+       publicProfiles (mainClubId/mainClubName). Private clubs cannot be
+       main — the byline is public. */
+    var _ppMainClubId = null;
+    function ppClubRow(id, d, own) {
       var initial = ppEsc(((d.name || 'C').trim()[0] || 'C').toUpperCase());
       var members = d.memberCount || 1;
       return '<a class="pp-club-row" href="/group.html?id=' + encodeURIComponent(id) + '">' +
@@ -4851,7 +4858,13 @@ var _pfProCache = null;
         '<span><span class="pp-club-name">' + ppEsc(d.name || 'Club') + '</span>' +
         '<span class="pp-club-meta" style="display:block;">' + members + ' member' + (members > 1 ? 's' : '') +
         (d.visibility !== 'public' ? ' \u00b7 Private' : '') + '</span></span>' +
-        '<span class="pp-club-go">VIEW</span></a>';
+        '<span class="pp-club-go">VIEW</span>' +
+        (own && d.visibility === 'public'
+          ? '<button type="button" class="pp-club-main' + (_ppMainClubId === id ? ' on' : '') +
+            '" data-main-club="' + ppEsc(id) + '" data-main-club-name="' + ppEsc(d.name || 'Club') + '">' +
+            (_ppMainClubId === id ? 'MAIN CLUB' : 'MAKE MAIN') + '</button>'
+          : '') +
+        '</a>';
     }
     function ppDedupeClubs(items) {
       var groups = {};
@@ -4893,9 +4906,36 @@ var _pfProCache = null;
             .catch(function () { return null; });
         }));
         var mine = ppDedupeClubs(snaps.filter(Boolean));
-        list.innerHTML = mine.length ? mine.map(function (m) { return ppClubRow(m.id, m.d); }).join('')
+        try {
+          var pp = await db.collection('publicProfiles').doc(u.uid).get();
+          _ppMainClubId = pp.exists ? (pp.data().mainClubId || null) : null;
+        } catch (e) {}
+        list.innerHTML = mine.length ? mine.map(function (m) { return ppClubRow(m.id, m.d, true); }).join('')
           : '<p style="font-size:13px;color:var(--text-dim);padding:8px 0;">No clubs yet. <a href="/groups.html" style="color:var(--green);">Find or start one</a>.</p>';
         card.style.display = 'block';
+        list.querySelectorAll('[data-main-club]').forEach(function (btn) {
+          btn.addEventListener('click', async function (ev) {
+            ev.preventDefault(); ev.stopPropagation();
+            if (btn.disabled) return;
+            btn.disabled = true;
+            var clearing = _ppMainClubId === btn.dataset.mainClub;
+            try {
+              await db.collection('publicProfiles').doc(u.uid).set({
+                mainClubId: clearing ? null : btn.dataset.mainClub,
+                mainClubName: clearing ? null : btn.dataset.mainClubName
+              }, { merge: true });
+              _ppMainClubId = clearing ? null : btn.dataset.mainClub;
+              list.querySelectorAll('[data-main-club]').forEach(function (b) {
+                var on = _ppMainClubId === b.dataset.mainClub;
+                b.classList.toggle('on', on);
+                b.textContent = on ? 'MAIN CLUB' : 'MAKE MAIN';
+              });
+            } catch (e) {
+              btn.textContent = 'TRY AGAIN';
+            }
+            btn.disabled = false;
+          });
+        });
       } catch (e) { _ppOwnClubsLoaded = false; }
     }
     var _ppPublicClubsLoaded = false;
