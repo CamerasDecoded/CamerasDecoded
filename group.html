@@ -209,6 +209,12 @@ font-family:var(--font-d);font-size:11px;cursor:pointer}
    presence over roster, one conversation feed. ---- */
 .wrap{max-width:1120px;padding:0 20px 170px}
 .back{position:relative;z-index:3;margin:4px 0 10px}
+.club-topbar{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.club-topbar .back{margin-bottom:10px}
+.club-share-btn{flex:none;width:40px;height:40px;display:flex;align-items:center;justify-content:center;background:none;border:none;color:#fff;cursor:pointer;padding:0;margin-bottom:10px}
+.club-share-btn svg{width:18px;height:18px;stroke:currentColor}
+.club-share-btn:active{transform:scale(.94)}
+.club-share-btn[hidden]{display:none}
 #hero{margin:0 -20px}
 .club-hero{position:relative;border:none;border-radius:0;border-top:3px solid var(--group-accent);
 background:var(--group-hero-gradient,linear-gradient(165deg,var(--group-bg),#08080a 72%)) !important;min-height:44vh;
@@ -449,7 +455,10 @@ border-radius:999px;padding:5px 10px}
 </head>
 <body>
   <div class="wrap">
-    <a class="back" id="backLink" href="/groups.html">&larr; All clubs</a>
+    <div class="club-topbar">
+      <a class="back" id="backLink" href="/groups.html">&larr; All clubs</a>
+      <button class="club-share-btn" id="btnShareClub" type="button" aria-label="Share this club" title="Share this club" hidden><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4"/><path d="M7 8l5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg></button>
+    </div>
     <div id="hero"><div class="loading">Loading club…</div></div>
     <div class="room-grid"><div class="room-main">
     <section id="hostNudgeSection" style="display:none"><div class="host-nudge" id="hostNudge"></div></section>
@@ -995,6 +1004,67 @@ function renderRailPhotos(){
   }
 }
 
+/* ---- CLUB SHARE (2026-12-23): share icon in the top bar.
+   Native share sheet first, copy-link fallback. Private-safe:
+   the button only appears once renderHero runs (a viewer who can
+   already see the room — the private gate never shows it), and
+   for a private room the shared words carry no club name or
+   description, just the room link, which itself reveals nothing
+   signed out and still needs host approval to join. The join
+   code is never part of a share. Instructor class rooms get no
+   share door — students join by enrolling, not by link. ---- */
+var clubShareBusy=false;
+function clubShareUrl(){
+  var slug=(clubData&&clubData.branding&&clubData.branding.slug)||'';
+  if(/^[a-z0-9][a-z0-9-]*$/.test(slug)) return 'https://camerasdecoded.com/g/'+slug;
+  return 'https://camerasdecoded.com/group.html?id='+encodeURIComponent(gid||'');
+}
+function clubShareToast(msg){
+  if(typeof cdToast==='function') cdToast(msg);
+}
+async function shareClub(){
+  if(clubShareBusy||!clubData) return;
+  clubShareBusy=true;
+  var url=clubShareUrl();
+  var payload=isShared
+    ? {title:(clubData.name||'Club')+' — Cameras Decoded',
+       text:'Join '+(clubData.name||'this club')+' on Cameras Decoded. Judged blind. Proven nightly.',
+       url:url}
+    : {title:'Cameras Decoded', text:'Join me on Cameras Decoded.', url:url};
+  try{
+    if(navigator.share){
+      await navigator.share(payload);
+    }else if(navigator.clipboard&&navigator.clipboard.writeText){
+      await navigator.clipboard.writeText(url);
+      clubShareToast('Club link copied');
+    }else{
+      window.prompt('Copy this club link:',url);
+    }
+  }catch(e){
+    if(e&&e.name==='AbortError'){ /* sheet dismissed — not an error */ }
+    else{
+      try{
+        await navigator.clipboard.writeText(url);
+        clubShareToast('Club link copied');
+      }catch(e2){
+        window.prompt('Copy this club link:',url);
+      }
+    }
+  }finally{
+    clubShareBusy=false;
+  }
+}
+function renderShareButton(){
+  var btn=document.getElementById('btnShareClub');
+  if(!btn) return;
+  var eligible=!!clubData&&!isArchived&&!(isCohort&&!clubData.partnerId);
+  btn.hidden=!eligible;
+  if(eligible&&!btn.dataset.bound){
+    btn.dataset.bound='1';
+    btn.addEventListener('click',shareClub);
+  }
+}
+
 function renderHero(){
   /* Class-words display (Phase B2): the group doc description, written
      by the dashboard edit UI (B1). A cohort room with no description
@@ -1019,7 +1089,7 @@ function renderHero(){
     descHtml+
     `<div class="club-hero-meta"><span>${clubData.memberCount||1} members</span>${townHtml}</div><div class="host-row" id="hostRow"></div>`+
     `<button class="presence" id="presenceBtn" type="button" aria-label="See everyone in the room"><span class="presence-stack" id="presenceStack"></span><span class="presence-line" id="presenceLine"></span></button></div>`;
-  wirePresence(); renderPresence(); renderHostRow();
+  wirePresence(); renderPresence(); renderHostRow(); renderShareButton();
   var bannerUrl=clubData.bannerUrl||(branding&&branding.bannerUrl);
   /* No banner set: the Arena image is the default banner for every
      group — partner, class, or club — over the partner gradient,
@@ -1269,6 +1339,7 @@ async function renderRequestControls(box){
 }
 function renderPrivateGate(){
   clearRoomShell();
+  var sb=document.getElementById('btnShareClub'); if(sb) sb.hidden=true;
   document.title='Private room — Cameras Decoded';
   var u=firebase.auth().currentUser;
   hero.innerHTML='<div class="private-gate">'+
