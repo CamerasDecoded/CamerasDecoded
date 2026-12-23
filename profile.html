@@ -6,7 +6,7 @@
   <title>Operator Profile — Cameras Decoded</title>
 
   <!-- ===== MASTER LOADER (injects header, bottom nav container, shared CSS) ===== -->
-  <script src="/scripts/master-loader.js?v=20261223a"></script>
+  <script src="/scripts/master-loader.js?v=20261223b"></script>
 
   <!-- ===== FIREBASE SDKs ===== -->
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
@@ -2199,6 +2199,7 @@
           <h2 class="pp-name" id="ppName">—</h2>
         </div>
         <p class="pp-username" id="ppUsername">—</p>
+        <p class="cd-online-label" id="ppOnline"><span class="cd-online-dot"></span>Online now</p>
         <p class="pp-spec" id="ppSpec" style="display:none;"></p>
         <p class="pp-bio" id="ppBio" style="display:none;"></p>
         <div class="pp-avail" id="ppAvail" style="display:none;"><span class="dot"></span><span id="ppAvailText"></span></div>
@@ -2363,6 +2364,7 @@
           <a class="tag founding-tag" id="foundingTag" title="Founding 200 member" href="/founding-200.html" hidden>200</a>
         </div>
         <p class="hero-username" id="heroUsername">—</p>
+        <p class="cd-online-label" id="heroOnline"><span class="cd-online-dot"></span>Online now</p>
         <p class="pp-spec" id="heroSpec" style="display:none;"></p>
         <p class="pp-bio" id="heroBio" style="display:none;"></p>
         <button type="button" class="pp-bio-edit" id="bioEditBtn">Add your one-line pitch</button>
@@ -3469,6 +3471,7 @@
       var und = document.getElementById('usernameDisplay');
       if (und) und.textContent = data.username || '—';
       document.getElementById('heroName').textContent = data.displayName || data.name || '—';
+      if (currentUser) ppWatchOnline(currentUser.uid, 'heroOnline');
       var heroU = document.getElementById('heroUsername');
       heroU.textContent = data.username ? '@' + data.username : '—';
       var emd = document.getElementById('emailDisplay');
@@ -4700,6 +4703,27 @@ var _pfProCache = null;
     // is a live switch saved to publicProfiles; public view it is display
     // only (disabled), showing the operator's state. Missing field = off.
     var othSaving = false;
+    /* Online now (owner, 2026-12-23): always visible, no hide.
+       presence.js (loader-owned) heartbeats lastSeenAt site-wide;
+       here we live-watch the profile on screen and toggle the label
+       under the username. Own view watches yourself, public view
+       watches the operator — mirrored, same element, same words. */
+    var ppOnlineUnsub = null;
+    function ppWatchOnline(uid, labelId) {
+      var label = document.getElementById(labelId);
+      if (!label || !uid) return;
+      if (ppOnlineUnsub) { ppOnlineUnsub(); ppOnlineUnsub = null; }
+      var tries = 0;
+      (function arm() {
+        if (window.CDPresence) {
+          ppOnlineUnsub = window.CDPresence.watch(uid, function (on) {
+            label.classList.toggle('on', !!on);
+          });
+        } else if (tries++ < 20) {
+          setTimeout(arm, 500);
+        }
+      })();
+    }
     function ppSetOth(on, interactive) {
       var btn = document.getElementById('othToggle');
       if (!btn) return;
@@ -7728,6 +7752,7 @@ var _pfProCache = null;
       var pv = document.getElementById('publicProfileView');
       pv.style.display = 'block';
       document.getElementById('ppName').textContent = info.displayName || info.username || 'Operator';
+      ppWatchOnline(info.uid, 'ppOnline');
       document.getElementById('ppUsername').textContent = info.username ? '@' + info.username : '';
       var av = document.getElementById('ppAvatar');
       if (info.avatarUrl) {
