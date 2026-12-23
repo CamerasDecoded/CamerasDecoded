@@ -112,14 +112,13 @@
         { href: '/protocols.html',       icon: 'library', title: 'Protocols',   sub: 'Training archive' },
         { href: '/podcast.html',            icon: 'mic',    title: 'Podcast',    sub: 'The Cameras Decoded Podcast' },
         { header: 'Community' },
+        { action: 'install',              icon: 'download', title: 'Install the app', sub: 'Add Cameras Decoded to your Home Screen' },
         { href: '/groups.html',          icon: 'users',  title: 'Clubs & Crews', sub: 'Your groups, clubs, and Arena crews' },
         { href: '/leaderboard.html',     icon: 'trophy', title: 'Leaderboard',  sub: 'Top operators this week' },
         { href: '/decoders-crew.html',        icon: 'users',  title: 'Decoders Crew', sub: 'Meet your mentors' },
         { href: '/suggestions.html',          icon: 'bulb',   title: 'Ideas',        sub: 'Suggest what we build next' },
         { href: '/partners.html',             icon: 'building', title: 'Partners',   sub: 'Your brand on Cameras Decoded' },
         { href: '/free.html',               icon: 'gift',   title: 'Free',         sub: 'Free drops, cards and downloads' },
-        // Community cut for launch — returns as a post-launch web-app update.
-        { action: 'install',              icon: 'download', title: 'Install app', sub: 'Add Cameras Decoded to your Home Screen' },
         { action: 'logout',               icon: 'exit',   title: 'Log out',      sub: 'End this session' }
       ]
     }
