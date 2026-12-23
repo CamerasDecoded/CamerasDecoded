@@ -1703,8 +1703,27 @@
     /* Cover change button (own view): same treatment as the avatar camera.
        Top-right: the hero card overlaps the cover's bottom 56px, so a
        bottom-placed button would sit underneath it. */
+    /* Right rail (owner, 2026-12-23): visitor Flash sits at the top in
+       the settings-gear style; camera + settings move down one slot so
+       all three circles share one aligned column (centers 29px from
+       the right edge). Own view leaves the Flash slot empty — you
+       cannot flash yourself — keeping own/public geometry mirrored. */
+    .pp-flash-rail {
+      position: absolute; top: 12px; right: 9px; z-index: 3;
+      width: 40px; height: 40px; border-radius: 50%;
+      border: 1px solid var(--border-dim);
+      background: rgba(255,255,255,.06); color: #fff; cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+      transition: transform .15s ease, border-color .25s ease, background .25s ease;
+    }
+    .pp-flash-rail:hover { transform: scale(1.08); }
+    .pp-flash-rail:active { transform: scale(.96); }
+    .pp-flash-rail .pp-bolt { width: 18px; height: 18px; object-fit: contain; }
+    .pp-flash-rail.liked { border-color: var(--green); background: rgba(141,235,0,.14);
+      box-shadow: 0 0 12px rgba(141,235,0,.45); }
+    .pp-flash-rail:disabled { opacity: .6; cursor: default; }
     .pp-cover-btn {
-      position: absolute; right: 12px; top: 12px; z-index: 2;
+      position: absolute; right: 12px; top: 60px; z-index: 2;
       width: 34px; height: 34px; border-radius: 50%;
       background: rgba(12,14,12,.85); border: 1.5px solid var(--avatar-ring);
       color: var(--avatar-ring); font-size: 14px; cursor: pointer;
@@ -1739,7 +1758,7 @@
        the wrap, so top:-58px puts the gear 54px from the wrap top,
        8px under the camera button. */
     .hero-settings {
-      position: absolute; top: -58px; right: 9px; z-index: 3;
+      position: absolute; top: -10px; right: 9px; z-index: 3;
       width: 40px; height: 40px; border-radius: 50%;
       border: 1px solid var(--border-dim);
       background: rgba(255,255,255,.06); color: #fff;
@@ -2151,6 +2170,7 @@
         <p class="pp-bio" id="ppBio" style="display:none;"></p>
         <div class="pp-avail" id="ppAvail" style="display:none;"><span class="dot"></span><span id="ppAvailText"></span></div>
       </div>
+      <button type="button" class="pp-flash-rail" id="ppFlashRailBtn" title="Flash this profile" aria-label="Flash this profile" aria-pressed="false"><img src="/media/icons/streak-bolt.png?v=20261004b" class="pp-bolt" alt="" aria-hidden="true"></button>
       <!-- Trophy case: inside the hero wrap — vertical glass column
            down the cover's left side on phones, row on desktop. -->
       <div class="pp-trophy" id="ppTrophyCard">
@@ -4379,8 +4399,9 @@ var _pfProCache = null;
       if (!spec || !avail) return;
       var cats = (bizLoaded && bizLoaded.categories) || [];
       var line = cats.length ? cats.join(' \u00b7 ') : ppCraftLabel(bizLoaded && bizLoaded.craft);
-      var locD = ppLocDisplay(bizLoaded && bizLoaded.location);
-      if (locD) line = line ? line + ' \u00b7 ' + locD : locD;
+      var place = ppPlaceLine(bizLoaded && bizLoaded.location,
+        bizLoaded && bizLoaded.country, bizLoaded && bizLoaded.languages);
+      if (place) line = line ? line + ' \u00b7 ' + place : place;
       spec.textContent = line;
       spec.style.display = line ? 'block' : 'none';
       var av = bizLoaded && bizLoaded.availability;
@@ -4475,6 +4496,10 @@ var _pfProCache = null;
       var btn = document.getElementById('othToggle');
       if (!btn) return;
       btn.classList.toggle('on', !!on);
+      /* Off state says it plainly, not negatively (owner, 2026-12-23):
+         "Not booking" instead of a dimmed "Open to hire". */
+      btn.textContent = on ? 'Open to hire' : 'Not booking';
+      btn.setAttribute('aria-label', on ? 'Open to hire — tap to turn off' : 'Not booking — tap to open to hire');
       btn.setAttribute('aria-pressed', on ? 'true' : 'false');
       btn.disabled = !interactive;
     }
@@ -4491,7 +4516,7 @@ var _pfProCache = null;
         othSaving = false;
         if (bizLoaded) bizLoaded.openToHire = next;
         ppSetOth(next, true);
-        cdToast(next ? 'Open to hire — on' : 'Open to hire — off');
+        cdToast(next ? 'Open to hire' : 'Not booking');
       }).catch(function () {
         othSaving = false;
         ppSetOth(prev, true);
@@ -5251,6 +5276,21 @@ var _pfProCache = null;
       if (!u) return '';
       return /^https?:\/\//i.test(u) ? u : 'https://' + u;
     }
+    /* Country + languages ride the spec line after location, own and
+       public alike (owner, 2026-12-23). Country is skipped when the
+       location text already carries it; languages cap at two. */
+    function ppPlaceLine(loc, country, languages) {
+      var parts = [];
+      var locD = ppLocDisplay(loc);
+      if (locD) parts.push(locD);
+      var ctry = String(country || '').trim();
+      if (ctry && locD.toLowerCase().indexOf(ctry.toLowerCase()) === -1) parts.push(ctry);
+      var langs = (Array.isArray(languages) ? languages : []).map(function (l) {
+        return String(l || '').trim();
+      }).filter(Boolean).slice(0, 2);
+      if (langs.length) parts.push(langs.join(', '));
+      return parts.join(' \u00b7 ');
+    }
     function ppCraftLabel(c) {
       if (c === 'video') return 'Videographer';
       if (c === 'hybrid') return 'Photo + video';
@@ -5368,15 +5408,15 @@ var _pfProCache = null;
       var soc = (info && info.socials) || {};
       var aboutText = info && info.about ? String(info.about).trim() : '';
       var hasAny = !!(info && (aboutText || info.location || info.craft || (info.categories && info.categories.length) ||
-        info.availability || info.bookingLink || soc.instagram || soc.website));
+        info.availability || info.bookingLink || info.country || (info.languages && info.languages.length) || soc.instagram || soc.website));
       if (!hasAny) { card.style.display = 'none'; return; }
       var line = '';
       var cats = Array.isArray(info.categories) ? info.categories.filter(Boolean) : [];
       if (cats.length) line = cats.join(' \u00b7 ');
       else if (info.craft) line = ppCraftLabel(info.craft);
       var sub = [];
-      var locD = ppLocDisplay(info.location);
-      if (locD) sub.push(locD);
+      var place = ppPlaceLine(info.location, info.country, info.languages);
+      if (place) sub.push(place);
       if (info.availability === 'open') sub.push('Booking now');
       else if (info.availability === 'booked') sub.push('Currently booked');
       var html = '';
@@ -5585,6 +5625,8 @@ var _pfProCache = null;
     var bizFields = [
       { kind: 'categories', label: 'What you shoot' },
       { kind: 'location', label: 'Location', placeholder: 'Start typing your city \u2014 e.g. Chicago, IL', autocomplete: 'off' },
+      { kind: 'country', label: 'Country', placeholder: 'e.g. United States', maxlength: 56 },
+      { kind: 'languages', label: 'Languages', placeholder: 'English, Spanish \u2014 up to 2', maxlength: 64 },
       { kind: 'instagram', label: 'Instagram', placeholder: '@handle or link' },
       { kind: 'website', label: 'Website', placeholder: 'https://yoursite.com', url: true },
       { kind: 'bookingLink', label: 'Booking link', placeholder: 'https://calendly.com/you', url: true }
@@ -5602,6 +5644,7 @@ var _pfProCache = null;
       var v = bizLoaded ? (bizLoaded[f.kind] || '') : '';
       if (f.kind === 'location') v = ppLocDisplay(v);
       if (f.kind === 'categories') v = Array.isArray(v) ? v.join(' \u00b7 ') : '';
+      if (f.kind === 'languages') v = Array.isArray(v) ? v.join(', ') : String(v || '');
       var unknown = bizLoaded === null;
       var html = '<div class="biz-row" data-kind="' + f.kind + '">';
       html += '<div class="biz-row-head"><span class="biz-row-label">' + f.label + '</span>';
@@ -5630,9 +5673,11 @@ var _pfProCache = null;
         /* type=text on purpose: type=url drops a scheme-less address on
            Safari before ppNormUrl can add https://. inputmode=url keeps
            the URL keyboard. */
-        html += '<input type="text" class="biz-row-input" data-input="' + f.kind + '" value="' + ppEsc(v) + '" placeholder="' + f.placeholder + '" ' + (f.url ? 'inputmode="url" ' : '') + 'autocomplete="' + (f.autocomplete || 'off') + '" />';
+        html += '<input type="text" class="biz-row-input" data-input="' + f.kind + '" value="' + ppEsc(v) + '" placeholder="' + f.placeholder + '" ' + (f.maxlength ? 'maxlength="' + f.maxlength + '" ' : '') + (f.url ? 'inputmode="url" ' : '') + 'autocomplete="' + (f.autocomplete || 'off') + '" />';
         if (f.kind === 'location') html += '<ul class="biz-loc-results" id="bizLocResults" hidden></ul>';
         if (f.kind === 'bookingLink') html += '<p class="biz-row-note">A Calendly link opens your booking calendar right on your profile and winner page.</p>';
+        if (f.kind === 'languages') html += '<p class="biz-row-note">Up to two, separated by a comma. They show beside your location on your profile.</p>';
+        if (f.kind === 'country') html += '<p class="biz-row-note">Shows beside your location on your profile.</p>';
         html += '<div class="biz-row-actions"><button type="button" class="btn-save" data-act="save">Save</button><button type="button" class="biz-ghost-btn" data-act="cancel">Cancel</button></div>';
       } else if (unknown) {
         html += '<div class="biz-row-value"><span class="biz-notset">Couldn\u2019t load</span></div>';
@@ -5691,6 +5736,9 @@ var _pfProCache = null;
             availability: str(fields.availability),
             openToHire: (fields.openToHire && fields.openToHire.booleanValue) === true,
             about: str(fields.about),
+            country: str(fields.country),
+            languages: ((((fields.languages || {}).arrayValue || {}).values) || [])
+              .map(function (v) { return (v && v.stringValue) || ''; }).filter(Boolean).slice(0, 2),
             categories: catVals.map(function (v) { return (v && v.stringValue) || ''; }).filter(Boolean)
           };
           /* Sessions packages ride the same read: an array of maps.
@@ -5893,6 +5941,13 @@ var _pfProCache = null;
       var fieldDef = null;
       bizFields.forEach(function (f) { if (f.kind === kind) fieldDef = f; });
       var value = (fieldDef && fieldDef.url) ? ppNormUrl(raw) : raw;
+      if (kind === 'languages') {
+        value = raw.split(',').map(function (l) { return l.trim(); })
+          .filter(Boolean).filter(function (l, i, a) {
+            return a.map(function (x) { return x.toLowerCase(); }).indexOf(l.toLowerCase()) === i;
+          }).slice(0, 2);
+      }
+      if (kind === 'country') value = raw.slice(0, 56);
       /* Location: a picked city saves as the normalized map (slugs +
          coordinates, so discovery can query it later); typed text with no
          pick saves as plain text, as before. */
@@ -5904,11 +5959,13 @@ var _pfProCache = null;
       var unchanged = false;
       if (kind === 'location' && prev && typeof prev === 'object' && value && typeof value === 'object') {
         unchanged = !!(prev.citySlug && prev.citySlug === value.citySlug);
+      } else if (kind === 'languages') {
+        unchanged = JSON.stringify(value) === JSON.stringify(Array.isArray(prev) ? prev : []);
       } else if (prev !== null) {
         unchanged = (value === prev);
       }
       if (unchanged) { bizEditing = null; bizRenderRows(); return; }
-      if (prev === null && !value) { bizEditing = null; bizRenderRows(); return; }
+      if (prev === null && (!value || (Array.isArray(value) && !value.length))) { bizEditing = null; bizRenderRows(); return; }
       if (btn) btn.disabled = true;
       var label = fieldDef ? fieldDef.label : 'Booking link';
       function done() {
@@ -5934,7 +5991,7 @@ var _pfProCache = null;
       }
       var ref = db.collection('publicProfiles').doc(currentUser.uid);
       var stamp = firebase.firestore.FieldValue.serverTimestamp();
-      if (kind === 'bookingLink' || kind === 'location') {
+      if (kind === 'bookingLink' || kind === 'location' || kind === 'country' || kind === 'languages') {
         /* Top-level fields on publicProfiles (location is read from
            fields.location, not from socials — the missions sheet writes
            it top-level too). */
@@ -7370,8 +7427,8 @@ var _pfProCache = null;
       if (ppSpec) {
         var cats = Array.isArray(info.categories) ? info.categories.filter(Boolean) : [];
         var specLine = cats.length ? cats.join(' \u00b7 ') : ppCraftLabel(info.craft);
-        var locD = ppLocDisplay(info.location);
-        if (locD) specLine = specLine ? specLine + ' \u00b7 ' + locD : locD;
+        var place = ppPlaceLine(info.location, info.country, info.languages);
+        if (place) specLine = specLine ? specLine + ' \u00b7 ' + place : place;
         ppSpec.textContent = specLine;
         ppSpec.style.display = specLine ? 'block' : 'none';
       }
@@ -7475,6 +7532,16 @@ var _pfProCache = null;
 
       var followBtn = document.getElementById('ppFollowBtn');
       var likeBtn = document.getElementById('ppLikeBtn');
+      var flashRailBtn = document.getElementById('ppFlashRailBtn');
+      function ppSetFlashState(liked) {
+        likeLabel.textContent = liked ? 'Flashed' : 'Flash';
+        likeBtn.classList.toggle('liked', !!liked);
+        if (flashRailBtn) {
+          flashRailBtn.classList.toggle('liked', !!liked);
+          flashRailBtn.setAttribute('aria-pressed', liked ? 'true' : 'false');
+          flashRailBtn.setAttribute('aria-label', liked ? 'Flashed — tap to un-flash' : 'Flash this profile');
+        }
+      }
       var likeLabel = document.getElementById('ppLikeLabel');
       var challengeBtn = document.getElementById('ppChallengeBtn');
 
@@ -7493,13 +7560,10 @@ var _pfProCache = null;
           followBtn.textContent = f ? 'Following' : 'Follow';
           followBtn.classList.toggle('following', f);
         });
-        window.CDSocial.hasLiked(info.uid).then(function (l) {
-          likeLabel.textContent = l ? 'Flashed' : 'Flash';
-          likeBtn.classList.toggle('liked', l);
-        });
+        window.CDSocial.hasLiked(info.uid).then(function (l) { ppSetFlashState(l); });
       } else if (!viewerUid) {
         followBtn.textContent = 'Follow';
-        likeLabel.textContent = 'Flash';
+        ppSetFlashState(false);
       } else {
         /* Own profile via ?u=&as=public — the preview must match the
            real visitor view, so Follow / Flash / Challenge stay visible
@@ -7509,7 +7573,7 @@ var _pfProCache = null;
         likeBtn.style.display = '';
         if (challengeBtn) challengeBtn.style.display = '';
         followBtn.textContent = 'Follow';
-        likeLabel.textContent = 'Flash';
+        ppSetFlashState(false);
         var previewBar = document.getElementById('ppPreviewBar');
         if (previewBar) previewBar.style.display = 'block';
       }
@@ -7561,20 +7625,25 @@ var _pfProCache = null;
         void likeBolt.offsetWidth; /* force reflow so the burst re-fires */
         likeBolt.classList.add('pp-bolt-burst');
       }
-      likeBtn.onclick = function () {
+      function ppToggleFlash() {
         if (previewGuard('flash')) return;
         if (likeBusy) return;
         if (needAuth('Sign in to flash operators') || !window.CDSocial) return;
         likeBusy = true;
         likeBtn.disabled = true;
+        if (flashRailBtn) flashRailBtn.disabled = true;
         ppBoltBurst();
-        function done() { likeBusy = false; likeBtn.disabled = false; }
+        function done() {
+          likeBusy = false; likeBtn.disabled = false;
+          if (flashRailBtn) flashRailBtn.disabled = false;
+        }
         window.CDSocial.toggleLike(info.uid).then(function (liked) {
-          likeLabel.textContent = liked ? 'Flashed' : 'Flash';
-          likeBtn.classList.toggle('liked', liked);
+          ppSetFlashState(liked);
           done();
         }).catch(function () { window.CDSocial.toast('Could not flash'); done(); });
-      };
+      }
+      likeBtn.onclick = ppToggleFlash;
+      if (flashRailBtn) flashRailBtn.onclick = ppToggleFlash;
 
       document.getElementById('ppShareBtn').onclick = function () {
         if (window.CDSocial) window.CDSocial.shareProfile(info);
