@@ -74,6 +74,18 @@ img{display:block;max-width:100%}
 .back{margin-top:14px;background:none;border:0;color:#aebba1;font:inherit;font-size:13px;font-weight:700;cursor:pointer;padding:6px 0}
 .book{display:none;width:100%;min-height:52px;border-radius:12px;border:1px solid #8deb00;cursor:pointer;font:inherit;font-weight:900;font-size:16px;color:#d9ff9a;background:linear-gradient(180deg,rgba(141,235,0,.34),rgba(55,105,0,.42)),rgba(8,12,4,.72);box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 0 24px rgba(141,235,0,.22)}
 .book:disabled{opacity:.45;cursor:default}
+/* Gig send: the shortlist becomes a real gig matched operators can
+   apply to from dashboard Earn. Same glass/signature language. */
+.gig-form{display:none;margin-top:18px;max-width:420px}
+.gig-form.on{display:grid;gap:9px}
+.gig-form label{font-size:10px;letter-spacing:.24em;font-weight:900;color:#9be815}
+.gig-form input,.gig-form textarea{width:100%;min-height:50px;border-radius:12px;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.05);backdrop-filter:blur(12px);color:#f4f7ef;font:inherit;font-size:15px;padding:12px 14px}
+.gig-form textarea{min-height:76px;resize:vertical}
+.gig-form input:focus,.gig-form textarea:focus{outline:2px solid rgba(141,235,0,.65);outline-offset:1px}
+.gig-send{width:100%;min-height:52px;border-radius:12px;border:1px solid #8deb00;cursor:pointer;font:inherit;font-weight:900;font-size:16px;color:#d9ff9a;background:linear-gradient(180deg,rgba(141,235,0,.34),rgba(55,105,0,.42)),rgba(8,12,4,.72);box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 0 24px rgba(141,235,0,.22)}
+.gig-send:disabled{opacity:.45;cursor:default}
+.gig-note{color:#aebba1;font-size:12px;line-height:1.45;margin:0}
+.gig-status{color:#d9ff9a;font-size:13.5px;line-height:1.45;margin:0;font-weight:700}
 /* RIGHT — live operator wall */
 .wall{position:relative;padding:calc(max(12px, env(safe-area-inset-top, 0px)) + 84px) 16px 110px;background:linear-gradient(180deg,#070a06,#040604 40%)}
 .wall-head{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;border-bottom:1px solid rgba(255,255,255,.13);padding-bottom:14px}
@@ -124,6 +136,15 @@ img{display:block;max-width:100%}
   <p class="sub" id="sub"></p>
   <div class="opts" id="opts"></div>
   <button class="book" id="book" type="button">Book a matched operator</button>
+  <div class="gig-form" id="gigForm">
+   <label for="gigName">OR SEND THE GIG TO EVERY MATCH</label>
+   <input id="gigName" type="text" maxlength="80" autocomplete="name" placeholder="Your name">
+   <input id="gigEmail" type="email" maxlength="254" autocomplete="email" placeholder="Your email">
+   <textarea id="gigDetails" maxlength="1000" placeholder="The job in plain words — date, place, what you need shot"></textarea>
+   <button class="gig-send" id="gigSend" type="button">Send gig to matched operators</button>
+   <p class="gig-note">Matched operators see your name, email and details in Earn and can apply. No account needed.</p>
+   <p class="gig-status" id="gigStatus" role="status"></p>
+  </div>
   <button class="back" id="back" type="button" style="visibility:hidden">Back</button>
  </section>
  <section class="wall">
@@ -142,7 +163,7 @@ document.addEventListener('DOMContentLoaded', function () {
   'use strict';
   var OPS = [];        /* live operators from publicProfiles */
   var QS = [];         /* questions, options derived from the live wall */
-  var step = 0, answers = {};
+  var step = 0, answers = {}, gigSent = false, gigSending = false;
   var grid = document.getElementById('grid');
 
   function esc(s) {
@@ -326,6 +347,8 @@ document.addEventListener('DOMContentLoaded', function () {
     });
     document.getElementById('back').style.visibility = step ? 'visible' : 'hidden';
     document.getElementById('book').style.display = done ? 'block' : 'none';
+    document.getElementById('gigForm').classList.toggle('on',
+      done && !gigSent && OPS.some(matches));
     var qEl = document.getElementById('q'), opts = document.getElementById('opts');
     opts.innerHTML = '';
     var text = done ? 'Your shortlist stands.' : QS[step].q;
@@ -355,6 +378,61 @@ document.addEventListener('DOMContentLoaded', function () {
       opts.appendChild(b);
     });
   }
+  /* Send the gig: one hireGigs doc carrying the answers and the
+     matched operator uids (top 12 on the wall). Matched operators
+     read it in dashboard Earn and apply there; nobody else can read
+     it. Rules shape-lock the doc — see firestore-rules canonical,
+     match /hireGigs. A failed send says so plainly and saves
+     nothing; Book above stays as the direct door. */
+  document.getElementById('gigSend').onclick = function () {
+    if (gigSending || gigSent) return;
+    var status = document.getElementById('gigStatus');
+    var name = document.getElementById('gigName').value.trim();
+    var email = document.getElementById('gigEmail').value.trim();
+    var details = document.getElementById('gigDetails').value.trim();
+    if (!name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      status.textContent = 'Add your name and a real email so matched operators can reach you.';
+      return;
+    }
+    var matched = OPS.filter(matches).slice(0, 12).map(function (o) { return o.uid; });
+    if (!matched.length || !window.db ||
+        typeof firebase === 'undefined' || !firebase.firestore) {
+      status.textContent = 'Could not send the gig — nothing was saved. Book a matched operator above instead.';
+      return;
+    }
+    gigSending = true;
+    var btn = document.getElementById('gigSend');
+    btn.disabled = true;
+    btn.textContent = 'Sending…';
+    status.textContent = '';
+    window.db.collection('hireGigs').add({
+      clientName: name,
+      clientEmail: email,
+      details: details,
+      shoot: answers.c || '',
+      city: answers.city || '',
+      budget: Number(answers.b) || 0,
+      timing: answers.w || 'flex',
+      matchedUids: matched,
+      status: 'open',
+      source: 'hire-intake',
+      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    }).then(function () {
+      gigSent = true;
+      gigSending = false;
+      document.getElementById('gigForm').classList.remove('on');
+      document.getElementById('note').textContent =
+        'Gig sent. Matched operators can apply from Earn — watch your email.';
+      document.getElementById('sub').textContent =
+        'Gig sent to ' + matched.length + ' matched operator' +
+        (matched.length === 1 ? '' : 's') + '. They apply from Earn and reach you by email.';
+    }).catch(function () {
+      gigSending = false;
+      btn.disabled = false;
+      btn.textContent = 'Send gig to matched operators';
+      status.textContent = 'Could not send the gig — nothing was saved. Try again, or book a matched operator above.';
+    });
+  };
   document.getElementById('back').onclick = function () {
     if (step > 0) { step--; delete answers[QS[step].key]; renderWall(); ask(); }
   };
