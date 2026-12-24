@@ -8,6 +8,23 @@
 'use strict';
 
 const CACHE = 'cd-v2';
+const LAST_CACHE = 'cd-last-screen';
+const LAST_KEY = '/__cd_last_screen';
+/* Screens never restored: landing, auth, money, admin, share doors. */
+const LAST_SKIP = /^\/(index\.html)?$|^\/(login|signup|sign-up|register|auth|checkout|pro-checkout|cart|admin[^/]*|404|p|g|ref)(\/|\.|$)/;
+function lastScreenPath(url) {
+  if (LAST_SKIP.test(url.pathname)) return null;
+  if (!/\.html$/.test(url.pathname) && url.pathname.indexOf('/camera-select/') !== 0) return null;
+  return url.pathname + url.search;
+}
+function recordLastScreen(url) {
+  const path = lastScreenPath(url);
+  if (!path) return;
+  caches.open(LAST_CACHE).then((c) => c.put(LAST_KEY, new Response(
+    JSON.stringify({ path: path, ts: Date.now() }),
+    { headers: { 'Content-Type': 'application/json' } }
+  ))).catch(() => {});
+}
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -16,7 +33,7 @@ self.addEventListener('install', () => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== LAST_CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -27,9 +44,21 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
+  /* Restore-last-screen probe from the landing page (standalone only,
+     checked there). Answered from the last-screen cache, never network. */
+  if (url.pathname === LAST_KEY) {
+    event.respondWith(
+      caches.open(LAST_CACHE).then((c) => c.match(LAST_KEY))
+        .then((hit) => hit || new Response('{}', { status: 404, headers: { 'Content-Type': 'application/json' } }))
+        .catch(() => new Response('{}', { status: 404, headers: { 'Content-Type': 'application/json' } }))
+    );
+    return;
+  }
+
   if (req.mode === 'navigate') {
     event.respondWith(
       fetch(req).then((res) => {
+        if (res && res.ok) recordLastScreen(url);
         const copy = res.clone();
         caches.open(CACHE).then((c) => c.put(req, copy)).catch(() => {});
         return res;

@@ -3,6 +3,29 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <script>
+  /* Installed app: reopen on the last screen (recorded by sw.js on each
+     navigation) instead of the landing page. Standalone only, once per
+     cold start, last screen no older than 24h. Browser visits and
+     in-session trips home are untouched. */
+  (function () {
+    try {
+      var standalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+        window.navigator.standalone === true;
+      if (!standalone) return;
+      if (sessionStorage.getItem('cd_restored')) return;
+      sessionStorage.setItem('cd_restored', '1');
+      if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(function () {});
+      fetch('/__cd_last_screen', { credentials: 'same-origin' })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) {
+          if (!d || !d.path || d.path === '/' || d.path.indexOf('/') !== 0) return;
+          if (!d.ts || Date.now() - d.ts > 24 * 60 * 60 * 1000) return;
+          location.replace(d.path);
+        }).catch(function () {});
+    } catch (e) {}
+  })();
+  </script>
   <title>Cameras Decoded — Your photos, judged blind every night</title>
   <meta name="description" content="Cameras Decoded teaches you to actually use your mirrorless camera — short lessons, a nightly photo challenge, judged blind. Chapter one is free." />
   <meta property="og:title" content="Cameras Decoded — Judged blind. Proven nightly." />
