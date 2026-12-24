@@ -113,6 +113,14 @@ body{display:block !important;justify-content:normal !important;align-items:norm
 .feed-type.winner{color:var(--gold);border-color:rgba(245,192,68,.35);background:rgba(245,192,68,.12)}
 .feed-text{font-size:14px;line-height:1.5;color:var(--text);margin-bottom:10px}
 .feed-image{width:100%;border-radius:12px;margin-bottom:10px;display:block;background:var(--surface-2)}
+/* Blurred previews (2026-12-24): photo starts as its tiny blurred
+   preview (new posts) or the surface tone (older posts), then the
+   real frame sharpens in — no blank gaps, no pop. */
+.feed-image,.carousel-slide img{opacity:0;filter:blur(14px);transform:scale(1.02);
+  background-size:cover;background-position:center;
+  transition:opacity .45s ease,filter .45s ease,transform .45s ease}
+.feed-image.img-in,.carousel-slide img.img-in{opacity:1;filter:blur(0);transform:none}
+@media(prefers-reduced-motion:reduce){.feed-image,.carousel-slide img{transition:none;filter:none;transform:none}}
 .carousel{position:relative;margin-bottom:10px;border-radius:12px;overflow:hidden;background:var(--surface-2)}
 .carousel-track{display:flex;transition:transform .5s cubic-bezier(.22,1,.36,1)}
 .carousel-slide{flex:0 0 100%;min-width:0}
@@ -1144,6 +1152,20 @@ if(typeof firebase!=='undefined'&&firebase.apps&&firebase.apps.length){
 }
 /* composer: text + image upload via CDUpload (Cloudinary) */
 let composerImageUrls = [];
+let composerThumb = '', composerAspect = 0;
+/* Tiny blurred preview for the first photo: 24px JPEG data URI
+   (~1KB) stored on the post so the feed can show the frame's
+   colors instantly while the real photo loads. */
+async function makeComposerThumb(file){
+  try{
+    const bmp = await createImageBitmap(file);
+    const w = 24, h = Math.max(1, Math.round(24 * bmp.height / bmp.width));
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    c.getContext('2d').drawImage(bmp, 0, 0, w, h);
+    const uri = c.toDataURL('image/jpeg', 0.5);
+    if (uri.length < 6000){ composerThumb = uri; composerAspect = Math.round(bmp.width / bmp.height * 1000) / 1000; }
+  }catch(e){}
+}
 document.getElementById('composerImageBtn').onclick = function(){
   document.getElementById('composerFile').click();
 };
@@ -1153,6 +1175,7 @@ document.getElementById('composerFile').onchange = async function(e){
   const btn = document.getElementById('composerImageBtn');
   for(let i = 0; i < files.length && composerImageUrls.length < 5; i++){
     btn.textContent = 'Uploading ' + (i+1) + '/' + Math.min(files.length, 5) + '…';
+    if (!composerImageUrls.length && !composerThumb) makeComposerThumb(files[i]);
     try{
       const up = await window.CDUpload.upload(files[i]);
       if(up && up.url) composerImageUrls.push(up.url);
@@ -1168,7 +1191,7 @@ document.getElementById('composerFile').onchange = async function(e){
   }
 };
 document.getElementById('composerPreviewX').onclick = function(){
-  composerImageUrls = [];
+  composerImageUrls = []; composerThumb = ''; composerAspect = 0;
   document.getElementById('composerPreview').style.display = 'none';
   document.getElementById('composerFile').value = '';
   document.getElementById('composerImageBtn').innerHTML = '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg> Photo';
@@ -1231,9 +1254,10 @@ document.getElementById('composerPost').onclick = async function(){
     if(av) doc.actorAvatar = av;
     if(composerImageUrls.length === 1) doc.imageUrl = composerImageUrls[0];
     else if(composerImageUrls.length > 1) doc.imageUrls = composerImageUrls;
+    if(composerImageUrls.length && composerThumb){ doc.imageThumb = composerThumb; if(composerAspect) doc.imageAspect = composerAspect; }
     await firebase.firestore().collection('feedItems').add(doc);
     document.getElementById('composerText').value = '';
-    composerImageUrls = [];
+    composerImageUrls = []; composerThumb = ''; composerAspect = 0;
     document.getElementById('composerPreview').style.display = 'none';
     document.getElementById('composerFile').value = '';
     document.getElementById('composerImageBtn').innerHTML = '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg> Photo';
@@ -1413,10 +1437,14 @@ async function loadFeed() {
     });
 
     /* --- carousel: auto-advancing multi-image --- */
-    function carouselHTML(urls){
+    function carouselHTML(urls, thumb, aspect){
       if(!urls || !urls.length) return '';
-      if(urls.length === 1) return `<img class="feed-image" src="${esc(urls[0])}" loading="lazy" alt=""/>`;
-      const slides = urls.map(u => `<div class="carousel-slide"><img src="${esc(u)}" loading="lazy" alt=""/></div>`).join('');
+      const okThumb = (typeof thumb === 'string' && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(thumb)) ? thumb : '';
+      const bg = okThumb ? ` style="background-image:url('${okThumb}')"` : '';
+      const bgSingle = okThumb ? ` style="background-image:url('${okThumb}')${aspect ? ';aspect-ratio:' + aspect + ';object-fit:cover' : ''}"` : '';
+      const fade = ` loading="lazy" decoding="async" onload="this.classList.add('img-in')" onerror="this.classList.add('img-in')" alt=""/>`;
+      if(urls.length === 1) return `<img class="feed-image" src="${esc(urls[0])}"${bgSingle}${fade}`;
+      const slides = urls.map((u,i) => `<div class="carousel-slide"><img src="${esc(u)}"${i===0?bg:''}${fade}</div>`).join('');
       const dots = urls.map((_,i) => `<div class="carousel-dot${i===0?' on':''}"></div>`).join('');
       return `<div class="carousel" data-carousel>` +
         `<div class="carousel-track">${slides}</div>` +
@@ -1509,29 +1537,85 @@ async function loadFeed() {
       `<div class="flash-row" data-flash-row="${d._id}" hidden><span class="flash-faces" data-flash-faces="${d._id}"></span></div>` +
       `<div class="comments" data-comments="${d._id}"></div>`;
     }
+    /* Optimistic Flash (2026-12-24): the bolt fills the instant it
+       is tapped — local state is the truth for the toggle, the write
+       follows. Offline taps queue in localStorage and replay when
+       the connection returns; an online failure reverts the tap. */
+    const flashPending = new Set();
+    const FLASH_QUEUE_KEY = 'cd_flash_queue';
+    function flashQueue(){ try{ return JSON.parse(localStorage.getItem(FLASH_QUEUE_KEY) || '[]'); }catch(e){ return []; } }
+    function queueFlash(entry){
+      try{
+        const q = flashQueue().filter(x => !(x.kind === entry.kind && x.itemId === entry.itemId && x.commentId === entry.commentId));
+        q.push(entry); localStorage.setItem(FLASH_QUEUE_KEY, JSON.stringify(q.slice(-50)));
+      }catch(e){}
+    }
+    async function writeFlash(itemId, on, uid){
+      const ref = firebase.firestore().collection('feedItems').doc(itemId).collection('reactions').doc(uid);
+      if(on) await ref.set({ type:'flash', createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+      else await ref.delete();
+    }
+    async function writeCommentFlash(itemId, commentId, authorUid, on, uid){
+      const db2 = firebase.firestore();
+      const ref = db2.collection('feedItems').doc(itemId).collection('comments')
+        .doc(commentId).collection('reactions').doc(uid);
+      const receiptRef = db2.collection('publicFlashReceipts').doc(['signal', itemId, commentId, uid].join('_'));
+      const batch = db2.batch();
+      if(on){
+        batch.set(ref, { type: 'flash', source: 'signal_comment',
+          authorUid: authorUid || '', authorVis: (authorUid || '') + '_public',
+          createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+        batch.set(receiptRef, { authorUid: authorUid || '', flasherUid: uid,
+          source: 'signal_comment', visibility: 'public',
+          itemId: itemId, commentId: commentId,
+          createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+      } else {
+        batch.delete(ref);
+        if ((await receiptRef.get()).exists) batch.delete(receiptRef);
+      }
+      await batch.commit();
+    }
+    async function replayFlashQueue(){
+      const u = firebase.auth().currentUser;
+      if(!u || !navigator.onLine) return;
+      const q = flashQueue(); if(!q.length) return;
+      const left = [];
+      for(const e of q){
+        if(e.uid !== u.uid){ left.push(e); continue; }
+        try{
+          if(e.kind === 'comment') await writeCommentFlash(e.itemId, e.commentId, e.authorUid, e.on, e.uid);
+          else await writeFlash(e.itemId, e.on, e.uid);
+        }catch(err){ left.push(e); }
+      }
+      try{ localStorage.setItem(FLASH_QUEUE_KEY, JSON.stringify(left)); }catch(err){}
+    }
+    window.addEventListener('online', replayFlashQueue);
     async function doFlash(itemId, btn){
       const u = firebase.auth().currentUser;
-      if(!u) return;
-      const db = firebase.firestore();
-      const ref = db.collection('feedItems').doc(itemId).collection('reactions').doc(u.uid);
-      try{
-        const existing = await ref.get();
-        const list = flashState.get(itemId) || [];
-        if(existing.exists){
-          await ref.delete();
-          btn.classList.remove('loved');
-          flashState.set(itemId, list.filter(x => x !== u.uid));
-        } else {
-          await ref.set({ type:'flash', createdAt: firebase.firestore.FieldValue.serverTimestamp() });
-          btn.classList.add('loved');
-          btn.classList.remove('anim-flash'); void btn.offsetWidth;
-          btn.classList.add('anim-flash');
-          setTimeout(()=>btn.classList.remove('anim-flash'), 600);
-          flashState.set(itemId, [u.uid].concat(list.filter(x => x !== u.uid)));
-        }
-        setFlashCount(itemId, (flashState.get(itemId) || []).length);
+      if(!u || flashPending.has(itemId)) return;
+      const list = flashState.get(itemId) || [];
+      const was = flashState.has(itemId) ? list.includes(u.uid) : btn.classList.contains('loved');
+      const on = !was;
+      const apply = function(state){
+        btn.classList.toggle('loved', state);
+        const cur = flashState.get(itemId) || [];
+        flashState.set(itemId, state ? [u.uid].concat(cur.filter(x => x !== u.uid)) : cur.filter(x => x !== u.uid));
+        setFlashCount(itemId, flashState.get(itemId).length);
         renderFaces(itemId);
-      }catch(e){}
+      };
+      apply(on);
+      if(on){
+        btn.classList.remove('anim-flash'); void btn.offsetWidth;
+        btn.classList.add('anim-flash');
+        setTimeout(()=>btn.classList.remove('anim-flash'), 600);
+      }
+      flashPending.add(itemId);
+      try{ await writeFlash(itemId, on, u.uid); }
+      catch(e){
+        if(!navigator.onLine) queueFlash({ kind:'post', itemId:itemId, on:on, uid:u.uid });
+        else apply(was);
+      }
+      flashPending.delete(itemId);
     }
     /* Flash data: real counts + faces, straight from the reactions
        subcollection (the only record of a flash — the flashCount field
@@ -1587,6 +1671,7 @@ async function loadFeed() {
         })());
       });
       await Promise.all(jobs);
+      replayFlashQueue();
     }
     /* --- Signal comments: nested replies, flash, pagination ---
        Comments stay one flat collection; parentId/rootId/depth carry
@@ -1746,39 +1831,29 @@ async function loadFeed() {
     async function flashComment(itemId, commentId, authorUid, btn){
       const u = firebase.auth().currentUser;
       if (!u) return;
-      const ref = db.collection('feedItems').doc(itemId).collection('comments')
-        .doc(commentId).collection('reactions').doc(u.uid);
       const key = itemId + '/' + commentId;
-      try {
-        const existing = await ref.get();
-        let list = commentFlash.get(key) || [];
-        const receiptRef = db.collection('publicFlashReceipts').doc(
-          ['signal', itemId, commentId, u.uid].join('_'));
-        if (existing.exists) {
-          const batch = db.batch();
-          batch.delete(ref);
-          if ((await receiptRef.get()).exists) batch.delete(receiptRef);
-          await batch.commit();
-          list = list.filter(function(x){ return x !== u.uid; });
-          btn.classList.remove('loved');
-        } else {
-          const batch = db.batch();
-          batch.set(ref, { type: 'flash', source: 'signal_comment',
-            authorUid: authorUid || '', authorVis: (authorUid || '') + '_public',
-            createdAt: firebase.firestore.FieldValue.serverTimestamp() });
-          batch.set(receiptRef, { authorUid: authorUid || '', flasherUid: u.uid,
-            source: 'signal_comment', visibility: 'public',
-            itemId: itemId, commentId: commentId,
-            createdAt: firebase.firestore.FieldValue.serverTimestamp() });
-          await batch.commit();
-          list = [u.uid].concat(list.filter(function(x){ return x !== u.uid; }));
-          btn.classList.add('loved');
-        }
-        commentFlash.set(key, list);
+      if (flashPending.has(key)) return;
+      const list = commentFlash.get(key) || [];
+      const was = commentFlash.has(key) ? list.includes(u.uid) : btn.classList.contains('loved');
+      const on = !was;
+      const apply = function(state){
+        btn.classList.toggle('loved', state);
+        const cur = commentFlash.get(key) || [];
+        const next = state ? [u.uid].concat(cur.filter(function(x){ return x !== u.uid; }))
+                           : cur.filter(function(x){ return x !== u.uid; });
+        commentFlash.set(key, next);
         const cnt = document.querySelector(`[data-cflash-cnt="${key}"]`);
-        if (cnt) cnt.textContent = list.length || '';
+        if (cnt) cnt.textContent = next.length || '';
         renderCommentFaces(itemId, commentId);
-      } catch (e) {}
+      };
+      apply(on);
+      flashPending.add(key);
+      try{ await writeCommentFlash(itemId, commentId, authorUid, on, u.uid); }
+      catch(e){
+        if(!navigator.onLine) queueFlash({ kind:'comment', itemId:itemId, commentId:commentId, authorUid:authorUid || '', on:on, uid:u.uid });
+        else apply(was);
+      }
+      flashPending.delete(key);
     }
     async function sendComment(itemId){
       const input = document.querySelector(`[data-cinput="${itemId}"]`);
@@ -2341,7 +2416,7 @@ async function loadFeed() {
           `</div>`+
           (d.title ? `<div class="ed-title">${esc(dec(d.title))}</div>` : '')+
           (d.text ? `<div class="ed-excerpt">${esc(d.text)}</div>` : '')+
-          carouselHTML(getImageUrls(d))+
+          carouselHTML(getImageUrls(d), d.imageThumb, d.imageAspect)+
           (d.actionUrl ? `<a class="ed-cta" href="${esc(d.actionUrl)}">${esc(d.actionLabel||'Read')}</a>` : '')+
           actionBarHTML(d);
         el._feedData = d;
@@ -2357,7 +2432,7 @@ async function loadFeed() {
           (d.actorUid ? `<a class="spot-name" href="${profileHref(d.actorUid)}">${esc(d.actorName||'Operator')}</a>` : `<div class="spot-name">${esc(d.actorName||'Operator')}</div>`) +
           mainClubHTML(d) + `<div class="feed-time">${originHTML(d)}</div></div></div>`+
           (d.text ? `<div class="feed-text">${esc(d.text)}</div>` : '')+
-          carouselHTML(getImageUrls(d))+
+          carouselHTML(getImageUrls(d), d.imageThumb, d.imageAspect)+
           (d.actionUrl ? `<a class="feed-action" href="${esc(d.actionUrl)}">${esc(d.actionLabel||'View Profile')}</a>` : '')+
           actionBarHTML(d);
         el._feedData = d;
@@ -2387,7 +2462,7 @@ async function loadFeed() {
         cynStage +
         (d.text ? `<div class="feed-text">${esc(d.text)}</div>` : '') +
         linkCardSlotHTML(d) +
-        carouselHTML(getImageUrls(d)) +
+        carouselHTML(getImageUrls(d), d.imageThumb, d.imageAspect) +
         arenaCardLinkHTML(d) +
         (duelExpired
           ? `<button type="button" class="feed-action duel-expired-action" data-duel-expired="1">Expired</button>`
