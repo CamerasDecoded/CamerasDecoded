@@ -1152,6 +1152,9 @@ if(typeof firebase!=='undefined'&&firebase.apps&&firebase.apps.length){
 }
 /* composer: text + image upload via CDUpload (Cloudinary) */
 let composerImageUrls = [];
+let composerPendingUploads = []; /* pre-uploads started on select; Post awaits them */
+let composerBatch = null; /* whole select-batch, so Post waits for every photo */
+let composerGen = 0; /* bumped on clear/post so late uploads cannot resurrect */
 let composerThumb = '', composerAspect = 0;
 /* Tiny blurred preview for the first photo: 24px JPEG data URI
    (~1KB) stored on the post so the feed can show the frame's
@@ -1173,14 +1176,32 @@ document.getElementById('composerFile').onchange = async function(e){
   const files = Array.prototype.slice.call(e.target.files || []);
   if(!files.length) return;
   const btn = document.getElementById('composerImageBtn');
-  for(let i = 0; i < files.length && composerImageUrls.length < 5; i++){
+  const gen = composerGen;
+  /* Instant preview from the local file; the upload runs behind it
+     while the caption is typed (pre-upload on select). */
+  if (!composerImageUrls.length) {
+    try {
+      document.getElementById('composerPreviewImg').src = URL.createObjectURL(files[0]);
+      document.getElementById('composerPreview').style.display = 'block';
+    } catch(err){}
+  }
+  const batch = (async function(){
+  for(let i = 0; i < files.length && composerImageUrls.length + composerPendingUploads.length < 5; i++){
     btn.textContent = 'Uploading ' + (i+1) + '/' + Math.min(files.length, 5) + '…';
     if (!composerImageUrls.length && !composerThumb) makeComposerThumb(files[i]);
-    try{
-      const up = await window.CDUpload.upload(files[i]);
-      if(up && up.url) composerImageUrls.push(up.url);
-    }catch(err){}
+    const pending = window.CDUpload.upload(files[i]).then(function(up){
+      if (gen === composerGen && up && up.url) composerImageUrls.push(up.url);
+    }).catch(function(){});
+    composerPendingUploads.push(pending);
+    await pending;
+    composerPendingUploads = composerPendingUploads.filter(function(p){ return p !== pending; });
+    if (gen !== composerGen) return;
   }
+  })();
+  composerBatch = batch;
+  await batch;
+  if (composerBatch === batch) composerBatch = null;
+  if (gen !== composerGen) return;
   if(composerImageUrls.length){
     document.getElementById('composerPreviewImg').src = composerImageUrls[0];
     document.getElementById('composerPreview').style.display = 'block';
@@ -1191,6 +1212,7 @@ document.getElementById('composerFile').onchange = async function(e){
   }
 };
 document.getElementById('composerPreviewX').onclick = function(){
+  composerGen++; composerPendingUploads = [];
   composerImageUrls = []; composerThumb = ''; composerAspect = 0;
   document.getElementById('composerPreview').style.display = 'none';
   document.getElementById('composerFile').value = '';
@@ -1231,13 +1253,18 @@ document.getElementById('composerPill').onclick = function(){ setComposerOpen(tr
 document.getElementById('composerCollapse').onclick = function(){ setComposerOpen(false); };
 document.getElementById('composerPost').onclick = async function(){
   const text = document.getElementById('composerText').value.trim();
-  if(!text && !composerImageUrls.length) return;
+  if(!text && !composerImageUrls.length && !composerPendingUploads.length && !composerBatch) return;
   const u = firebase.auth().currentUser;
   if(!u) return;
   const userName = (window.USER&&window.USER.name)||u.displayName||'Operator';
   const btn = document.getElementById('composerPost');
-  btn.querySelector('span').textContent = 'Posting…'; btn.disabled = true;
+  btn.querySelector('span').textContent = (composerPendingUploads.length || composerBatch) ? 'Finishing upload…' : 'Posting…'; btn.disabled = true;
   try{
+    /* Never drop the photo: wait out any pre-upload still running. */
+    if (composerBatch) { try { await composerBatch; } catch(e){} }
+    if (composerPendingUploads.length) await Promise.allSettled(composerPendingUploads.slice());
+    if (!text && !composerImageUrls.length) { btn.querySelector('span').textContent = 'Post'; btn.disabled = false; return; }
+    btn.querySelector('span').textContent = 'Posting…';
     const doc = {
       type: 'post', actorUid: u.uid, actorName: userName, text: text,
       targetType: 'profile', targetId: u.uid,
@@ -1257,6 +1284,7 @@ document.getElementById('composerPost').onclick = async function(){
     if(composerImageUrls.length && composerThumb){ doc.imageThumb = composerThumb; if(composerAspect) doc.imageAspect = composerAspect; }
     await firebase.firestore().collection('feedItems').add(doc);
     document.getElementById('composerText').value = '';
+    composerGen++; composerPendingUploads = [];
     composerImageUrls = []; composerThumb = ''; composerAspect = 0;
     document.getElementById('composerPreview').style.display = 'none';
     document.getElementById('composerFile').value = '';

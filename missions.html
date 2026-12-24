@@ -2201,7 +2201,7 @@ body{background:#050705!important}
         fileHtml = '<div class="am-file' + (st.uploading ? ' is-uploading' : '') + '" id="amPrev' + cap(laneKey) + '">' +
           '<img data-file-img src="/media/sting/fb-08.jpg?v=20261001a" alt="Your entry preview">' +
           '<div class="meta"><div class="name">' + esc(p.name) + '</div>' +
-          '<div class="sub"><span>Size: ' + esc(fmtBytes(p.size)) + '</span><span data-file-status>' + (st.uploading ? 'Uploading…' : 'Ready to submit') + '</span><span class="pct">' + (st.uploading ? '' : '100%') + '</span></div>' +
+          '<div class="sub"><span>Size: ' + esc(fmtBytes(p.size)) + '</span><span data-file-status>' + (st.uploading ? 'Uploading…' : (p.preUpload && !p.preUploaded ? 'Uploading in background…' : 'Ready to submit')) + '</span><span class="pct">' + (st.uploading ? '' : '100%') + '</span></div>' +
           '<div class="bar"><i></i></div></div>' +
           '<button type="button" class="am-remove" data-remove aria-label="Remove selected photo" ' + (st.uploading ? 'disabled' : '') + '><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>';
       } else if (state === 'entered' && st.myEntry && st.myEntry.imgUrl) {
@@ -2420,8 +2420,28 @@ body{background:#050705!important}
         blob: blob,
         name: (file && file.name) || 'arena-entry.jpg',
         size: (file && file.size) || blob.size,
-        objUrl: URL.createObjectURL(blob)
+        objUrl: URL.createObjectURL(blob),
+        preUpload: null, preUploaded: null
       };
+      /* Pre-upload while they decide: the photo goes up now, Submit
+         reuses the result instead of starting the wait then. A failed
+         pre-upload resolves null and Submit uploads fresh, as before.
+         Removing the photo leaves an orphan on the image host (no
+         unsigned delete exists) — same trade Signal already makes. */
+      if (window.CDUpload && window.CDUpload.upload) {
+        var previewRef = st.pendingPreview;
+        previewRef.preUpload = window.CDUpload.upload(blob, 'arena-entry.jpg')
+          .then(function (up) {
+            previewRef.preUploaded = (up && up.url) ? up : null;
+            if (st.pendingPreview === previewRef && !st.uploading) {
+              var slot = el('amSubmit' + cap(laneKey));
+              var status = slot ? slot.querySelector('[data-file-status]') : null;
+              if (status) status.textContent = 'Ready to submit';
+            }
+            return previewRef.preUploaded;
+          })
+          .catch(function () { return null; });
+      }
       st.uploading = false;
       renderSubmit(laneKey);
       var submit = document.querySelector('#amSubmit' + cap(laneKey) + ' [data-submit]');
@@ -2664,8 +2684,12 @@ body{background:#050705!important}
       var finish = function () { if (done) done(); };
       if (!st.round || st.round._id == null) { toast('Round isn\u2019t live — can\u2019t submit yet.'); finish(); return; }
       st.uploading = true;
-      toast('Uploading your shot…');
-      window.CDUpload.upload(blob, 'arena-entry.jpg')
+      var pre = (st.pendingPreview && st.pendingPreview.blob === blob) ? st.pendingPreview : null;
+      toast(pre && pre.preUploaded ? 'Sealing your entry…' : 'Uploading your shot…');
+      /* Reuse the pre-upload when it landed; fall back to a fresh
+         upload if it failed or never started. */
+      (pre && pre.preUpload ? pre.preUpload.then(function (up) { return up || window.CDUpload.upload(blob, 'arena-entry.jpg'); })
+                           : window.CDUpload.upload(blob, 'arena-entry.jpg'))
         .then(function (up) {
           if (!up || !up.url) {
             throw new Error('Your photo could not be uploaded \u2014 the connection may have dropped.');
