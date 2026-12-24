@@ -993,7 +993,10 @@
     Object.keys(_ledger).forEach((k) => { if (typeof _ledger[k] === 'number' && _ledger[k] > 0) _activeDays.add(k); });
     const todayKey = cdTodayKey();
     const done = Array.isArray(log) && log.includes(todayKey);
-    const dayIdx = Math.floor(Date.now() / 86400000) % CHALLENGES.length;
+    // Local calendar day — must match challenge.html so the dashboard card
+    // and the Drill page always name the same prompt (flips at local midnight).
+    const _now = new Date();
+    const dayIdx = Math.floor(Date.UTC(_now.getFullYear(), _now.getMonth(), _now.getDate()) / 86400000) % CHALLENGES.length;
     const c = u.dailyChallenge || CHALLENGES[dayIdx];
     const title = c.title || 'Daily challenge';
     const desc = c.description || c.prompt || CHALLENGES[dayIdx].desc;

@@ -35,7 +35,7 @@
   <script src="/scripts/user-state.js?v=20261204a"></script>
   <script src="/scripts/haptics.js?v=20261004a"></script>
   <script src="/scripts/sfx.js?v=20261005a"></script>
-  <script src="/scripts/challenges-data.js?v=20261004a"></script>
+  <script src="/scripts/challenges-data.js?v=20261224a"></script>
 
   <!-- ===== SHARED COMPONENT SCRIPTS ===== -->
   <script src="/header.js?v=20261109a"></script>
@@ -343,6 +343,7 @@
       <strong>Challenge complete</strong>
       <span>Come back tomorrow to keep the streak alive.</span>
       <br />
+      <button type="button" class="replay-sting" id="shareDrillBtn"><i class="fas fa-share-nodes"></i> Share drill</button>
       <button type="button" class="replay-sting" id="replayStingBtn"><i class="fas fa-rotate-right"></i> Replay sting</button>
     </div>
 
@@ -434,8 +435,17 @@
       });
     } catch (e) {}
 
+    // Local calendar day index — the prompt flips at local midnight, the
+    // same boundary todayKey()/the streak use. (Epoch-day math flipped it
+    // at midnight UTC, so the evening prompt repeated the next morning
+    // and could pay out twice.)
+    const cdDayIndex = (d) => {
+      d = d || new Date();
+      return Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000);
+    };
+
     function todaysChallenge(userData) {
-      const dayIdx = Math.floor(Date.now() / 86400000) % CHALLENGES.length;
+      const dayIdx = cdDayIndex() % CHALLENGES.length;
       if (userData && userData.dailyChallenge && userData.dailyChallenge.title) {
         const c = userData.dailyChallenge;
         return { title: c.title, desc: c.description || c.prompt || CHALLENGES[dayIdx].desc,
@@ -461,7 +471,17 @@
       if (Array.isArray(log)) log.forEach((k) => _activeDays.add(k));
       Object.keys(_ledger).forEach((k) => { if (typeof _ledger[k] === 'number' && _ledger[k] > 0) _activeDays.add(k); });
       const done = Array.isArray(log) && log.includes(todayKey());
-      const streak = Number((userData && (userData.dailyChallengeStreak || userData.streakDays || userData.streak)) || 0);
+      const storedStreak = Number((userData && (userData.dailyChallengeStreak || userData.streakDays || userData.streak)) || 0);
+      // Honest streak: the stored count only stands if the last completion
+      // was today or yesterday. After a gap it is already dead — show 0,
+      // not a stale number the next completion would reset to 1 anyway.
+      const _yd = new Date(); _yd.setDate(_yd.getDate() - 1);
+      const _yKey = cdTodayKey(_yd);
+      const _lastStreak = userData && (userData.lastStreakDate || null);
+      const _alive = done
+        || (Array.isArray(log) && log.includes(_yKey))
+        || (!Array.isArray(log) || !log.length) && (_lastStreak === todayKey() || _lastStreak === _yKey);
+      const streak = _alive ? storedStreak : 0;
 
       $('streakStrip').style.display = 'flex';
       $('streakNum').textContent = done ? Math.max(streak, 1) : streak;
@@ -567,7 +587,7 @@
           prev.style.display = 'block';
           btn.style.display = 'none';
           if (completeBtn) { completeBtn.disabled = false; }
-          if (label) label.textContent = 'Mark complete · +20 XP';
+          if (label) label.textContent = 'Mark complete · +10 XP';
         }).catch(function (err) {
           cdToast(err && err.message ? err.message : 'Couldn\u2019t prepare that photo.', 'error');
           btn.disabled = false; btn.innerHTML = '<i class="fas fa-camera"></i> Add your shot';
@@ -592,11 +612,10 @@
        member photo post to the Signal feed. It is NOT an Arena entry —
        the Arena takes entries only on the Arena page, under the Arena's
        own brief. */
-    function autoPostToSignal() {
+    function autoPostToSignal(newStreak) {
       return new Promise(function (resolve) {
         if (!challengePhotoBlob || !currentUser) { resolve(false); return; }
-        var dayIdx = Math.floor(Date.now() / 86400000);
-        var mark = 'drill-post-' + currentUser.uid + '-' + dayIdx;
+        var mark = 'drill-post-' + currentUser.uid + '-' + todayKey();
         try { if (localStorage.getItem(mark)) { resolve(false); return; } } catch (e) {}
         window.CDUpload.upload(challengePhotoBlob, 'daily-challenge.jpg')
           .then(function (up) {
@@ -606,7 +625,9 @@
               type: 'post',
               actorUid: currentUser.uid,
               actorName: (window.USER && window.USER.name) || currentUser.displayName || 'Operator',
-              text: 'Daily Drill · ' + ((ch && ch.title) || 'Daily Drill'),
+              text: 'Daily Drill · ' + ((ch && ch.title) || 'Daily Drill')
+                + (newStreak > 1 ? ' · ' + newStreak + '-day streak' : ''),
+              origin: 'Daily Drill',
               targetType: 'profile', targetId: currentUser.uid,
               createdAt: firebase.firestore.FieldValue.serverTimestamp(),
               visibility: 'public',
@@ -695,6 +716,36 @@
       if (!wasReplay) setTimeout(maybeShowNextCard, 1800);
     }
     $('replayStingBtn').addEventListener('click', replaySting);
+
+    // ---- Share the drill (done state) ----
+    // Native share sheet where available, clipboard otherwise. Dismissing
+    // the sheet is silent; a failed copy says so plainly.
+    let sharingDrill = false;
+    async function shareDrill() {
+      if (sharingDrill) return;
+      sharingDrill = true;
+      try {
+        const c = todaysChallenge(window.USER || null);
+        const streakNow = Number(($('streakNum') || {}).textContent || 0);
+        const text = 'Daily Drill · ' + ((c && c.title) || 'Daily Drill')
+          + (streakNow > 1 ? ' · ' + streakNow + '-day streak' : '')
+          + '. One prompt, one shot, judged by nobody but the work.';
+        const url = 'https://camerasdecoded.com/challenge.html';
+        if (navigator.share) {
+          await navigator.share({ title: 'Daily Drill — Cameras Decoded', text: text, url: url });
+        } else if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text + ' ' + url);
+          cdToast('Drill link copied');
+        } else {
+          cdToast('Copy this link: ' + url);
+        }
+      } catch (e) {
+        if (!e || e.name !== 'AbortError') cdToast('Could not share. Copy the link from your address bar.', 'error');
+      } finally {
+        sharingDrill = false;
+      }
+    }
+    $('shareDrillBtn').addEventListener('click', shareDrill);
     $('doneCta').addEventListener('click', () => {
       dismissCelebration();
       window.location.href = '/operator-dashboard.html';
@@ -749,8 +800,9 @@
         try { if (window.CDGear) { window.CDGear.award(currentUser.uid, 'gear-framed', db); window.CDGear.trackChallenge(db, currentUser.uid); } } catch (e) { /* best-effort */ }
         /* Post the shot to the Signal feed (best-effort — never blocks) */
         try {
-          const posted = await autoPostToSignal();
+          const posted = await autoPostToSignal(newStreak);
           if (posted) cdToast('Posted to the Signal feed · +10 XP');
+          else cdToast('Drill saved · +10 XP. Your shot did not post to Signal.', 'error');
         } catch (e) { /* best-effort */ }
       } catch (err) {
         cdToast('Could not save. Check your connection.', 'error');
