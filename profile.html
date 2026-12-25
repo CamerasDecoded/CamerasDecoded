@@ -30,7 +30,7 @@
   <script defer src="/scripts/haptics.js?v=20261006a"></script>
   <script defer src="/scripts/gear-awards.js?v=20261001a"></script>
   <script defer src="/scripts/gear-share.js?v=20261014a"></script>
-  <script defer src="/scripts/social.js?v=20261223b"></script>
+  <script defer src="/scripts/social.js?v=20261225a"></script>
   <script defer src="/scripts/duel-themes.js?v=20261203a"></script>
   <script defer src="/scripts/group-rivalry.js?v=20261217b"></script>
 
@@ -1684,7 +1684,12 @@
     .pp-cover::after {
       content: '';
       position: absolute; inset: 0;
-      background: linear-gradient(to bottom,
+      background:
+        linear-gradient(to bottom,
+          rgba(5,7,5,0) 34%,
+          rgba(5,7,5,var(--pp-shade,0)) 62%,
+          rgba(5,7,5,var(--pp-shade,0)) 100%),
+        linear-gradient(to bottom,
         rgba(5,7,5,.05) 0,
         rgba(5,7,5,.18) calc(100% - 380px),
         rgba(5,7,5,.42) calc(100% - 260px),
@@ -2132,6 +2137,33 @@
       border-radius: 50%; background: rgba(0,0,0,.72); border: 1px solid rgba(255,255,255,.25);
       color: #fff; font-size: 13px; line-height: 1; cursor: pointer; display: grid; place-items: center; }
     .pp-bg-empty { grid-column: 1 / -1; color: var(--text-dim); font-size: 13px; line-height: 1.5; margin: 0; }
+    /* Background studio (owner, 2026-12-25): tap previews live on the
+       real hero; sliders/drag reposition; auto contrast samples the
+       image and deepens the gradient. Nothing saves until Apply. */
+    .pp-bg-tile.previewing { border-color: var(--green); box-shadow: 0 0 14px rgba(141,235,0,.35); }
+    .pp-bg-studio { border-top: 1px solid rgba(255,255,255,.09); padding-top: 14px; margin-bottom: 16px; }
+    .pp-bg-studio[hidden] { display: none; }
+    .pp-bg-note { color: var(--text-dim); font-size: 13px; line-height: 1.5; margin: 0 0 12px; }
+    .pp-bg-ctl { margin-bottom: 10px; }
+    .pp-bg-ctl label { display: flex; justify-content: space-between; font-family: var(--mono);
+      font-size: 10px; letter-spacing: 1.5px; text-transform: uppercase; color: var(--text-dim); margin-bottom: 4px; }
+    .pp-bg-ctl output { color: var(--green); }
+    .pp-bg-ctl input[type="range"] { width: 100%; accent-color: var(--green); height: 28px; margin: 0; }
+    .pp-bg-auto { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 8px 0 4px; }
+    .pp-bg-auto b { font-size: 14px; }
+    .pp-bg-auto p { color: var(--text-dim); font-size: 12.5px; line-height: 1.45; margin: 2px 0 0; }
+    .pp-bg-switch { width: 54px; height: 30px; border-radius: 999px; flex: none; cursor: pointer;
+      border: 1px solid var(--border-dim); background: rgba(141,235,0,.28); position: relative; padding: 0; }
+    .pp-bg-switch::after { content: ''; position: absolute; top: 3px; left: 27px; width: 22px; height: 22px;
+      border-radius: 50%; background: var(--green); transition: left .2s ease, background .2s ease; }
+    .pp-bg-switch.off { background: rgba(255,255,255,.08); }
+    .pp-bg-switch.off::after { left: 3px; background: #cfd8ca; }
+    .pp-bg-actions { display: grid; grid-template-columns: 1fr 2fr; gap: 10px; margin-top: 14px; }
+    .pp-bg-actions button { height: 50px; border-radius: 12px; font-weight: 800; font-size: 14.5px; cursor: pointer; }
+    .pp-bg-cancel { background: transparent; color: #fff; border: 1px solid rgba(255,255,255,.25); }
+    .pp-bg-apply { background: rgba(90,190,20,.38); color: #fff; border: 1px solid rgba(141,235,0,.8); }
+    .pp-bg-apply:disabled { opacity: .55; cursor: default; }
+    body.pp-bg-dragging .pp-hero-wrap { touch-action: none; cursor: grab; }
     /* Portfolio placeholders: branded CSS/SVG tiles, never fake photos.
        One tap opens the upload flow; after the first save they all go away. */
     .pf-item.pf-placeholder {
@@ -2887,6 +2919,19 @@
     <h3 id="ppBgH">Profile <span class="sig">background</span></h3>
     <p class="pp-sheet-sub" id="ppBgSub">Keep up to three backgrounds and switch anytime. Tap one to use it.</p>
     <div class="pp-bg-grid" id="ppBgGrid"></div>
+    <div class="pp-bg-studio" id="ppBgStudio" hidden>
+      <p class="pp-bg-note">Previewing on your profile above — rail, identity, and doors included. Drag the cover or use the sliders to reposition. Nothing saves until you tap Apply.</p>
+      <div class="pp-bg-ctl"><label>Horizontal position <output id="ppBgXOut">50%</output></label>
+        <input id="ppBgX" type="range" min="0" max="100" value="50" aria-label="Horizontal position"></div>
+      <div class="pp-bg-ctl"><label>Vertical position <output id="ppBgYOut">50%</output></label>
+        <input id="ppBgY" type="range" min="0" max="100" value="50" aria-label="Vertical position"></div>
+      <div class="pp-bg-auto"><div><b>Auto contrast protection</b><p id="ppBgContrast">Reading background brightness…</p></div>
+        <button type="button" class="pp-bg-switch" id="ppBgAuto" aria-label="Toggle auto contrast protection"></button></div>
+      <div class="pp-bg-actions">
+        <button type="button" class="pp-bg-cancel" id="ppBgCancel">Cancel</button>
+        <button type="button" class="pp-bg-apply" id="ppBgApply">Apply background</button>
+      </div>
+    </div>
     <button type="button" class="pp-btn chasing-border" id="ppBgAdd" style="width:100%;justify-content:center;">Add background</button>
   </div>
 
@@ -3671,7 +3716,16 @@
       // Redesign: cover banner, one-line pitch, trophy case.
       _ppCoverActive = data.coverPhoto || '';
       _ppCoverBgs = Array.isArray(data.coverBackgrounds) ? data.coverBackgrounds.slice(0, 3) : [];
-      ppSetCover(document.getElementById('ownCover'), data.coverPhoto || '');
+      _ppCoverPos = ppNormCoverPos(data.coverPos);
+      if (!_ppBgPreview) {
+        ppSetCover(document.getElementById('ownCover'), data.coverPhoto || '', _ppCoverPos);
+        if (_ppCoverPos.auto && _ppCoverPos.shade === null && data.coverPhoto) {
+          ppCoverShade(data.coverPhoto).then(function (sh) {
+            _ppCoverPos.shade = sh;
+            if (!_ppBgPreview) ppSetCover(document.getElementById('ownCover'), _ppCoverActive, _ppCoverPos);
+          });
+        }
+      }
       var heroBio = document.getElementById('heroBio');
       var bioEditBtn = document.getElementById('bioEditBtn');
       if (heroBio) {
@@ -4419,10 +4473,50 @@ var _pfProCache = null;
 
     // Cover banner: the operator's own photo, or the CD brand background
     // from the stylesheet when no cover has been uploaded yet.
-    function ppSetCover(el, url) {
+    function ppNormCoverPos(pos) {
+      pos = (pos && typeof pos === 'object') ? pos : {};
+      function num(v, d, lo, hi) { v = Number(v); return isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d; }
+      return {
+        x: num(pos.x, 50, 0, 100),
+        y: num(pos.y, 50, 0, 100),
+        shade: (pos.shade === null || pos.shade === undefined) ? null : num(pos.shade, 0, 0, 0.5),
+        auto: pos.auto !== false
+      };
+    }
+    function ppSetCover(el, url, pos) {
       if (!el) return;
+      pos = ppNormCoverPos(pos);
       el.style.backgroundImage = url ? 'url("' + url + '")' : '';
+      el.style.backgroundPosition = pos.x + '% ' + pos.y + '%';
+      el.style.setProperty('--pp-shade', String(pos.shade || 0));
       ppAvatarRing(url || '');
+    }
+    /* Auto contrast: sample the cover's lower half (where identity
+       text sits) and return extra gradient depth 0..0.5. Bright
+       images get a deeper fade; dark ones keep the approved
+       gradient untouched. Failure resolves 0 — never blocks. */
+    function ppCoverShade(url) {
+      return new Promise(function (resolve) {
+        if (!url) { resolve(0); return; }
+        var img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = function () {
+          try {
+            var c = document.createElement('canvas');
+            c.width = 48; c.height = 48;
+            var g = c.getContext('2d');
+            g.drawImage(img, 0, img.height * 0.45, img.width, img.height * 0.55, 0, 0, 48, 48);
+            var d = g.getImageData(0, 0, 48, 48).data, lum = 0, n = 0;
+            for (var i = 0; i < d.length; i += 16) {
+              lum += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]; n++;
+            }
+            lum = n ? lum / n : 0;
+            resolve(Math.round(Math.min(0.5, Math.max(0, (lum - 55) / 160)) * 100) / 100);
+          } catch (e) { resolve(0); }
+        };
+        img.onerror = function () { resolve(0); };
+        img.src = url.replace('/image/upload/', '/image/upload/w_192,f_auto,q_auto/');
+      });
     }
 
     /* Avatar ring harmonizes with the cover banner: sample a thumbnail of
@@ -4524,6 +4618,8 @@ var _pfProCache = null;
        as the first stored background once a Pro opens the sheet. */
     var _ppCoverBgs = [];
     var _ppCoverActive = '';
+    var _ppCoverPos = { x: 50, y: 50, shade: null, auto: true };
+    var _ppBgPreview = null;
     var _ppBgBusy = false;
     function ppCoverLibrary() {
       var lib = (_ppCoverBgs || []).filter(function (u) { return typeof u === 'string' && u; }).slice(0, 3);
@@ -4549,8 +4645,8 @@ var _pfProCache = null;
       lib.forEach(function (url) {
         var tile = document.createElement('button');
         tile.type = 'button';
-        tile.className = 'pp-bg-tile' + (url === _ppCoverActive ? ' active' : '');
-        tile.setAttribute('aria-label', url === _ppCoverActive ? 'Current background' : 'Use this background');
+        tile.className = 'pp-bg-tile' + (url === _ppCoverActive ? ' active' : '') + (_ppBgPreview && _ppBgPreview.url === url ? ' previewing' : '');
+        tile.setAttribute('aria-label', url === _ppCoverActive ? 'Current background — tap to preview and adjust' : 'Preview this background');
         var img = document.createElement('img');
         img.src = url.replace('/image/upload/', '/image/upload/w_400,h_300,c_fill,f_auto,q_auto/');
         img.alt = '';
@@ -4560,7 +4656,7 @@ var _pfProCache = null;
           live.className = 'pp-bg-live'; live.textContent = 'Live';
           tile.appendChild(live);
         }
-        tile.onclick = function () { ppApplyBackground(url); };
+        tile.onclick = function () { ppPreviewBackground(url); };
         if (isPro && lib.length > 1) {
           var rm = document.createElement('span');
           rm.className = 'pp-bg-remove';
@@ -4573,10 +4669,56 @@ var _pfProCache = null;
         grid.appendChild(tile);
       });
       if (sub) sub.textContent = isPro
-        ? 'Keep up to three backgrounds and switch anytime. Tap one to use it. ' + lib.length + ' / 3 stored.'
-        : 'One cover on Free. Pro keeps up to three backgrounds and switches between them anytime.';
+        ? 'Keep up to three backgrounds and switch anytime. Tap one to preview it on your profile. ' + lib.length + ' / 3 stored.'
+        : 'One cover on Free — tap it to preview, reposition, and protect contrast. Pro keeps up to three backgrounds.';
       if (add) add.textContent = !isPro ? 'Unlock stored backgrounds with Pro'
         : (lib.length >= 3 ? 'Library full — remove one to add' : 'Add background');
+    }
+    function ppBgStudioSync() {
+      var studio = document.getElementById('ppBgStudio');
+      if (!studio) return;
+      studio.hidden = !_ppBgPreview;
+      document.body.classList.toggle('pp-bg-dragging', !!_ppBgPreview);
+      if (!_ppBgPreview) return;
+      var x = document.getElementById('ppBgX'), y = document.getElementById('ppBgY');
+      if (x) x.value = Math.round(_ppBgPreview.pos.x);
+      if (y) y.value = Math.round(_ppBgPreview.pos.y);
+      var xo = document.getElementById('ppBgXOut'), yo = document.getElementById('ppBgYOut');
+      if (xo) xo.textContent = Math.round(_ppBgPreview.pos.x) + '%';
+      if (yo) yo.textContent = Math.round(_ppBgPreview.pos.y) + '%';
+      var sw = document.getElementById('ppBgAuto');
+      if (sw) sw.classList.toggle('off', !_ppBgPreview.pos.auto);
+      var note = document.getElementById('ppBgContrast');
+      if (note) note.textContent = !_ppBgPreview.pos.auto
+        ? 'Off — the standard gradient only. Bright backgrounds can fight the text.'
+        : (_ppBgPreview.pos.shade === null
+          ? 'Reading background brightness…'
+          : 'On — gradient deepened by ' + Math.round((_ppBgPreview.pos.shade || 0) * 100) + '% so identity stays readable.');
+    }
+    function ppPreviewBackground(url) {
+      if (_ppBgBusy) return;
+      var pos = (url === _ppCoverActive)
+        ? ppNormCoverPos(_ppCoverPos)
+        : { x: 50, y: 50, shade: null, auto: true };
+      _ppBgPreview = { url: url, pos: pos };
+      ppSetCover(document.getElementById('ownCover'), url, pos);
+      ppRenderBgSheet();
+      ppBgStudioSync();
+      if (pos.auto && pos.shade === null) {
+        ppCoverShade(url).then(function (sh) {
+          if (!_ppBgPreview || _ppBgPreview.url !== url || !_ppBgPreview.pos.auto) return;
+          _ppBgPreview.pos.shade = sh;
+          ppSetCover(document.getElementById('ownCover'), url, _ppBgPreview.pos);
+          ppBgStudioSync();
+        });
+      }
+    }
+    function ppCancelBgPreview() {
+      if (!_ppBgPreview) return;
+      _ppBgPreview = null;
+      ppSetCover(document.getElementById('ownCover'), _ppCoverActive, _ppCoverPos);
+      ppBgStudioSync();
+      ppRenderBgSheet();
     }
     function ppOpenBgSheet() {
       var v = document.getElementById('ppVeil'), sh = document.getElementById('ppBgSheet');
@@ -4586,42 +4728,57 @@ var _pfProCache = null;
       requestAnimationFrame(function () { v.classList.add('open'); sh.classList.add('open'); });
     }
     function ppCloseBgSheet() {
+      ppCancelBgPreview();
       var v = document.getElementById('ppVeil'), sh = document.getElementById('ppBgSheet');
       if (v) v.classList.remove('open');
       if (sh) sh.classList.remove('open');
       setTimeout(function () { if (sh && !sh.classList.contains('open')) sh.hidden = true; }, 340);
     }
-    async function ppSaveBackgrounds(lib, active) {
-      await userDocRef.update({ coverBackgrounds: lib, coverPhoto: active });
+    async function ppSaveBackgrounds(lib, active, pos) {
+      var payload = { coverBackgrounds: lib, coverPhoto: active };
+      if (pos) payload.coverPos = ppNormCoverPos(pos);
+      await userDocRef.update(payload);
       _ppCoverBgs = lib.slice();
       _ppCoverActive = active;
-      ppSetCover(document.getElementById('ownCover'), active);
+      if (pos) _ppCoverPos = ppNormCoverPos(pos);
+      _ppBgPreview = null;
+      ppSetCover(document.getElementById('ownCover'), active, _ppCoverPos);
+      ppBgStudioSync();
       ppRenderBgSheet();
     }
-    async function ppApplyBackground(url) {
-      if (_ppBgBusy || !userDocRef || url === _ppCoverActive) return;
-      if (!pfIsPro()) {
+    async function ppApplyBackground() {
+      if (_ppBgBusy || !userDocRef || !_ppBgPreview) return;
+      var url = _ppBgPreview.url;
+      var pos = ppNormCoverPos(_ppBgPreview.pos);
+      if (pos.auto && pos.shade === null) pos.shade = await ppCoverShade(url);
+      if (!pos.auto) pos.shade = 0;
+      if (url !== _ppCoverActive && !pfIsPro()) {
         if (window.CDPaywall && window.CDPaywall.show) window.CDPaywall.show();
         else window.location.href = '/pro-checkout.html';
         return;
       }
+      var btn = document.getElementById('ppBgApply');
       _ppBgBusy = true;
+      if (btn) { btn.disabled = true; btn.textContent = 'Applying…'; }
       try {
-        await ppSaveBackgrounds(ppCoverLibrary(), url);
+        await ppSaveBackgrounds(ppCoverLibrary(), url, pos);
         cdToast('Background updated');
         ppCloseBgSheet();
       } catch (err) {
-        cdToast('Could not switch background. Check your connection and try again.', 'error');
+        cdToast('Could not save that background. Nothing changed — check your connection and try again.', 'error');
       }
       _ppBgBusy = false;
+      if (btn) { btn.disabled = false; btn.textContent = 'Apply background'; }
     }
     async function ppRemoveBackground(url) {
       if (_ppBgBusy || !userDocRef || !pfIsPro()) return;
       var lib = ppCoverLibrary().filter(function (u) { return u !== url; });
       var active = _ppCoverActive === url ? (lib[0] || '') : _ppCoverActive;
+      var pos = active === _ppCoverActive ? _ppCoverPos : { x: 50, y: 50, shade: null, auto: true };
+      if (active && pos.shade === null && pos.auto) pos.shade = await ppCoverShade(active);
       _ppBgBusy = true;
       try {
-        await ppSaveBackgrounds(lib, active);
+        await ppSaveBackgrounds(lib, active, pos);
         cdToast('Background removed');
       } catch (err) {
         cdToast('Could not remove that background. Try again.', 'error');
@@ -4640,6 +4797,62 @@ var _pfProCache = null;
       btn.addEventListener('click', ppOpenBgSheet);
       var bgClose = document.getElementById('ppBgClose');
       if (bgClose) bgClose.onclick = ppCloseBgSheet;
+      var bgX = document.getElementById('ppBgX'), bgY = document.getElementById('ppBgY');
+      function bgSlide() {
+        if (!_ppBgPreview) return;
+        _ppBgPreview.pos.x = Number(bgX.value);
+        _ppBgPreview.pos.y = Number(bgY.value);
+        ppSetCover(document.getElementById('ownCover'), _ppBgPreview.url, _ppBgPreview.pos);
+        ppBgStudioSync();
+      }
+      if (bgX) bgX.addEventListener('input', bgSlide);
+      if (bgY) bgY.addEventListener('input', bgSlide);
+      var bgAuto = document.getElementById('ppBgAuto');
+      if (bgAuto) bgAuto.onclick = function () {
+        if (!_ppBgPreview) return;
+        _ppBgPreview.pos.auto = !_ppBgPreview.pos.auto;
+        if (!_ppBgPreview.pos.auto) {
+          _ppBgPreview.pos.shade = 0;
+          ppSetCover(document.getElementById('ownCover'), _ppBgPreview.url, _ppBgPreview.pos);
+          ppBgStudioSync();
+        } else {
+          _ppBgPreview.pos.shade = null;
+          ppBgStudioSync();
+          var url = _ppBgPreview.url;
+          ppCoverShade(url).then(function (sh) {
+            if (!_ppBgPreview || _ppBgPreview.url !== url || !_ppBgPreview.pos.auto) return;
+            _ppBgPreview.pos.shade = sh;
+            ppSetCover(document.getElementById('ownCover'), url, _ppBgPreview.pos);
+            ppBgStudioSync();
+          });
+        }
+      };
+      var bgCancel = document.getElementById('ppBgCancel');
+      if (bgCancel) bgCancel.onclick = ppCancelBgPreview;
+      var bgApply = document.getElementById('ppBgApply');
+      if (bgApply) bgApply.onclick = ppApplyBackground;
+      /* Drag the hero itself while previewing (sliders stay in sync).
+         Buttons and links inside the hero keep their own taps. */
+      var heroWrap = document.querySelector('#profileContent .pp-hero-wrap');
+      if (heroWrap && !heroWrap.dataset.ppBgDrag) {
+        heroWrap.dataset.ppBgDrag = '1';
+        var drag = null;
+        heroWrap.addEventListener('pointerdown', function (e) {
+          if (!_ppBgPreview || e.target.closest('button, a, input, .pp-sheet')) return;
+          drag = { px: e.clientX, py: e.clientY, x: _ppBgPreview.pos.x, y: _ppBgPreview.pos.y };
+          try { heroWrap.setPointerCapture(e.pointerId); } catch (err) {}
+        });
+        heroWrap.addEventListener('pointermove', function (e) {
+          if (!drag || !_ppBgPreview) return;
+          _ppBgPreview.pos.x = Math.min(100, Math.max(0, drag.x - (e.clientX - drag.px) / 3));
+          _ppBgPreview.pos.y = Math.min(100, Math.max(0, drag.y - (e.clientY - drag.py) / 3));
+          ppSetCover(document.getElementById('ownCover'), _ppBgPreview.url, _ppBgPreview.pos);
+          ppBgStudioSync();
+        });
+        ['pointerup', 'pointercancel'].forEach(function (t) {
+          heroWrap.addEventListener(t, function () { drag = null; });
+        });
+      }
       var bgAdd = document.getElementById('ppBgAdd');
       if (bgAdd) bgAdd.onclick = function () {
         if (!pfIsPro() && ppCoverLibrary().length >= 1) {
@@ -4663,14 +4876,18 @@ var _pfProCache = null;
         try {
           var up = await window.CDUpload.upload(file);
           if (!up || !up.url) throw new Error('Upload failed');
+          var upPos = { x: 50, y: 50, shade: await ppCoverShade(up.url), auto: true };
           if (pfIsPro()) {
             var lib = ppCoverLibrary().filter(function (u) { return u !== up.url; });
             lib.unshift(up.url);
-            await ppSaveBackgrounds(lib.slice(0, 3), up.url);
+            await ppSaveBackgrounds(lib.slice(0, 3), up.url, upPos);
           } else {
-            await userDocRef.update({ coverPhoto: up.url });
+            await userDocRef.update({ coverPhoto: up.url, coverPos: upPos });
             _ppCoverActive = up.url;
-            ppSetCover(document.getElementById('ownCover'), up.url);
+            _ppCoverPos = upPos;
+            _ppBgPreview = null;
+            ppSetCover(document.getElementById('ownCover'), up.url, upPos);
+            ppBgStudioSync();
             ppRenderBgSheet();
           }
           cdToast('Background updated');
@@ -7932,9 +8149,9 @@ var _pfProCache = null;
       var closeBtn = document.getElementById('ppChallengeClose');
       if (closeBtn) closeBtn.addEventListener('click', ppCloseChallengeSheet);
       var veil = document.getElementById('ppVeil');
-      if (veil) veil.addEventListener('click', function () { ppCloseChallengeSheet(); ppCloseDuelsSheet(); ppClosePhotoSheet(); ppClosePinSheet(); });
+      if (veil) veil.addEventListener('click', function () { ppCloseChallengeSheet(); ppCloseDuelsSheet(); ppClosePhotoSheet(); ppClosePinSheet(); ppCloseBgSheet(); });
       document.addEventListener('keydown', function (e) {
-        if (e.key === 'Escape') { ppCloseChallengeSheet(); ppCloseDuelsSheet(); ppClosePhotoSheet(); ppClosePinSheet(); }
+        if (e.key === 'Escape') { ppCloseChallengeSheet(); ppCloseDuelsSheet(); ppClosePhotoSheet(); ppClosePinSheet(); ppCloseBgSheet(); }
       });
       var browseThemes = document.getElementById('ppBrowseThemes');
       if (browseThemes) browseThemes.addEventListener('click', ppOpenThemeSheet);
@@ -7994,7 +8211,7 @@ var _pfProCache = null;
         av.innerHTML = '<img src="' + avUrl + '" loading="lazy" decoding="async" alt="Avatar" onerror="this.parentElement.innerHTML=\'<i class=&quot;fas fa-user&quot;></i>\'" />';
       }
       // Redesign: cover, specialty line, pitch, availability.
-      ppSetCover(document.getElementById('ppCover'), info.coverPhoto || '');
+      ppSetCover(document.getElementById('ppCover'), info.coverPhoto || '', info.coverPos);
       var ppSpec = document.getElementById('ppSpec');
       if (ppSpec) {
         var cats = Array.isArray(info.categories) ? info.categories.filter(Boolean) : [];
@@ -8475,6 +8692,12 @@ var _pfProCache = null;
     window.ppRenderBgSheet = ppRenderBgSheet;
     window.ppOpenBgSheet = ppOpenBgSheet;
     window.ppCloseBgSheet = ppCloseBgSheet;
+    window.ppNormCoverPos = ppNormCoverPos;
+    window.ppCoverShade = ppCoverShade;
+    window.ppBgStudioSync = ppBgStudioSync;
+    window.ppPreviewBackground = ppPreviewBackground;
+    window.ppCancelBgPreview = ppCancelBgPreview;
+    window.ppApplyBackground = ppApplyBackground;
     window.setupCoverUpload = setupCoverUpload;
     window.setupBioEditor = setupBioEditor;
     window.ppAboutCount = ppAboutCount;
