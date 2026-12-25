@@ -51,7 +51,11 @@
       { id: 'missions', label: 'Arena',         icon: 'fa-medal',            href: '/missions.html' },
       { id: 'library',  label: 'Protocols',     icon: 'fa-book-open',        href: '/protocols.html' }
     ]},
-    { label: 'Practice', links: [
+    { label: 'Learn', links: [
+      { id: 'learn',    label: 'Learn',         icon: 'fa-book-open',        href: '/learn.html' },
+      { id: 'ask',      label: 'Ask CD',        icon: 'fa-circle-question',  href: '/ask.html' },
+      { id: 'camera-select', label: 'Camera Select', icon: 'fa-camera',      href: '/camera-select.html' },
+      { id: 'snapshots-learn', label: 'Snapshots', icon: 'fa-images',        href: '/snapshot-library.html' },
       { id: 'manual',   label: 'Field Manual',    icon: 'fa-book',             href: '/field-manual.html' },
       { id: 'guide',    label: 'The Guide',       icon: 'fa-book-bookmark',    href: '/camera-confidence-guide.html' },
       { id: 'darkroom', label: 'The Darkroom',  icon: 'fa-circle-notch',     href: '/darkroom.html' },

@@ -18,7 +18,7 @@
     var qSet = tokenSet(item.questions.join(" "));
     var tSet = tokenSet(item.title);
     var aSet = tokenSet(item.shortAnswer);
-    var topics = (item.topics || []).map(norm);
+    var topics = (item.topics || []).concat(item.synonyms || []).map(norm);
     qTokens.forEach(function (w) {
       if (qSet[w]) score += 3;
       if (tSet[w]) score += 2;

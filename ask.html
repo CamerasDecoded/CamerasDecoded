@@ -206,15 +206,14 @@ body.has-answer{padding-bottom:210px !important}
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
 <script src="/scripts/firebase-init.js?v=20261007b"></script>
 <script>window.CD_FIREBASE_CONFIG = (typeof firebaseConfig !== "undefined") ? firebaseConfig : null; window.CD_APPCHECK_SITE_KEY = "6LceZgsuAAAAAEr58SvWK_xMykG2AUgJkqvWPVN9";</script>
-<script src="/scripts/ask-cd-index.js?v=20261116j"></script>
-<script src="/scripts/ask-cd-search.js?v=20261101b"></script>
+<script src="/scripts/ask-cd-search.js?v=20261225a"></script>
 <script src="/scripts/ask-cd-ai.js?v=20261101d"></script>
 <script>
-var INDEX = window.ASK_CD_INDEX || [];
+var INDEX = []; var INDEX_READY=false; var PENDING_Q=null;
 var ASK_DEBUG = false;
 try{ ASK_DEBUG = new URLSearchParams(location.search).get("debug")==="1"; }catch(e){}
 var CHIPS = ["Why do my snow photos come out gray?","Why does my a7 IV focus on the wrong person?","How much should I charge first clients?","What is diffraction?"];
-var TYPEK = {lesson:"CAMERA SELECT LESSON",protocol:"PROTOCOL",article:"ARTICLE",manual:"FIELD MANUAL","manual-chapter":"FIELD MANUAL CHAPTER",product:"PRODUCT",tool:"TOOL"};
+var TYPEK = {lesson:"CAMERA SELECT LESSON",protocol:"PROTOCOL",article:"ARTICLE",manual:"FIELD MANUAL","manual-chapter":"FIELD MANUAL CHAPTER","manual-lesson":"FIELD MANUAL LESSON",snapshot:"SNAPSHOT",practice:"PRACTICE",product:"PRODUCT",tool:"TOOL"};
 var STATUS = {verified:"Verified against the maker's docs",checked:"Checked against outside sources","tagged":"From CD's own pages","design-note":""};
 function esc(s){return (s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;");}
 function metaAccess(a){var c=(a==="pro"||a==="paid")?' class="pro"':"";return '<span><b'+c+'>'+esc(a.toUpperCase())+'</b></span>';}
@@ -228,7 +227,7 @@ function row(h){var i=h.item;var th=i.img?`<img class="thumb" src="${esc(i.img)}
 var BRANDS = ["Sony","Canon","Nikon","Fujifilm","Panasonic","OM System","Leica"];
 var BRAND_WORDS = {sony:"Sony",canon:"Canon",nikon:"Nikon",fujifilm:"Fujifilm",fuji:"Fujifilm",panasonic:"Panasonic",lumix:"Panasonic",leica:"Leica",olympus:"OM System"};
 var KNOWN = [];
-INDEX.forEach(function(i){ if(i.brand && i.model && i.brand!=="Apple" && !KNOWN.some(function(k){return k.brand===i.brand && k.model===i.model;})) KNOWN.push({brand:i.brand, model:i.model}); });
+function buildKnown(){ KNOWN.length=0; INDEX.forEach(function(i){ if(i.brand && i.model && i.brand!=="Apple" && !KNOWN.some(function(k){return k.brand===i.brand && k.model===i.model;})) KNOWN.push({brand:i.brand, model:i.model}); }); }
 function nz(s){return (s||"").toLowerCase().replace(/[^a-z0-9 ]+/g," ").replace(/\s+/g," ").trim();}
 function sq(s){return (s||"").toLowerCase().replace(/[^a-z0-9]/g,"");}
 function camLabel(c){return ((c.brand?c.brand+" ":"")+(c.model||"")).trim();}
@@ -553,6 +552,7 @@ function setAnswerState(on){
   if(!on){ var f=document.getElementById("followForm"); if(f) f.remove(); }
 }
 function render(q){
+  if(!INDEX_READY){ PENDING_Q=q; lastQ=q; document.getElementById("results").innerHTML='<div class="grid"><section class="answer rise"><p>Loading the checked library...</p></section></div>'; return; }
   lastQ = q;
   var box=document.getElementById("results");
   var named=detectNamedCam(q); lastNamed = named;
@@ -591,8 +591,7 @@ var chipsBox=document.getElementById("chips");
 CHIPS.forEach(function(c){var b=document.createElement("button");b.className="sug";b.type="button";var d=document.createElement("i");var t=document.createElement("span");t.style.marginLeft="0";t.style.color="inherit";t.style.fontWeight="600";t.textContent=c;var ch=document.createElement("span");ch.textContent="\u203a";b.appendChild(d);b.appendChild(t);b.appendChild(ch);b.onclick=function(){document.getElementById("q").value=c;render(c);window.scrollTo({top:0,behavior:"smooth"});};chipsBox.appendChild(b);});
 document.getElementById("askForm").addEventListener("submit",function(e){e.preventDefault();render(document.getElementById("q").value);});
 document.getElementById("newAsk").addEventListener("click",function(){ setAnswerState(false); document.getElementById("results").innerHTML=""; lastQ=""; var q=document.getElementById("q"); q.value=""; window.scrollTo({top:0,behavior:"smooth"}); q.focus(); });
-loadCameras();
-renderCamLine();
+fetch("/scripts/learn-index.json?v=20261225a").then(function(r){if(!r.ok)throw new Error(r.status);return r.json();}).then(function(data){INDEX=data.items||[];INDEX_READY=true;buildKnown();loadCameras();renderCamLine();if(PENDING_Q)render(PENDING_Q);}).catch(function(){INDEX_READY=true;buildKnown();loadCameras();renderCamLine();if(PENDING_Q)render(PENDING_Q);});
 renderSaved();
 document.getElementById("camList").addEventListener("click",function(e){
   var b=e.target.closest("button[data-act]"); if(!b) return;
@@ -632,6 +631,6 @@ try{ startQ=new URLSearchParams(location.search).get("q")||""; }catch(e){}
 if(startQ){ document.getElementById("q").value=startQ; render(startQ); }
 else { document.getElementById("q").value=CHIPS[0]; render(CHIPS[0]); }
 </script>
-<script src="/scripts/master-loader.js?v=20261223b"></script>
+<script src="/scripts/master-loader.js?v=20261225a"></script>
 <script src="/scripts/ptr.js?v=20261001a"></script>
 </body></html>

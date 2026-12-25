@@ -70,31 +70,13 @@
   // ---------- routes ----------
   var TABS = [
     { id: 'home',     label: 'Dash',     href: '/operator-dashboard.html', icon: 'home' },
-    { id: 'practice', label: 'Practice', sheet: 'practice',                icon: 'practice' },
+    { id: 'learn',    label: 'Learn',    href: '/learn.html',              icon: 'manual' },
     { id: 'journey',  label: 'Arena',     href: '/missions.html',            icon: 'arena', king: true },
     { id: 'signal',   label: 'Signal',   href: '/feed.html',               icon: 'comm' },
     { id: 'more',     label: 'More',     sheet: 'more',                    icon: 'more' }
   ];
 
   var SHEETS = {
-    practice: {
-      title: 'Practice',
-      titleArt: '/custom-site-titles/practice.png?v=20261110a',
-      sub: 'Quick drills and daily work.',
-      rows: [
-        { header: 'Learn' },
-        { href: '/field-manual.html',  icon: 'manual',   title: 'Field Manual',      sub: 'The Camera Confidence Guide · Chapters 1–3 free' },
-        { href: '/camera-select.html', icon: 'camera',   title: 'Camera Select',   sub: 'Lessons for your exact camera · 3 free per model' },
-        { href: '/camera-confidence-guide.html', icon: 'guide', title: 'The Guide', sub: 'Camera Confidence Guide · The book · $47' },
-        { href: '/darkroom.html',      icon: 'darkroom', title: 'The Darkroom',      sub: 'Your skill tree' },
-        { header: 'Drills & Games' },
-        { href: '/arcade.html',        icon: 'gamepad',  title: 'Game Arcade',       sub: 'Play drills, earn XP' },
-        { href: '/challenge.html',       icon: 'bolt',     title: "Today's challenge", sub: 'Keep your streak alive' },
-        { href: '/quiz-full.html',     icon: 'quiz',     title: 'Quiz Arena',        sub: 'Test what you know' },
-        { header: 'Labs' },
-        { href: '/lighting-lab.html',  icon: 'bolt',     title: 'Lighting Lab',      sub: 'Plot your light before you shoot' }
-      ]
-    },
     more: {
       title: 'More',
       titleArt: '/custom-site-titles/more.png?v=20261110a',
@@ -544,9 +526,9 @@
 
     // Practice sheet: drills, games, manual, challenge, daily protocol.
     if (matches(['/darkroom.html', '/quiz-full.html', '/dailyprotocol.html', '/field-manual.html', '/camera-select',
-                 '/arcade.html', '/challenge.html', '/play.html'], p) ||
+                 '/arcade.html', '/challenge.html', '/play.html', '/learn.html', '/ask.html', '/protocols.html', '/protocol-', '/snapshot-library', '/blog-updates.html', '/blog/', '/camera-confidence-guide.html', '/lighting-lab.html', '/quiz-full.html'], p) ||
         matches(['#skill=', '#branch='], hash)) {
-      return 'practice';
+      return 'learn';
     }
     // Missions tab: the arena.
     if (matches(['/missions.html', '/learning-guide.html', '/guide-chapter.html',
