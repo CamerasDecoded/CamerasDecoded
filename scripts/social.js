@@ -331,6 +331,9 @@
       // the public view from these fields (the private users doc is not
       // readable by visitors). Missing = free / not founding.
       tier: String(data.tier || 'free').toLowerCase(),
+      // Profile priority: one intent field, Balanced when missing.
+      profilePriority: (data.profilePriority === 'hire' || data.profilePriority === 'compete')
+        ? data.profilePriority : 'balanced',
       foundingDecoder: data.foundingDecoder === true,
       updatedAt: firebase.firestore.FieldValue.serverTimestamp()
     };
@@ -343,7 +346,7 @@
       if (e && e.code === 'permission-denied') {
         var legacy = {};
         Object.keys(payload).forEach(function (k) {
-          if (k !== 'xp' && k !== 'arenaWins' && k !== 'earnedBadges' && k !== 'coverPos') legacy[k] = payload[k];
+          if (k !== 'xp' && k !== 'arenaWins' && k !== 'earnedBadges' && k !== 'coverPos' && k !== 'profilePriority') legacy[k] = payload[k];
         });
         return ref.set(legacy, { merge: true }).catch(function () {});
       }

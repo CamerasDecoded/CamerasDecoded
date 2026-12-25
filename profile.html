@@ -5416,6 +5416,79 @@ var _pfProCache = null;
       });
       grid.appendChild(wrap);
     }
+    /* Profile priority (owner, 2026-12-25): one identity, one record,
+       three emphasis modes. Missing intent means Balanced. Visitor
+       context temporarily overrides presentation only — Hire leads
+       with booking, Arena/Duels lead with the competitive record,
+       Signal leads with activity — and never rewrites the saved
+       choice. Safeguards: no prominent Book action unless the
+       operator is open to hire with booking set up; no empty
+       storefront; competitive results are never hidden. */
+    function ppPriorityNorm(v) {
+      return (v === 'hire' || v === 'compete') ? v : 'balanced';
+    }
+    function ppVisitorContext() {
+      var from = '';
+      try { from = (new URLSearchParams(location.search).get('from') || '').toLowerCase(); } catch (e) {}
+      if (from === 'hire') return 'hire';
+      if (from === 'arena' || from === 'duel' || from === 'duels' || from === 'signal-duels') return 'compete';
+      if (from === 'signal') return 'signal';
+      var ref = document.referrer || '';
+      if (/\/hire\.html/.test(ref)) return 'hire';
+      if (/\/missions\.html/.test(ref)) return 'compete';
+      if (/\/feed\.html/.test(ref)) return 'signal';
+      return '';
+    }
+    function ppApplyProfilePriority(info) {
+      if (!info) return;
+      var saved = ppPriorityNorm(info.profilePriority);
+      var ctx = ppVisitorContext();
+      var mode = (ctx === 'hire' || ctx === 'compete') ? ctx : saved;
+      var pv = document.getElementById('publicProfileView');
+      if (pv) {
+        pv.dataset.profilePriority = saved;
+        pv.dataset.effectivePriority = mode;
+        if (ctx) pv.dataset.visitorContext = ctx;
+      }
+      /* Tab order changes emphasis only; every tab stays reachable. */
+      var strip = document.getElementById('ppTabsPublic');
+      if (strip) {
+        var order = mode === 'hire'
+          ? ['portfolio', 'book', 'awards', 'duels', 'posts', 'about']
+          : mode === 'compete'
+            ? ['duels', 'awards', 'portfolio', 'posts', 'book', 'about']
+            : ['portfolio', 'posts', 'awards', 'duels', 'book', 'about'];
+        order.forEach(function (name) {
+          var b = strip.querySelector('.pp-tab[data-tab="' + name + '"]');
+          if (b) strip.appendChild(b);
+        });
+      }
+      var hasBooking = !!_ppPublicHasBooking;
+      var canBook = info.openToHire === true && hasBooking;
+      var slot = document.getElementById('ppTopCta');
+      if (slot) {
+        if (mode === 'compete' || (mode === 'balanced' && !canBook)) {
+          slot.innerHTML = '<button class="btn-save chasing-border" type="button" id="ppPriorityChallengeBtn">Challenge This Operator</button>';
+          slot.style.display = 'block';
+          var cb = document.getElementById('ppPriorityChallengeBtn');
+          if (cb) cb.addEventListener('click', function () {
+            var target = document.getElementById('ppChallengeBtn');
+            if (target) target.click();
+          });
+        } else if (!canBook) {
+          /* Hire intent never manufactures a booking door. */
+          slot.innerHTML = '';
+          slot.style.display = 'none';
+        }
+        /* Hire/Balanced with real booking: ppRenderBooking already
+           placed the Book a shoot CTA in this slot. */
+      }
+      if (!_ppPublicTabPicked && !_ppBookDeepLink) {
+        if (ctx === 'signal') ppShowTabPublic('posts');
+        else if (mode === 'compete') ppShowTabPublic('duels');
+        else ppShowTabPublic('portfolio');
+      }
+    }
     function ppShowTabPublic(name) {
       _ppActivePublicTab = name;
       var port = document.getElementById('ppTabPublicPortfolio');
@@ -8282,6 +8355,7 @@ var _pfProCache = null;
 
       // Sessions packages (public read): priced packages + booking links.
       ppRenderSessions(info);
+      ppApplyProfilePriority(info);
 
       // Portfolio showcase (public read)
       pfRenderPublic(info.uid, info.displayName || info.username);
@@ -8717,6 +8791,7 @@ var _pfProCache = null;
     window.ppDedupeClubs = ppDedupeClubs;
     window.ppRenderPublicAwards = ppRenderPublicAwards;
     window.ppShowTabPublic = ppShowTabPublic;
+    window.ppApplyProfilePriority = ppApplyProfilePriority;
     window.setupProfileTabs = setupProfileTabs;
     window.ppPostsEls = ppPostsEls;
     window.ppPostCardEl = ppPostCardEl;
