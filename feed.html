@@ -112,6 +112,10 @@ body{display:block !important;justify-content:normal !important;align-items:norm
 .feed-actor{font-weight:600;font-size:14px}
 .feed-byline-club{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .feed-byline-club a{color:var(--muted);text-decoration:none;font-weight:600}
+.feed-identity{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.feed-identity .open-hire{color:var(--green);font-weight:600}
+.feed-evidence{display:inline-block;margin:0 0 10px;font-family:var(--font-d);font-size:11px;letter-spacing:.04em;color:var(--green);text-decoration:none}
+.drop-schedule{font-family:var(--font-d);font-size:11px;color:var(--muted);margin:0 0 10px}
 .feed-origin{font-family:var(--font-d);font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted-2)}
 .feed-time{font-family:var(--font-d);font-size:11px;color:var(--muted-2)}
 .feed-type{font-family:var(--font-d);font-size:10px;letter-spacing:.08em;text-transform:uppercase;
@@ -970,6 +974,8 @@ async function todaysDropItem(db){
       arenaToday.votingAtMs = vAt || 0;
       arenaPhaseCache.set(item.roundId, item.phase);
       if (typeof r.entryCount === 'number') item.entryCount = r.entryCount;
+      const cAt = r.closesAt && r.closesAt.toMillis ? r.closesAt.toMillis() : (typeof r.closesAt === 'number' ? r.closesAt : 0);
+      item.votingAtMs = vAt || 0; item.closesAtMs = cAt || 0;
     } else {
       const doy = Math.floor((now.getTime() - Date.UTC(now.getUTCFullYear(), 0, 0)) / 86400000);
       const p = FALLBACK_PROMPTS[doy % FALLBACK_PROMPTS.length];
@@ -1661,7 +1667,7 @@ async function loadFeed() {
        old loader's traffic, and it runs for signed-out viewers too:
        reactions are public-read. */
     const flashState = new Map();
-    function profileHref(uid){ return uid ? '/profile.html?u=' + encodeURIComponent(uid) + '&from=signal' : ''; }
+    function profileHref(uid, tab){ return uid ? '/profile.html?u=' + encodeURIComponent(uid) + '&from=signal' + (tab ? '&tab=' + encodeURIComponent(tab) : '') : ''; }
     function actorLink(uid, cls, inner){
       /* Online-now dot (owner, 2026-12-23): presence.js toggles .on
          for authors with a fresh heartbeat. Always visible, no hide. */
@@ -2374,29 +2380,92 @@ async function loadFeed() {
       if (d.actorUid) return `<div class="feed-byline-club" data-main-club-uid="${esc(d.actorUid)}" hidden></div>`;
       return '';
     }
+    function identityLine(p){
+      if (!p) return '';
+      const parts = [];
+      if (p.openToHire === true) parts.push('<span class="open-hire">Open to hire</span>');
+      else if (p.profilePriority === 'compete') parts.push('Here to compete');
+      else if (p.profilePriority === 'hire') parts.push('Here for hire');
+      const cats = Array.isArray(p.categories) ? p.categories.filter(Boolean).slice(0, 2) : [];
+      if (cats.length) parts.push(esc(cats.join(' \u00B7 ')));
+      const loc = typeof p.location === 'string' ? p.location
+        : (p.location && (p.location.display || [p.location.city, p.location.region].filter(Boolean).join(', '))) || '';
+      if (loc) parts.push(esc(loc));
+      return parts.join(' \u00B7 ');
+    }
     async function fillMainClubs(root){
-      const slots = Array.prototype.slice.call((root || feedList).querySelectorAll('[data-main-club-uid]'));
-      if (!slots.length || typeof firebase === 'undefined' || !firebase.apps.length) return;
+      const scope = root || feedList;
+      const slots = Array.prototype.slice.call(scope.querySelectorAll('[data-main-club-uid]'));
+      const idSlots = Array.prototype.slice.call(scope.querySelectorAll('[data-identity-uid]'));
+      if ((!slots.length && !idSlots.length) || typeof firebase === 'undefined' || !firebase.apps.length) return;
       const db = firebase.firestore();
-      const uids = Array.from(new Set(slots.map(s => s.dataset.mainClubUid)));
+      const uids = Array.from(new Set(slots.map(s => s.dataset.mainClubUid).concat(idSlots.map(s => s.dataset.identityUid))));
       const found = {};
       await Promise.all(uids.map(async uid => {
         const p = await loadPublicProfile(db, uid).catch(() => null);
-        if (p && p.mainClubName) found[uid] = p;
+        if (p) found[uid] = p;
       }));
       slots.forEach(s => {
         const p = found[s.dataset.mainClubUid];
-        if (!p) { s.remove(); return; }
+        if (!p || !p.mainClubName) { s.remove(); return; }
         s.innerHTML = p.mainClubId
           ? `<a href="/group.html?id=${encodeURIComponent(p.mainClubId)}">${esc(p.mainClubName)}</a>`
           : esc(p.mainClubName);
         s.hidden = false;
         s.removeAttribute('data-main-club-uid');
       });
+      /* Shared identity grammar: categories, place, hire/compete intent
+         from the same public record the profile renders, plus the
+         avatar ring color sampled from the cover (profile/hire cache). */
+      idSlots.forEach(s => {
+        const uid = s.dataset.identityUid;
+        const p = found[uid];
+        const line = identityLine(p);
+        if (!line) { s.remove(); }
+        else { s.innerHTML = line; s.hidden = false; s.removeAttribute('data-identity-uid'); }
+        if (p && p.coverPhoto) {
+          try {
+            const ring = localStorage.getItem('cd-avatar-ring:' + p.coverPhoto);
+            const card = s.closest('.feed-card');
+            const av = card && card.querySelector('.feed-avatar,.spot-avatar');
+            if (ring && av) av.style.borderColor = ring;
+          } catch (e) {}
+        }
+      });
+    }
+    /* Evidence trail: a result card links to the inspectable record on
+       the operator profile, not just the moment in the feed. */
+    function evidenceHTML(d){
+      if (!d.actorUid) return '';
+      if (d.type === 'xp_milestone') return `<a class="feed-evidence" href="${profileHref(d.actorUid, 'awards')}">See the record on their profile</a>`;
+      if (d.type === 'arena_winner' || d.type === 'arena_entry') return `<a class="feed-evidence" href="${profileHref(d.actorUid, 'awards')}">Arena record on their profile</a>`;
+      if (d.type === 'duel_result' || d.type === 'duel_entry' || d.type === 'duel_open') return `<a class="feed-evidence" href="${profileHref(d.actorUid, 'duels')}">Duel record on their profile</a>`;
+      return '';
     }
     function bylineMetaHTML(d){
-      return mainClubHTML(d) +
+      return (d.actorUid ? `<div class="feed-identity" data-identity-uid="${esc(d.actorUid)}" hidden></div>` : '') +
+        mainClubHTML(d) +
         `<div class="feed-time">${timeAgo(d.createdAt)} \u00B7 ${originHTML(d)}</div>`;
+    }
+    function dropTimeCST(ms){
+      if (!ms) return '';
+      try { return new Date(ms).toLocaleTimeString('en-US', { timeZone:'America/Chicago', hour:'numeric', minute:'2-digit' }) + ' CST'; } catch(e){ return ''; }
+    }
+    function dropScheduleHTML(d){
+      const v = dropTimeCST(d.votingAtMs), c = dropTimeCST(d.closesAtMs);
+      if (!v && !c) return '';
+      const bits = [];
+      if (v) bits.push('Entries close ' + v);
+      if (v && c) bits.push('Blind voting ' + v.replace(' CST','') + '\u2013' + c);
+      else if (c) bits.push('Winner named ' + c);
+      bits.push('Judged blind \u2014 no names until the winner is named');
+      return `<div class="drop-schedule">${esc(bits.join(' \u00B7 '))}</div>`;
+    }
+    function dropEntriesLabel(d){
+      if (typeof d.entryCount !== 'number') return '';
+      if (d.entryCount === 0 && d.phase !== 'voting' && d.phase !== 'closed')
+        return 'No entries yet \u2014 the first frame sets the bar';
+      return d.entryCount + (d.entryCount === 1 ? ' entry' : ' entries') + ' so far';
     }
     function renderCard(d){
       const el = document.createElement('div');
@@ -2410,7 +2479,8 @@ async function loadFeed() {
           (d.status ? `<div class="drop-status">${esc(d.status)}</div>` : '') + `</div>` +
           (d.title ? `<div class="drop-title">${esc(d.title)}</div>` : '') +
           (d.text ? `<div class="drop-brief">${esc(d.text)}</div>` : '') +
-          `<div class="drop-foot"><span class="drop-entries">${typeof d.entryCount === 'number' ? d.entryCount + (d.entryCount === 1 ? ' entry' : ' entries') + ' so far' : ''}</span>` +
+          dropScheduleHTML(d) +
+          `<div class="drop-foot"><span class="drop-entries">${dropEntriesLabel(d)}</span>` +
           `<a class="ed-cta" href="${esc(arenaDropHref(d))}">${esc(arenaDropLabel(d))}</a></div>`;
         el._feedData = d;
         return el;
@@ -2438,6 +2508,7 @@ async function loadFeed() {
           `<div class="ms-stage"><div class="ms-medal${kind === 'badge' ? ' gold' : ''}"${medalStyle}>${icon}</div>` +
           `<div class="ms-headline">${esc(d.text||'')}</div>` +
           (sub ? `<div class="ms-sub">${sub}</div>` : '') + `</div>` +
+          evidenceHTML(d) +
           actionBarHTML(d);
         el._feedData = d;
         return el;
@@ -2505,6 +2576,7 @@ async function loadFeed() {
         (duelExpired
           ? `<button type="button" class="feed-action duel-expired-action" data-duel-expired="1">Expired</button>`
           : (d.actionUrl ? `<a class="feed-action" href="${esc(d.actionUrl)}">${esc(d.actionLabel||'View')}</a>` : ''))+
+        evidenceHTML(d) +
         actionBarHTML(d);
       el._feedData = d;
       return el;
