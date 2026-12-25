@@ -1546,10 +1546,20 @@ body{background:#050705!important}
     ];
 
     /* ---------- firebase guard ---------- */
-    var hasFirebase = (typeof firebase !== 'undefined') && firebase.apps && firebase.apps.length &&
-      (typeof window.db !== 'undefined');
-    var db = hasFirebase ? window.db : null;
-    var auth = hasFirebase ? window.auth : null;
+    /* The Firebase SDKs and firebase-init.js are deferred head scripts:
+       they run AFTER this inline block is parsed, before DOMContentLoaded.
+       Evaluating the guard here therefore always saw no Firebase and the
+       Arena reported itself unreachable on a healthy connection. Resolve
+       it in boot() instead, once the deferred scripts have run. */
+    var hasFirebase = false;
+    var db = null;
+    var auth = null;
+    function resolveFirebase() {
+      hasFirebase = (typeof firebase !== 'undefined') && !!(firebase.apps && firebase.apps.length) &&
+        !!window.db && !!window.auth;
+      db = hasFirebase ? window.db : null;
+      auth = hasFirebase ? window.auth : null;
+    }
 
     /* ---------- state ---------- */
     var user = null;
@@ -3654,6 +3664,7 @@ body{background:#050705!important}
 
     /* ---------- boot ---------- */
     function boot() {
+      resolveFirebase();
       initTabs();
       /* Deep link from the feed: open the lane the round belongs to. */
       if (deepLink.round && deepLaneFor(deepLink.round) === 'mission') setTab('mission');
