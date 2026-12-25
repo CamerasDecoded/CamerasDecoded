@@ -306,6 +306,16 @@
       username: data.username || '',
       avatarUrl: data.photoURL || '',
       coverPhoto: data.coverPhoto || '',
+      // Cover framing (owner, 2026-12-25): reposition + auto-contrast
+      // shade chosen in the background studio, mirrored so the public
+      // hero matches what the operator previewed.
+      coverPos: (data.coverPos && typeof data.coverPos === 'object') ? {
+        x: Math.min(100, Math.max(0, Number(data.coverPos.x) || 50)),
+        y: Math.min(100, Math.max(0, Number(data.coverPos.y) || 50)),
+        shade: (data.coverPos.shade === null || data.coverPos.shade === undefined)
+          ? null : Math.min(0.5, Math.max(0, Number(data.coverPos.shade) || 0)),
+        auto: data.coverPos.auto !== false
+      } : { x: 50, y: 50, shade: null, auto: true },
       bio: data.bio || '',
       badgeCount: Object.keys(badges).length,
       // Earned badge ids, so the public Awards tab can name them
@@ -333,7 +343,7 @@
       if (e && e.code === 'permission-denied') {
         var legacy = {};
         Object.keys(payload).forEach(function (k) {
-          if (k !== 'xp' && k !== 'arenaWins' && k !== 'earnedBadges') legacy[k] = payload[k];
+          if (k !== 'xp' && k !== 'arenaWins' && k !== 'earnedBadges' && k !== 'coverPos') legacy[k] = payload[k];
         });
         return ref.set(legacy, { merge: true }).catch(function () {});
       }
