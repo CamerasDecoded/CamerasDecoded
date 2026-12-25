@@ -421,20 +421,28 @@
     /* Busy state while a follow/flash write is in flight (double-tap guard). */
     .pp-btn:disabled { opacity: .55; cursor: wait; }
     .pp-btn.liked { border-color: var(--green); color: var(--green); background: rgba(141,235,0,.1); }
-    /* Flash bolt: static while idle — no animation, no glow. The burst
-       (pp-bolt-burst) is a one-shot flash+glow fired from the tap handler
-       only, identical for flash and un-flash. */
+    /* Flash bolt: static while idle — no animation, no glow. On a valid
+       tap the Shutter Burst fires once (owner pick, 2026-12-25): press
+       compression, one literal localized light flash, bolt strike,
+       expanding ring, 8 structured sparks, button spring, label flip,
+       Flashes count roll with a brief +1. Un-flash runs the same
+       language calmer. Effect nodes live in .pp-flash-fx (fixed,
+       pointer-events none, transform/opacity only — zero layout shift)
+       and remove themselves; reduced-motion gets the state change only. */
     .pp-btn .pp-bolt {
       width: 16px; height: 16px; display: block; flex: 0 0 auto;
       object-fit: contain;
     }
-    .pp-btn .pp-bolt.pp-bolt-burst { animation: ppBoltBurst .45s ease-out 1; }
-    @keyframes ppBoltBurst {
-      0% { transform: scale(1); filter: brightness(1) drop-shadow(0 0 0 rgba(141,235,0,0)); }
-      35% { transform: scale(1.35); filter: brightness(1.8) drop-shadow(0 0 12px rgba(141,235,0,.9)); }
-      100% { transform: scale(1); filter: brightness(1) drop-shadow(0 0 0 rgba(141,235,0,0)); }
-    }
-    @media (prefers-reduced-motion: reduce) { .pp-btn .pp-bolt.pp-bolt-burst { animation: none; } }
+    .pp-flash-fx { position: fixed; inset: 0; pointer-events: none; z-index: 96; overflow: hidden; }
+    .pp-fx-flash { position: absolute; border-radius: 50%; pointer-events: none; mix-blend-mode: screen;
+      background: radial-gradient(circle, rgba(255,255,250,1) 0%, rgba(245,255,215,.95) 14%, rgba(190,255,110,.65) 34%, rgba(141,235,0,.30) 56%, rgba(141,235,0,0) 72%); }
+    .pp-fx-ring { position: absolute; border-radius: 50%; border: 2px solid rgba(141,235,0,.9); pointer-events: none;
+      box-shadow: 0 0 18px rgba(141,235,0,.55), inset 0 0 14px rgba(141,235,0,.35); }
+    .pp-fx-spark { position: absolute; height: 2px; border-radius: 2px; pointer-events: none; transform-origin: 0 50%;
+      background: linear-gradient(to right, rgba(255,255,235,.95), rgba(141,235,0,0)); }
+    .pp-plus-one { position: absolute; left: 50%; top: 2px; transform: translateX(-50%);
+      font-family: var(--mono); font-size: 12px; font-weight: 700; color: var(--green);
+      opacity: 0; pointer-events: none; text-shadow: 0 0 10px rgba(141,235,0,.8); }
 
     /* Challenge sheet (bottom sheet, same chrome as the Arena sheets). */
     .pp-veil {
@@ -8488,8 +8496,20 @@ var _pfProCache = null;
       var followBtn = document.getElementById('ppFollowBtn');
       var likeBtn = document.getElementById('ppLikeBtn');
       var flashRailBtn = document.getElementById('ppFlashRailBtn');
-      function ppSetFlashState(liked) {
-        likeLabel.textContent = liked ? 'Flashed' : 'Flash';
+      var ppFlashLiked = false;
+      var ppFlashRM = window.matchMedia('(prefers-reduced-motion: reduce)');
+      function ppSetFlashState(liked, delayLabel) {
+        ppFlashLiked = !!liked;
+        var labelText = liked ? 'Flashed' : 'Flash';
+        if (delayLabel && !ppFlashRM.matches) {
+          /* Label flips mid-animation, like the mock; the guard keeps a
+             rollback from being overwritten by the delayed flip. */
+          setTimeout(function () {
+            if (ppFlashLiked === !!liked) likeLabel.textContent = labelText;
+          }, 140);
+        } else {
+          likeLabel.textContent = labelText;
+        }
         likeBtn.classList.toggle('liked', !!liked);
         if (flashRailBtn) {
           flashRailBtn.classList.toggle('liked', !!liked);
@@ -8564,30 +8584,174 @@ var _pfProCache = null;
 
       /* Same guard on Flash: toggleLike is also read-then-write. */
       var likeBusy = false;
-      /* Flash bolt burst: one-shot flash+glow on every real press, identical
-         for flash and un-flash. Idle bolt is static — no animation, no glow.
-         The class is removed on animationend so the next press re-fires. */
-      var likeBolt = likeBtn.querySelector('.pp-bolt');
-      if (likeBolt && !likeBolt._burstBound) {
-        likeBolt._burstBound = true;
-        likeBolt.addEventListener('animationend', function () {
-          likeBolt.classList.remove('pp-bolt-burst');
+
+      /* Shutter Burst (owner pick, 2026-12-25): the satisfaction hit.
+         Press compression, ONE literal localized light flash, bolt
+         strike with spring overshoot, expanding ring, 8 structured
+         sparks, button spring, label flip, Flashes count roll + brief
+         +1. Un-flash is the same language at ~55% strength, calmer.
+         No idle animation; reduced-motion gets the state change only.
+         The count NUMBER is never written here — watchFlashes owns it
+         live; only the roll/+1/glow visuals fire at press. State flips
+         optimistically and rolls back plainly if the write fails. */
+      var ppFxLayer = null;
+      function ppFx() {
+        if (!ppFxLayer) {
+          ppFxLayer = document.createElement('div');
+          ppFxLayer.className = 'pp-flash-fx';
+          ppFxLayer.setAttribute('aria-hidden', 'true');
+          document.body.appendChild(ppFxLayer);
+        }
+        return ppFxLayer;
+      }
+      function ppFxKill(el, anim) {
+        function rm() { if (el.parentNode) el.parentNode.removeChild(el); }
+        if (anim && anim.finished) anim.finished.then(rm).catch(rm);
+        else setTimeout(rm, 900);
+      }
+      function ppFxSpawn(cls, x, y, size) {
+        var d = document.createElement('div');
+        d.className = cls;
+        d.style.left = (x - size / 2) + 'px';
+        d.style.top = (y - size / 2) + 'px';
+        d.style.width = size + 'px';
+        d.style.height = size + 'px';
+        ppFx().appendChild(d);
+        return d;
+      }
+      function ppFxCenter(el) {
+        var r = el.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      }
+      function ppFxAnimate(el, frames, opts) {
+        if (!el.animate) { ppFxKill(el, null); return; }
+        ppFxKill(el, el.animate(frames, opts));
+      }
+      function ppShutterBurst(originBtn, turningOn) {
+        if (ppFlashRM.matches) return;
+        var c = ppFxCenter(originBtn);
+        /* Press compression + spring overshoot on both synced buttons. */
+        [originBtn, originBtn === likeBtn ? flashRailBtn : likeBtn].forEach(function (btn) {
+          if (!btn || !btn.animate) return;
+          btn.animate(turningOn ? [
+            { transform: 'scale(.9)' },
+            { transform: 'scale(1.07)', offset: .45 },
+            { transform: 'scale(.985)', offset: .72 },
+            { transform: 'scale(1)' }
+          ] : [
+            { transform: 'scale(.94)' },
+            { transform: 'scale(1.02)', offset: .5 },
+            { transform: 'scale(1)' }
+          ], { duration: turningOn ? 460 : 320, easing: 'cubic-bezier(.34,1.56,.64,1)' });
         });
+        /* The one literal light flash: bright core + radial bloom,
+           ~40ms attack, smooth decay. Localized, never full-screen. */
+        var flash = ppFxSpawn('pp-fx-flash', c.x, c.y, 230 * (turningOn ? 1 : .55));
+        ppFxAnimate(flash, [
+          { opacity: 0, transform: 'scale(.35)' },
+          { opacity: 1, transform: 'scale(1)', offset: .14 },
+          { opacity: .55, transform: 'scale(1.18)', offset: .38 },
+          { opacity: 0, transform: 'scale(1.45)' }
+        ], { duration: turningOn ? 460 : 320, easing: 'cubic-bezier(.16,1,.3,1)' });
+        /* Expanding ring. */
+        var ring = ppFxSpawn('pp-fx-ring', c.x, c.y, 46);
+        ppFxAnimate(ring, [
+          { opacity: .95, transform: 'scale(.55)' },
+          { opacity: .5, transform: 'scale(1.7)', offset: .55 },
+          { opacity: 0, transform: 'scale(2.6)' }
+        ], { duration: turningOn ? 560 : 380, easing: 'cubic-bezier(.16,1,.3,1)' });
+        /* 8 structured sparks, fixed angles — never random dots. */
+        if (turningOn) {
+          for (var i = 0; i < 8; i++) {
+            var ang = i * 45 + 12;
+            var spark = document.createElement('div');
+            spark.className = 'pp-fx-spark';
+            spark.style.left = c.x + 'px';
+            spark.style.top = c.y + 'px';
+            spark.style.width = (i % 2 === 0 ? 30 : 20) + 'px';
+            ppFx().appendChild(spark);
+            ppFxAnimate(spark, [
+              { opacity: 1, transform: 'rotate(' + ang + 'deg) translateX(10px) scaleX(.4)' },
+              { opacity: 0, transform: 'rotate(' + ang + 'deg) translateX(44px) scaleX(1)' }
+            ], { duration: 420, easing: 'cubic-bezier(.16,1,.3,1)' });
+          }
+        }
+        /* Bolt strike on both buttons. */
+        [likeBtn, flashRailBtn].forEach(function (btn) {
+          var bolt = btn ? btn.querySelector('.pp-bolt') : null;
+          if (!bolt || !bolt.animate) return;
+          bolt.animate(turningOn ? [
+            { transform: 'scale(1) rotate(0deg)', filter: 'brightness(1)' },
+            { transform: 'scale(1.55) rotate(-8deg)', filter: 'brightness(2.1) drop-shadow(0 0 14px rgba(141,235,0,.95))', offset: .32 },
+            { transform: 'scale(.92) rotate(3deg)', filter: 'brightness(1.25)', offset: .62 },
+            { transform: 'scale(1) rotate(0deg)', filter: 'brightness(1)' }
+          ] : [
+            { transform: 'scale(1)', filter: 'brightness(1.15)' },
+            { transform: 'scale(.88)', filter: 'brightness(.85)', offset: .4 },
+            { transform: 'scale(1)', filter: 'brightness(1)' }
+          ], { duration: turningOn ? 480 : 340, easing: 'cubic-bezier(.34,1.56,.64,1)' });
+        });
+        /* Label flip (text itself flips at 140ms via ppSetFlashState). */
+        if (likeLabel.animate) {
+          likeLabel.animate([
+            { transform: 'translateY(0)', opacity: 1 },
+            { transform: 'translateY(-7px)', opacity: 0, offset: .45 },
+            { transform: 'translateY(7px)', opacity: 0, offset: .55 },
+            { transform: 'translateY(0)', opacity: 1 }
+          ], { duration: 300, easing: 'ease-out' });
+        }
+        /* Flashes count roll + brief +1/-1 + stat glow. Visual only:
+           the number stays owned by the live watchFlashes aggregate. */
+        var countEl = document.getElementById('ppLikes');
+        var statEl = document.getElementById('ppLikesStat');
+        var dir = turningOn ? 1 : -1;
+        if (countEl && countEl.animate) {
+          countEl.animate([
+            { transform: 'translateY(0)', opacity: 1 },
+            { transform: 'translateY(' + (-9 * dir) + 'px)', opacity: 0, offset: .42 },
+            { transform: 'translateY(' + (9 * dir) + 'px)', opacity: 0, offset: .55 },
+            { transform: 'translateY(0) scale(1.14)', opacity: 1, offset: .8 },
+            { transform: 'translateY(0) scale(1)', opacity: 1 }
+          ], { duration: 380, easing: 'cubic-bezier(.22,1,.36,1)' });
+          if (turningOn) {
+            countEl.style.color = 'var(--green)';
+            setTimeout(function () { countEl.style.color = ''; }, 700);
+          }
+        }
+        if (statEl) {
+          if (statEl.animate) {
+            statEl.animate([
+              { background: 'rgba(141,235,0,0)' },
+              { background: 'rgba(141,235,0,' + (turningOn ? .16 : .07) + ')', offset: .3 },
+              { background: 'rgba(141,235,0,0)' }
+            ], { duration: turningOn ? 700 : 450, easing: 'ease-out' });
+          }
+          var plus = document.createElement('span');
+          plus.className = 'pp-plus-one';
+          plus.setAttribute('aria-hidden', 'true');
+          plus.textContent = turningOn ? '+1' : '\u22121';
+          if (!turningOn) plus.style.color = 'var(--text-dim)';
+          statEl.appendChild(plus);
+          ppFxAnimate(plus, [
+            { opacity: 0, transform: 'translateX(-50%) translateY(6px) scale(.8)' },
+            { opacity: 1, transform: 'translateX(-50%) translateY(-4px) scale(1.1)', offset: .35 },
+            { opacity: 0, transform: 'translateX(-50%) translateY(-18px) scale(1)' }
+          ], { duration: 720, easing: 'cubic-bezier(.22,1,.36,1)' });
+        }
       }
-      function ppBoltBurst() {
-        if (!likeBolt) return;
-        likeBolt.classList.remove('pp-bolt-burst');
-        void likeBolt.offsetWidth; /* force reflow so the burst re-fires */
-        likeBolt.classList.add('pp-bolt-burst');
-      }
-      function ppToggleFlash() {
+      function ppToggleFlash(originBtn) {
         if (previewGuard('flash')) return;
         if (likeBusy) return;
         if (needAuth('Sign in to flash operators') || !window.CDSocial) return;
         likeBusy = true;
         likeBtn.disabled = true;
         if (flashRailBtn) flashRailBtn.disabled = true;
-        ppBoltBurst();
+        var turningOn = !ppFlashLiked;
+        /* Optimistic flip + burst at press; invalid taps above never
+           celebrate. Failure rolls the state back with the toast. */
+        ppSetFlashState(turningOn, true);
+        ppShutterBurst(originBtn || likeBtn, turningOn);
+        if (turningOn && window.CDHaptics && window.CDHaptics.tick) window.CDHaptics.tick();
         function done() {
           likeBusy = false; likeBtn.disabled = false;
           if (flashRailBtn) flashRailBtn.disabled = false;
@@ -8595,10 +8759,14 @@ var _pfProCache = null;
         window.CDSocial.toggleLike(info.uid).then(function (liked) {
           ppSetFlashState(liked);
           done();
-        }).catch(function () { window.CDSocial.toast('Could not flash'); done(); });
+        }).catch(function () {
+          ppSetFlashState(!turningOn);
+          window.CDSocial.toast('Could not flash');
+          done();
+        });
       }
-      likeBtn.onclick = ppToggleFlash;
-      if (flashRailBtn) flashRailBtn.onclick = ppToggleFlash;
+      likeBtn.onclick = function () { ppToggleFlash(likeBtn); };
+      if (flashRailBtn) flashRailBtn.onclick = function () { ppToggleFlash(flashRailBtn); };
 
       document.getElementById('ppShareBtn').onclick = function () {
         if (window.CDSocial) window.CDSocial.shareProfile(info);
