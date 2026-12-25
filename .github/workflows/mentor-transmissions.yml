@@ -1,0 +1,47 @@
+name: Mentor transmissions publish
+
+# Publishes owner-approved mentor drafts (mentorDrafts) at their slot:
+# Marisol Tuesday 5:30 PM CST, Zora Thursday 5:30 PM CST. Approval happens
+# only in the admin dashboard queue — this job cannot approve, and draft
+# or held items are never touched. The publisher is idempotent
+# (feedItems/mentor-<draftId>), so extra runs skip instead of duplicating.
+#
+# GitHub's scheduler runs this repo's workflows late (observed ~4.5h on
+# the Cynetis daily post), so the cron fires every 30 minutes across the
+# Tuesday/Thursday evening window (UTC) and the publisher itself checks
+# each draft's scheduledFor before publishing. Early runs no-op.
+#
+# Service-account pattern mirrors cynetis-daily-post.yml exactly: the
+# whole Firebase service-account JSON lives in the
+# FIREBASE_SERVICE_ACCOUNT repo secret. No paid service.
+
+on:
+  schedule:
+    # Tue/Thu 22:00-23:30 UTC (4:00-5:30 PM CST / 5:00-6:30 PM CDT)
+    - cron: '0,30 22,23 * * 2,4'
+    # Wed/Fri 00:00-03:30 UTC = Tue/Thu 6:00-9:30 PM CST evening tail
+    - cron: '0,30 0,1,2,3 * * 3,5'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run (list what would publish, write nothing)'
+        type: boolean
+        required: false
+        default: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install firebase-admin
+        run: npm install
+        working-directory: tools/mentor-post
+      - name: Publish approved mentor drafts due now
+        run: node publish.js ${{ inputs.dry_run && '--dry-run' || '' }}
+        working-directory: tools/mentor-post
+        env:
+          SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
