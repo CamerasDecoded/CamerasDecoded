@@ -159,6 +159,12 @@
        headings carry the same letter size; text fallback inherits the h3. */
     .ip-section h3 img.ip-sectitle-img { display: block; height: 20px; width: auto; max-width: 100%; min-width: 0; }
     .ip-section p { color: #d8d8d8; font-size: 16px; }
+    /* Latest mentor transmission (pilot 2026-12-25): one added block on the
+       existing profile; hidden until a published mentor_post exists. */
+    .ip-latest { border-left: 2px solid var(--ip-accent, var(--green)); padding-left: 14px; }
+    .ip-latest-k { font-size: 11px; letter-spacing: 1.5px; text-transform: uppercase; color: var(--ip-accent, var(--green)); }
+    .ip-latest p { margin-top: 6px; line-height: 1.55; }
+    .ip-latest a { display: inline-block; margin-top: 10px; color: var(--green); font-weight: 600; text-decoration: none; }
 
     /* About / What you'll learn / Who this is for: tab row, one panel at a
        time. No chase border — that stays on the single primary CTA. */
@@ -496,6 +502,15 @@
         </div>
       </section>
 
+      <section class="ip-section" id="ipLatestSection" aria-label="Latest transmission" hidden>
+        <h3>Latest transmission</h3>
+        <div class="ip-latest" id="ipLatest">
+          <div class="ip-latest-k" id="ipLatestK"></div>
+          <p id="ipLatestText"></p>
+          <a id="ipLatestAction" href="/missions.html">Enter tonight</a>
+        </div>
+      </section>
+
       <section class="ip-section" aria-label="Start here">
         <h3><img class="ip-sectitle-img" src="/custom-site-titles/start-here.png?v=20261125a" alt="Start here" onerror="this.style.display='none';document.getElementById('ipStartFb').style.display=''"><span id="ipStartFb" style="display:none">Start here</span></h3>
         <div class="ip-path">
@@ -829,6 +844,45 @@
       ipSetText('ipGear', m.gear || '');
 
       document.title = m.name + ' — Instructor · Cameras Decoded';
+
+      /* Latest transmission: newest published mentor_post for this mentor.
+         Equality-only query (no composite index), sorted here. No post ->
+         the section stays hidden; nothing is invented. Works for all four
+         mentors; Kenji/Vivian simply have none until the pilot expands. */
+      (function () {
+        if (typeof firebase === 'undefined' || !firebase.apps || !firebase.apps.length) return;
+        firebase.firestore().collection('feedItems')
+          .where('type', '==', 'mentor_post')
+          .where('mentorSlug', '==', slug)
+          .get()
+          .then(function (snap) {
+            var best = null, bestMs = -1;
+            snap.forEach(function (doc) {
+              var d = doc.data() || {};
+              var ms = d.createdAt && d.createdAt.toMillis ? d.createdAt.toMillis()
+                : (d.createdAt && d.createdAt.seconds ? d.createdAt.seconds * 1000 : 0);
+              if (ms >= bestMs) { bestMs = ms; best = d; }
+            });
+            if (!best || !best.text) return;
+            var section = document.getElementById('ipLatestSection');
+            var box = document.getElementById('ipLatest');
+            if (!section || !box) return;
+            if (/^#[0-9a-fA-F]{6}$/.test(best.mentorAccent || '')) {
+              box.style.setProperty('--ip-accent', best.mentorAccent);
+            }
+            var when = bestMs > 0 ? new Date(bestMs).toLocaleDateString('en-US',
+              { timeZone: 'America/Chicago', weekday: 'short', month: 'short', day: 'numeric' }) : '';
+            ipSetText('ipLatestK', 'Mentor transmission' + (when ? ' · ' + when : ''));
+            ipSetText('ipLatestText', best.text);
+            var act = document.getElementById('ipLatestAction');
+            if (act) {
+              if (best.actionUrl && best.actionUrl.charAt(0) === '/') act.href = best.actionUrl;
+              act.textContent = best.actionLabel || 'Enter tonight';
+            }
+            section.hidden = false;
+          })
+          .catch(function () { /* profile renders as before */ });
+      })();
     })();
 
     /* Tabs: About / What you'll learn / Who this is for. One panel at a time;

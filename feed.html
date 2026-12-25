@@ -122,6 +122,24 @@ body{display:block !important;justify-content:normal !important;align-items:norm
   color:var(--green);border:1px solid var(--green-border);border-radius:6px;padding:3px 8px;
   background:var(--green-soft);flex-shrink:0}
 .feed-type.winner{color:var(--gold);border-color:rgba(245,192,68,.35);background:rgba(245,192,68,.12)}
+/* Mentor transmissions (pilot 2026-12-25): flat Signal rows, quieter than
+   the Cynetis-7 flagship box. Accent is per-mentor (amber Marisol, violet
+   Zora); no plasma, no box — the label carries the identity. */
+.feed-card.mentor .feed-avatar{border-color:var(--mentor-accent,var(--border))}
+.feed-card.mentor .mentor-lane{color:var(--mentor-accent,var(--muted))}
+.feed-type.mentor{color:var(--mentor-accent,var(--green));border-color:var(--mentor-accent,var(--green-border));background:transparent}
+.mentor-voice{display:flex;gap:10px;align-items:center;width:100%;text-align:left;cursor:pointer;
+  background:transparent;border:1px solid var(--border);border-radius:12px;padding:10px 12px;margin-bottom:10px;color:var(--text)}
+.mentor-voice .mv-play{flex:none;width:30px;height:30px;border-radius:50%;border:1px solid var(--mentor-accent,var(--border));
+  display:flex;align-items:center;justify-content:center}
+.mentor-voice .mv-play svg{width:11px;height:11px;fill:var(--mentor-accent,var(--muted));margin-left:2px}
+.mentor-voice .mv-t{display:block;font-size:13px;font-weight:600}
+.mentor-voice .mv-d{display:block;font-size:12px;color:var(--muted);line-height:1.45;margin-top:1px}
+.mentor-links{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-bottom:4px}
+.mentor-profile-link{font-family:var(--font-d);font-size:12px;color:var(--muted);text-decoration:underline;text-underline-offset:3px}
+.mentor-owner-row{display:block;margin:8px 0 24px;padding:12px 2px;border-top:1px solid var(--border);
+  font-family:var(--font-d);font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted-2);text-decoration:none}
+.mentor-owner-row strong{color:var(--muted)}
 .feed-text{font-size:14px;line-height:1.5;color:var(--text);margin-bottom:10px}
 .feed-image{width:100%;border-radius:12px;margin-bottom:10px;display:block;background:var(--surface-2)}
 /* Blurred previews (2026-12-24): photo starts as its tiny blurred
@@ -673,6 +691,7 @@ border-radius:12px;padding:12px 14px;font-size:13px;line-height:1.55;margin-bott
     </div>
     <div class="sig-pill-wrap"><button id="sigPill" class="sig-pill" type="button"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg><span id="sigPillTxt">New signals</span></button></div>
     <div id="feedList"><div class="feed-loading">Loading the signal…</div></div>
+    <div id="mentorOwnerRow" hidden></div>
   </div>
 
 <script>
@@ -681,7 +700,7 @@ border-radius:12px;padding:12px 14px;font-size:13px;line-height:1.55;margin-bott
 document.addEventListener('DOMContentLoaded',function(){
 (function(){
 const feedList = document.getElementById('feedList');
-const TYPE_LABELS = { arena_entry:'Arena Entry', arena_winner:'Winner', xp_milestone:'Milestone', club_post:'Club', suggestion:'Idea', post:'Post', blog_post:'Article', protocol:'Protocol', podcast:'Podcast', featured_operator:'Spotlight', arena_drop:'Arena Challenge', cynetis_post:'Transmission', duel_entry:'Duel Entry', duel_result:'Duel Result', duel_open:'Open Challenge' };
+const TYPE_LABELS = { arena_entry:'Arena Entry', arena_winner:'Winner', xp_milestone:'Milestone', club_post:'Club', suggestion:'Idea', post:'Post', blog_post:'Article', protocol:'Protocol', podcast:'Podcast', featured_operator:'Spotlight', arena_drop:'Arena Challenge', cynetis_post:'Transmission', duel_entry:'Duel Entry', duel_result:'Duel Result', duel_open:'Open Challenge', mentor_post:'Mentor transmission' };
 
 /* --- PLASMA (PR B): the live edge on Cynetis-7 transmission cards ---
    The daily transmission is the live broadcast of the Signal, so every
@@ -2547,6 +2566,45 @@ async function loadFeed() {
         el._feedData = d;
         return el;
       }
+      /* mentor transmission (pilot): flat row in the All feed only —
+         FILTER_TYPES keeps it out of Arena/Duels/Photos/Clubs, and the
+         mentor actorUid is not a followable operator, so Following never
+         carries it either. Portrait/name open the mentor's EXISTING
+         instructor profile; no new profile system. Voice is a door only:
+         no audio until a transmission earns a locked-voice clip. */
+      if(d.type === 'mentor_post'){
+        el.className = 'feed-card mentor';
+        var mAccent = /^#[0-9a-fA-F]{6}$/.test(d.mentorAccent || '') ? d.mentorAccent : '';
+        if (mAccent) el.style.setProperty('--mentor-accent', mAccent);
+        var mSlug = /^[a-z0-9-]+$/.test(d.mentorSlug || '') ? d.mentorSlug : '';
+        var mProfile = mSlug ? '/instructor-page.html?slug=' + encodeURIComponent(mSlug) : '';
+        var mAvatar = d.actorAvatar ? `<img src="${esc(d.actorAvatar)}" loading="lazy" decoding="async" alt=""/>` : esc((d.actorName||'?')[0].toUpperCase());
+        var mFirst = esc((d.actorName || 'Mentor').split(' ')[0]);
+        el.innerHTML =
+          `<div class="feed-card-header">` +
+            (mProfile ? `<a class="feed-avatar" href="${esc(mProfile)}" aria-label="${esc(d.actorName||'Mentor')} profile">${mAvatar}</a>`
+                      : `<div class="feed-avatar">${mAvatar}</div>`) +
+            `<div class="feed-meta">` +
+              (mProfile ? `<a class="feed-actor" href="${esc(mProfile)}">${esc(d.actorName||'Mentor')}</a>`
+                        : `<div class="feed-actor">${esc(d.actorName||'Mentor')}</div>`) +
+              `<div class="feed-time"><span class="mentor-lane">${esc(d.mentorLane || 'Mentor')}</span> \u00B7 Mentor \u00B7 ${timeAgo(d.createdAt)}</div>` +
+            `</div>` +
+            `<div class="feed-type mentor">Mentor transmission</div>` +
+          `</div>` +
+          (d.text ? `<div class="feed-text">${esc(d.text)}</div>` : '') +
+          `<button type="button" class="mentor-voice" data-mentor-voice="1">` +
+            `<span class="mv-play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 4l14 8-14 8z"/></svg></span>` +
+            `<span><span class="mv-t">Hear it in ${mFirst}\u2019s voice</span>` +
+            `<span class="mv-d">Optional locked-voice clip. Added only when a transmission earns one \u2014 never a substitute voice.</span></span>` +
+          `</button>` +
+          `<div class="mentor-links">` +
+            (d.actionUrl ? `<a class="feed-action" href="${esc(d.actionUrl)}">${esc(d.actionLabel||'Enter tonight')}</a>` : '') +
+            (mProfile ? `<a class="mentor-profile-link" href="${esc(mProfile)}">${mFirst}\u2019s profile</a>` : '') +
+          `</div>` +
+          actionBarHTML(d);
+        el._feedData = d;
+        return el;
+      }
       /* social: default */
       const duelExpired = d.type === 'duel_open' && duelStateCache.get(d.targetId) === 'expired';
       el.className = (d.type === 'cynetis_post' ? 'feed-card cynetis' : (d.type === 'arena_winner' ? 'feed-card winner' : 'feed-card')) + (duelExpired ? ' duel-expired' : '');
@@ -3044,6 +3102,39 @@ loadFeed();
     <span class="del-toast-msg" id="delToastMsg">Post deleted</span>
     <button class="del-toast-undo" id="delToastUndo" type="button">Undo</button>
   </div>
+<script>
+  // MENTOR TRANSMISSIONS (pilot 2026-12-25): voice door is a label, not
+  // audio — tapping it says so plainly. The approval-queue entry renders
+  // only for the admin account (display gate only; mentorDrafts rules are
+  // admin-only and the admin page re-checks the role server-side data).
+  (function () {
+    document.addEventListener('click', function (e) {
+      var btn = e.target && e.target.closest ? e.target.closest('[data-mentor-voice]') : null;
+      if (!btn) return;
+      var note = btn.querySelector('.mv-d');
+      if (note) note.textContent = 'No clip yet \u2014 a locked-voice clip is added only if this transmission earns one.';
+    });
+    var tries = 0;
+    var iv = setInterval(function () {
+      var ready = typeof firebase !== 'undefined' && firebase.apps && firebase.apps.length;
+      if (!ready && ++tries <= 60) return;
+      clearInterval(iv);
+      if (!ready) return;
+      firebase.auth().onAuthStateChanged(function (user) {
+        var wrap = document.getElementById('mentorOwnerRow');
+        if (!wrap) return;
+        if (!user) { wrap.hidden = true; wrap.innerHTML = ''; return; }
+        firebase.firestore().collection('users').doc(user.uid).get().then(function (snap) {
+          var d = snap.exists ? (snap.data() || {}) : {};
+          if (d.role !== 'admin') { wrap.hidden = true; wrap.innerHTML = ''; return; }
+          wrap.innerHTML = '<a class="mentor-owner-row" href="/admin-dashboard.html#mentorQueue">' +
+            '<strong>Owner only</strong> \u00B7 Mentor approval queue \u2014 not visible to operators</a>';
+          wrap.hidden = false;
+        }).catch(function () { wrap.hidden = true; });
+      });
+    }, 100);
+  })();
+</script>
 <script>
   // GROUP LOOP FIX 2026-12-17: Signal entry into your group/class
   // room. Shows only when the signed-in account holds a partner

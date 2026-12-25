@@ -495,6 +495,20 @@
       color:var(--text-muted); font-family:'Space Mono',monospace; font-size:11px; cursor:pointer; transition:all 0.2s ease; }
     .bc-mini:hover { border-color:var(--green); color:var(--green); }
     .bc-mini.danger:hover { border-color:#ff4a4a; color:#ff4a4a; }
+    /* Mentor transmission queue (pilot 2026-12-25) */
+    .bc-pill.mentor-draft { color:#f5c044; border:1px solid rgba(245,192,68,.4); background:rgba(245,192,68,.08); }
+    .bc-pill.mentor-approved { color:var(--green); border:1px solid rgba(141,235,0,.4); background:rgba(141,235,0,.08); }
+    .bc-pill.mentor-held { color:#888; border:1px solid #333; background:rgba(255,255,255,.03); }
+    .bc-pill.mentor-published { color:#7fd4ff; border:1px solid rgba(127,212,255,.4); background:rgba(127,212,255,.08); }
+    .mentor-edit { width:100%; min-height:84px; margin-top:8px; padding:10px; border-radius:8px;
+      background:rgba(255,255,255,.03); border:1px solid var(--border-dim); color:#fff;
+      font:inherit; font-size:13px; line-height:1.5; }
+    .mentor-queue-note { font-size:12px; color:var(--text-muted); line-height:1.55; margin:0 0 12px; }
+    .bc-mini[disabled] { opacity:.45; cursor:default; }
+    @media (max-width:640px) {
+      .bc-item.mentor-draft-item { flex-direction:column; }
+      .bc-item.mentor-draft-item .bc-actions { flex-wrap:wrap; }
+    }
 
     /* ============================================================
        USERS TABLE (with pagination)
@@ -790,6 +804,23 @@
       </div>
       <div id="reviewList" class="bc-list" aria-live="polite">
         <p class="bc-empty">Loading reviews…</p>
+      </div>
+    </div>
+
+    <!-- MENTOR TRANSMISSIONS (pilot approval queue, owner only) -->
+    <div class="notif-panel" id="mentorQueue">
+      <div class="panel-header">
+        <h3><i class="fas fa-satellite-dish"></i> Mentor Transmissions <span id="mentorCount" class="pro-req-count" hidden></span></h3>
+        <span style="font-size:12px; color:var(--text-muted);">Pilot: Marisol Tue 5:30 PM CST · Zora Thu 5:30 PM CST</span>
+      </div>
+      <p class="mentor-queue-note">Drafts only publish after you approve them here. Held drafts never post.
+        Approved drafts publish to the Signal at their slot by the mentor-transmissions workflow.
+        Kenji and Vivian are held until the pilot proves out. Action-tap metrics are unmeasured in the pilot — nothing here invents results.</p>
+      <div style="margin-bottom:12px;">
+        <button type="button" class="bc-mini" id="mentorSeedBtn">Seed pilot drafts</button>
+      </div>
+      <div id="mentorDraftList" class="bc-list" aria-live="polite">
+        <p class="bc-empty">Loading mentor drafts…</p>
       </div>
     </div>
 
@@ -2672,6 +2703,190 @@
     });
 
     // ================================================================
+    // MENTOR TRANSMISSIONS (pilot approval queue)
+    // Drafts live in mentorDrafts (admin-only rules). Nothing publishes
+    // from here: approval marks the draft, and the mentor-transmissions
+    // GitHub workflow publishes approved drafts at their slot as
+    // feedItems type mentor_post. Seed creates the first two drafts
+    // only — deterministic ids, create-if-absent, never overwrites.
+    // ================================================================
+    var MENTOR_PILOT = [
+      { id: 'mentor-draft-marisol-pilot', slug: 'marisol-luna', name: 'Marisol Luna',
+        lane: 'The Peer', accent: '#f5a623', avatar: '/images/crew/marisol-luna.png?v=20261125a',
+        weekday: 2, slotLabel: 'Tuesday 5:30 PM CST',
+        text: 'You do not need to feel ready before you enter tonight. Ready is usually what people call the version of themselves after they have proof. Shoot it like a witness, not a shopper. Faces first. The mess can stay in the frame — that is where the morning actually happened.' },
+      { id: 'mentor-draft-zora-pilot', slug: 'zora-sol', name: 'Zora Sol',
+        lane: 'The Voice', accent: '#b78bff', avatar: '/images/crew/zora-sol.png?v=20261125a',
+        weekday: 4, slotLabel: 'Thursday 5:30 PM CST',
+        text: 'A photo nobody sees cannot book you. Post the frame, name the decision behind it, and let people understand how you think. Tonight\u2019s Arena gives you the proof. Your profile gives it a home. Judged blind, proven nightly — then shown on purpose.' }
+    ];
+    function mentorEsc(v) {
+      var d = document.createElement('div'); d.textContent = v == null ? '' : String(v); return d.innerHTML;
+    }
+    /* Next Tue/Thu 5:30 PM America/Chicago as a Date (DST-aware). */
+    function mentorNextSlot(weekday) {
+      var now = new Date();
+      for (var add = 0; add < 8; add++) {
+        var probe = new Date(now.getTime() + add * 86400000);
+        var parts = {};
+        new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', weekday: 'short',
+          year: 'numeric', month: '2-digit', day: '2-digit' })
+          .formatToParts(probe).forEach(function (x) { parts[x.type] = x.value; });
+        var wd = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].indexOf(parts.weekday);
+        if (wd !== weekday) continue;
+        var y = +parts.year, mo = +parts.month, da = +parts.day;
+        var guess = Date.UTC(y, mo - 1, da, 17, 30);
+        for (var i = 0; i < 2; i++) {
+          var seen = {};
+          new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hour12: false,
+            year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+            .formatToParts(new Date(guess)).forEach(function (x) { seen[x.type] = x.value; });
+          var seenUtc = Date.UTC(+seen.year, +seen.month - 1, +seen.day, +seen.hour % 24, +seen.minute);
+          guess += Date.UTC(y, mo - 1, da, 17, 30) - seenUtc;
+        }
+        if (guess > now.getTime()) return new Date(guess);
+      }
+      return new Date(now.getTime() + 86400000);
+    }
+    function loadMentorDrafts() {
+      var list = document.getElementById('mentorDraftList');
+      if (!list) return;
+      db.collection('mentorDrafts').orderBy('scheduledFor', 'asc').limit(20)
+        .onSnapshot(function (snap) {
+          var count = document.getElementById('mentorCount');
+          var pending = 0;
+          if (snap.empty) {
+            list.innerHTML = '<p class="bc-empty">No mentor drafts yet. Seed the pilot drafts to start the queue — seeding never publishes.</p>';
+            if (count) count.hidden = true;
+            return;
+          }
+          var html = '';
+          snap.forEach(function (doc) {
+            var d = doc.data() || {};
+            var status = d.status || 'draft';
+            if (status === 'draft') pending++;
+            var when = d.scheduledFor && d.scheduledFor.toDate
+              ? d.scheduledFor.toDate().toLocaleString('en-US', { timeZone: 'America/Chicago',
+                  weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' CST'
+              : (d.slotLabel || '');
+            html += '<div class="bc-item mentor-draft-item" data-mentor-draft="' + mentorEsc(doc.id) + '">' +
+              '<div class="bc-main">' +
+                '<div class="bc-title">' + mentorEsc(d.mentorName || 'Mentor') + ' · ' + mentorEsc(d.mentorLane || '') + '</div>' +
+                '<div class="bc-body" data-mentor-copy>' + mentorEsc(d.text || '') + '</div>' +
+                '<div class="bc-meta"><span class="bc-pill mentor-' + mentorEsc(status) + '">' + mentorEsc(status) + '</span>' +
+                '<span>' + mentorEsc(when) + '</span>' +
+                (d.publishedItemId ? '<span>Signal item: ' + mentorEsc(d.publishedItemId) + '</span>' : '') +
+                '</div>' +
+                '<div data-mentor-edit-wrap hidden><textarea class="mentor-edit" data-mentor-edit>' +
+                  mentorEsc(d.text || '') + '</textarea></div>' +
+              '</div>' +
+              '<div class="bc-actions">' +
+                (status === 'draft' || status === 'held'
+                  ? '<button type="button" class="bc-mini" data-mentor-act="approve">Approve</button>' : '') +
+                (status !== 'published'
+                  ? '<button type="button" class="bc-mini" data-mentor-act="edit">Edit</button>' : '') +
+                (status === 'draft' || status === 'approved'
+                  ? '<button type="button" class="bc-mini danger" data-mentor-act="hold">Hold</button>' : '') +
+                '<button type="button" class="bc-mini" data-mentor-act="save" hidden>Save</button>' +
+              '</div></div>';
+          });
+          list.innerHTML = html;
+          if (count) { count.textContent = pending; count.hidden = !pending; }
+        }, function (err) {
+          console.error('Mentor drafts listener error:', err);
+          list.innerHTML = '<p class="bc-empty">Couldn\u2019t load mentor drafts. If the mentorDrafts rules are not pasted yet, this queue stays empty until they are.</p>';
+        });
+    }
+    /* Status transitions run in a transaction against the live status, so a
+       double-tap or a stale panel can never approve a held/published draft
+       or publish twice. Failures say so plainly and change nothing. */
+    function mentorTransition(id, next, extra) {
+      var ref = db.collection('mentorDrafts').doc(id);
+      return db.runTransaction(function (tx) {
+        return tx.get(ref).then(function (snap) {
+          if (!snap.exists) throw new Error('Draft no longer exists.');
+          var cur = (snap.data() || {}).status || 'draft';
+          var allowed = { approved: ['draft', 'held'], held: ['draft', 'approved'] }[next] || [];
+          if (allowed.indexOf(cur) === -1) throw new Error('Draft is ' + cur + ' — refresh before changing it.');
+          var patch = { status: next, updatedAt: firebase.firestore.FieldValue.serverTimestamp() };
+          if (next === 'approved') patch.approvedAt = firebase.firestore.FieldValue.serverTimestamp();
+          Object.assign(patch, extra || {});
+          tx.update(ref, patch);
+        });
+      });
+    }
+    document.addEventListener('click', function (e) {
+      var seedBtn = e.target && e.target.closest ? e.target.closest('#mentorSeedBtn') : null;
+      if (seedBtn) {
+        if (seedBtn.disabled) return;
+        seedBtn.disabled = true;
+        var jobs = MENTOR_PILOT.map(function (m) {
+          var ref = db.collection('mentorDrafts').doc(m.id);
+          return db.runTransaction(function (tx) {
+            return tx.get(ref).then(function (snap) {
+              if (snap.exists) return 'exists';
+              tx.set(ref, {
+                mentorSlug: m.slug, mentorName: m.name, mentorLane: m.lane,
+                mentorAccent: m.accent, actorAvatar: m.avatar, text: m.text,
+                actionUrl: '/missions.html', actionLabel: 'Enter tonight',
+                slotLabel: m.slotLabel,
+                scheduledFor: firebase.firestore.Timestamp.fromDate(mentorNextSlot(m.weekday)),
+                status: 'draft',
+                createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+                updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+              });
+              return 'seeded';
+            });
+          });
+        });
+        Promise.all(jobs).then(function (r) {
+          cdToast(r.indexOf('seeded') > -1 ? 'Pilot drafts seeded — nothing published' : 'Pilot drafts already exist');
+        }).catch(function (err) {
+          cdToast('Seed failed: ' + err.message, 'error');
+        }).then(function () { seedBtn.disabled = false; });
+        return;
+      }
+      var btn = e.target && e.target.closest ? e.target.closest('[data-mentor-act]') : null;
+      if (!btn || btn.disabled) return;
+      var item = btn.closest('[data-mentor-draft]');
+      if (!item) return;
+      var id = item.getAttribute('data-mentor-draft');
+      var act = btn.getAttribute('data-mentor-act');
+      if (act === 'edit') {
+        var wrap = item.querySelector('[data-mentor-edit-wrap]');
+        var save = item.querySelector('[data-mentor-act="save"]');
+        if (wrap) wrap.hidden = false;
+        if (save) save.hidden = false;
+        btn.hidden = true;
+        return;
+      }
+      btn.disabled = true;
+      var done = function (msg) { cdToast(msg); };
+      var fail = function (err) { cdToast('Failed: ' + err.message, 'error'); btn.disabled = false; };
+      if (act === 'approve') {
+        mentorTransition(id, 'approved').then(function () {
+          done('Approved — publishes at its slot');
+        }).catch(fail);
+      } else if (act === 'hold') {
+        mentorTransition(id, 'held').then(function () {
+          done('Held — will not post');
+        }).catch(fail);
+      } else if (act === 'save') {
+        var ta = item.querySelector('[data-mentor-edit]');
+        var text = ta ? ta.value.trim() : '';
+        if (!text) { cdToast('Copy cannot be empty', 'error'); btn.disabled = false; return; }
+        var ref = db.collection('mentorDrafts').doc(id);
+        db.runTransaction(function (tx) {
+          return tx.get(ref).then(function (snap) {
+            if (!snap.exists) throw new Error('Draft no longer exists.');
+            if (((snap.data() || {}).status || 'draft') === 'published') throw new Error('Already published — copy is locked.');
+            tx.update(ref, { text: text, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+          });
+        }).then(function () { done('Draft copy saved'); }).catch(fail);
+      }
+    });
+
+    // ================================================================
     // AUTH CHECK + RENDER
     // ================================================================
     let currentUser = null;
@@ -2718,6 +2933,7 @@
         loadRetakeRequests();
         loadReviews();
         loadExamCertificates();
+        loadMentorDrafts();
 
         // Also update the sidebar announcement container directly
         const sidebarAnnouncement = document.getElementById('sidebarAnnouncement');
