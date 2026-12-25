@@ -1551,8 +1551,8 @@ body{background:#050705!important}
     var user = null;
     var myScore = { score: 0, tier: 0 };
     var lanes = {
-      mission: { lane: 'mission', round: null, phase: 'open', entries: [], myEntry: null, myVotes: {}, tallies: {}, talliesState: 'pending', tallyRetry: 0, fallback: false, empty: false, wallDoor: false, followingOnly: false, followingUids: null, feedByAuthorUid: {}, winnerFeedId: null, signalLinksReady: false, pendingEntry: null, deepOpened: false, pendingPreview: null, preparing: null, uploading: false },
-      daily:   { lane: 'daily',   round: null, phase: 'open', entries: [], myEntry: null, myVotes: {}, tallies: {}, talliesState: 'pending', tallyRetry: 0, fallback: false, empty: false, wallDoor: false, followingOnly: false, followingUids: null, feedByAuthorUid: {}, winnerFeedId: null, signalLinksReady: false, pendingEntry: null, deepOpened: false, pendingPreview: null, preparing: null, uploading: false }
+      mission: { lane: 'mission', round: null, phase: 'open', entries: [], myEntry: null, myVotes: {}, tallies: {}, talliesState: 'pending', tallyRetry: 0, fallback: false, empty: false, loadState: 'loading', wallDoor: false, followingOnly: false, followingUids: null, feedByAuthorUid: {}, winnerFeedId: null, signalLinksReady: false, pendingEntry: null, deepOpened: false, pendingPreview: null, preparing: null, uploading: false },
+      daily:   { lane: 'daily',   round: null, phase: 'open', entries: [], myEntry: null, myVotes: {}, tallies: {}, talliesState: 'pending', tallyRetry: 0, fallback: false, empty: false, loadState: 'loading', wallDoor: false, followingOnly: false, followingUids: null, feedByAuthorUid: {}, winnerFeedId: null, signalLinksReady: false, pendingEntry: null, deepOpened: false, pendingPreview: null, preparing: null, uploading: false }
     };
     var activeTab = 'daily';
     /* ---------- fixed CTA (one-screen reformat): one button, docked above
@@ -2057,6 +2057,15 @@ body{background:#050705!important}
       });
     }
     function capLane(laneKey) { return laneKey === 'mission' ? 'Mission' : 'Daily'; }
+    /* Round state and connection state are different facts. When the round
+       doc cannot load, the daily schedule is still known from the CST
+       clock, so the pill and schedule keep telling the truth while the
+       hero carries the one connection message. */
+    function schedulePhase(laneKey) {
+      if (laneKey !== 'daily') return 'open';
+      var h = chicagoParts(new Date()).h;
+      return h >= 23 ? 'closed' : h >= 19 ? 'voting' : 'open';
+    }
     function phaseLabel(phase, laneKey) {
       if (phase === 'open') return laneKey === 'mission' ? 'Entries open · This week' : 'Entries open · Tonight';
       return phase === 'voting' ? 'Blind voting open' : 'Winner named';
@@ -2065,11 +2074,12 @@ body{background:#050705!important}
       var st = lanes[laneKey], L = cap(laneKey);
       var pill = el('amPill' + L), title = el('amTitle' + L), brief = el('amBrief' + L),
           count = el('amCount' + L);
-      var phase = st.phase;
+      var phase = st.round || st.empty ? st.phase : schedulePhase(laneKey);
       if (pill) {
         pill.className = 'am-phase ' + phase;
         var txt = pill.querySelector('.txt');
-        if (txt) txt.textContent = phaseLabel(phase, laneKey);
+        if (txt) txt.textContent = (!st.round && !st.empty && st.loadState === 'loading')
+          ? 'Loading' : phaseLabel(phase, laneKey);
       }
       if (st.empty) {
         if (title) title.textContent = laneKey === 'mission' ? 'Next brief drops Monday' : 'No prompt today';
@@ -2078,7 +2088,15 @@ body{background:#050705!important}
           : 'Today\u2019s challenge prompt hasn\u2019t been seeded yet. Check back soon.';
         if (count) { count.textContent = ''; count.dataset.nextAt = ''; }
       } else if (!st.round) {
-        /* still loading or offline — leave the placeholder copy, clear the countdown */
+        if (st.loadState === 'offline' || st.loadState === 'error') {
+          /* The ONE connection status lives here. Brief unknown, so say so
+             once; the pill, times, and schedule below keep the round's
+             known schedule instead of repeating the error. */
+          if (title) title.textContent = laneKey === 'mission' ? 'This week\u2019s mission' : 'Tonight\u2019s round';
+          if (brief) brief.textContent = st.loadState === 'offline'
+            ? 'This device couldn\u2019t reach the Arena. The brief, entries, and voting load once your connection returns \u2014 the schedule below still stands.'
+            : 'The round didn\u2019t load. Check your connection and reload \u2014 the schedule below still stands.';
+        }
         if (count) { count.textContent = ''; count.dataset.nextAt = ''; }
       } else {
         var r = st.round;
@@ -2095,7 +2113,10 @@ body{background:#050705!important}
           }
         }
       }
-      var partsForPanel = st.round ? splitRoundTitle(st.round) : { name: title ? title.textContent : '', brief: brief ? brief.textContent : '' };
+      var partsForPanel = st.round ? splitRoundTitle(st.round)
+        : (st.loadState === 'offline' || st.loadState === 'error')
+          ? { name: 'One frame, judged blind', brief: 'The brief appears here once it loads.' }
+          : { name: title ? title.textContent : '', brief: brief ? brief.textContent : '' };
       setText('amPanelTitle' + L, partsForPanel.name || (laneKey === 'mission' ? 'Weekly Mission' : 'Daily Challenge'));
       var panelBrief = String(partsForPanel.brief || '').split(/\.\s+/)[0];
       if (panelBrief && panelBrief.slice(-1) !== '.') panelBrief += '.';
@@ -2111,6 +2132,10 @@ body{background:#050705!important}
       var countLabel = el('amCountLabel' + L);
       if (countLabel) {
         if (st.empty) countLabel.textContent = laneKey === 'mission' ? 'Next brief drops Monday' : 'No prompt today';
+        else if (!st.round && (st.loadState === 'offline' || st.loadState === 'error'))
+          countLabel.textContent = laneKey === 'mission' ? 'This week \u00b7 all times CST'
+            : phase === 'voting' ? 'Winner named 11 PM CST'
+            : phase === 'closed' ? 'Round complete' : 'Entries close 7 PM CST';
         else if (!st.round) countLabel.textContent = 'Loading the round';
         else if (phase === 'open') countLabel.textContent = laneKey === 'mission' ? 'Shooting ends in · entries close ' + fmtCst(votingMs, true) : 'Shooting ends in · entries close 7 PM CST';
         else if (phase === 'voting') countLabel.textContent = laneKey === 'mission' ? 'Blind voting closes in · winner named ' + fmtCst(closesMs, true) : 'Blind voting closes in · winner named 11 PM CST';
@@ -2203,8 +2228,11 @@ body{background:#050705!important}
       var state = 'loading', dropTitle = 'Loading the round', dropSub = 'One frame · straight from your camera roll';
       var primary = 'Submit entry', primarySub = '+30 XP · Judged blind', primaryDisabled = true;
       var cancelDisabled = !st.pendingPreview || st.uploading;
-      if (!hasFirebase) {
-        state = 'offline'; dropTitle = 'Arena offline'; dropSub = 'Entries and voting load once you are back online.'; primary = 'Arena offline'; primarySub = 'Check your connection';
+      if (!hasFirebase || st.loadState === 'offline' || st.loadState === 'error') {
+        /* Hero carries the one connection message; the canvas and button
+           stay neutral disabled controls, not repeats of it. */
+        state = 'offline'; dropTitle = 'Upload unavailable'; dropSub = 'One frame \u00b7 straight from your camera roll';
+        primary = 'Submit entry'; primarySub = '+30 XP \u00b7 Judged blind';
       } else if (!user) {
         state = 'signin'; dropTitle = 'Sign in to enter'; dropSub = 'Submissions and voting need an account.'; primary = 'Sign in to enter'; primarySub = 'Free account'; primaryDisabled = false;
       } else if (st.empty) {
@@ -3528,15 +3556,13 @@ body{background:#050705!important}
     function refreshLane(laneKey) {
       var st = lanes[laneKey];
       st.round = null; st.phase = 'open'; st.entries = []; st.myEntry = null;
-      st.myVotes = {}; st.tallies = {}; st.talliesState = 'pending'; st.tallyRetry = 0; st.fallback = false; st.empty = false; st.wallDoor = false;
+      st.myVotes = {}; st.tallies = {}; st.talliesState = 'pending'; st.tallyRetry = 0; st.fallback = false; st.empty = false; st.loadState = 'loading'; st.wallDoor = false;
       st.pendingEntry = null;
       renderRoundCard(laneKey); renderSubmit(laneKey);
       var grid = el('amGrid' + cap(laneKey));
       if (grid) grid.innerHTML = '';
       if (!hasFirebase) {
-        var Lo = cap(laneKey);
-        setText('amTitle' + Lo, 'Arena unavailable offline');
-        setText('amBrief' + Lo, 'The round brief, entries, and voting need a network connection. Everything loads automatically once you\u2019re back online.');
+        st.loadState = 'offline';
         renderRoundCard(laneKey); renderSubmit(laneKey);
         return;
       }
@@ -3561,19 +3587,20 @@ body{background:#050705!important}
             } else {
               st.empty = true;
             }
+            st.loadState = 'ready';
             renderRoundCard(laneKey); renderSubmit(laneKey); loadFeed(laneKey);
             return;
           }
           var data = snap.data() || {};
           data._id = snap.id;
+          st.loadState = 'ready';
           st.round = data;
           st.phase = phaseOf(data);
           renderRoundCard(laneKey); renderSubmit(laneKey); loadFeed(laneKey);
         })
         .catch(function () {
-          var L = cap(laneKey);
-          setText('amTitle' + L, 'Couldn\u2019t load the round');
-          setText('amBrief' + L, 'Check your connection and reload.');
+          st.loadState = 'error';
+          renderRoundCard(laneKey); renderSubmit(laneKey);
         });
     }
 
