@@ -272,6 +272,12 @@ async function closeRound(db, roundRef, round) {
     batch.set(db.collection("arenaHallOfFame").doc(roundId), {
       roundId,
       lane: "mission",
+      // Evidence trail: a trophy must answer what was won, under which
+      // brief, against how many frames — not just show a photo and name.
+      title: round.title || null,
+      brief: round.brief || null,
+      winnerEntryId,
+      fieldSize: competitors.length,
       imgUrl: (winnerEntry && winnerEntry.imgUrl) || null, // NEVER swept before hofExpiresAt
       authorUid: winnerUid,
       authorName: winnerName,

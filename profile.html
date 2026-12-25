@@ -2077,6 +2077,17 @@
     .pp-awards-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:10px; margin-top:14px; }
     .pp-awards-grid .badge-tile { width:auto; }
     .pp-awards-empty { font-size:13px; color:var(--text-muted); padding:10px 0 4px; }
+    /* Arena proof record: flat divider rows, winning frame + brief +
+       lane/date/field + crown-record link. Evidence, not decoration. */
+    .pp-proof-head { font-size:11px; font-weight:800; letter-spacing:.18em; text-transform:uppercase; color:var(--green); margin:18px 0 2px; }
+    .pp-proof-row { display:flex; gap:12px; padding:12px 0; border-bottom:1px solid rgba(255,255,255,.08); align-items:flex-start; text-align:left; }
+    .pp-proof-row > div { flex:1; min-width:0; }
+    .pp-proof-row:last-child { border-bottom:0; }
+    .pp-proof-thumb { width:64px; height:80px; object-fit:cover; border-radius:8px; flex:0 0 64px; background:rgba(255,255,255,.05); }
+    .pp-proof-meta { font-size:10.5px; font-weight:700; letter-spacing:.12em; text-transform:uppercase; color:var(--text-muted); margin-bottom:3px; }
+    .pp-proof-title { font-size:15px; font-weight:800; color:var(--text); line-height:1.25; }
+    .pp-proof-brief { font-size:13px; line-height:1.45; color:var(--text-muted); margin-top:2px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+    .pp-proof-link { display:inline-block; margin-top:6px; font-size:12.5px; font-weight:700; color:var(--green); text-decoration:none; border-bottom:1px dotted rgba(141,235,0,.55); padding-bottom:1px; }
     .pp-posts-empty, .pp-posts-error {
       padding:24px 8px; text-align:center; color:var(--text-muted); font-size:14px;
     }
@@ -2478,6 +2489,7 @@
             <span class="badge" id="ppAwardsCount">0 earned</span>
           </div>
           <div id="ppAwardsGridPublic"></div>
+          <div id="ppArenaRecordPublic"></div>
         </div>
       </div>
       <div id="ppTabPublicDuels" hidden>
@@ -2693,6 +2705,7 @@
         </div>
         <div id="badgeGrid"></div>
         <div id="badgeChaseList" class="chase-list" hidden></div>
+        <div id="ppArenaRecordOwn"></div>
       </div>
       </div>
       <!-- Own Duels tab: the showcase (record + honors) renders into the
@@ -3768,6 +3781,7 @@
 
       // Badge case (read-only: earned badges + live progress toward next unlocks)
       renderBadgeCase(data);
+      if (currentUser) ppRenderArenaRecord(currentUser.uid, 'ppArenaRecordOwn');
 
       // Badge deep link (?badge=<id>): replay that badge's sting once.
       maybePlayDeepLinkBadge(data);
@@ -5366,6 +5380,76 @@ var _pfProCache = null;
        badgeCount alone cannot name them. Profiles that have not
        synced since the mirror shipped say so plainly instead of
        showing an empty case that reads as "no awards". */
+    /* Arena proof record (owner, 2026-12-25): every crown inspectable —
+       winning frame, brief, lane, date, field size, crown-record link.
+       Reads arenaRounds by winnerUid (public-read, no rules change);
+       winning frame from the closed round's entry. XP/badges stay
+       separate signals; this is competitive evidence only. */
+    var _ppArenaRecordUid = {};
+    function ppRenderArenaRecord(uid, mountId) {
+      var mount = document.getElementById(mountId);
+      if (!mount || !uid || typeof db === 'undefined' || !db) return;
+      if (_ppArenaRecordUid[mountId] === uid) return;
+      _ppArenaRecordUid[mountId] = uid;
+      mount.innerHTML = '<div class="pp-proof-head">Arena record</div><p class="pp-awards-empty">Loading crowns…</p>';
+      db.collection('arenaRounds').where('winnerUid', '==', uid).get().then(function (snap) {
+        var rounds = [];
+        snap.forEach(function (d) { var v = d.data() || {}; if (v.state === 'closed' && v.winnerEntryId) rounds.push({ id: d.id, v: v }); });
+        rounds.sort(function (a, b) {
+          var am = a.v.closesAt && a.v.closesAt.toMillis ? a.v.closesAt.toMillis() : 0;
+          var bm = b.v.closesAt && b.v.closesAt.toMillis ? b.v.closesAt.toMillis() : 0;
+          return bm - am;
+        });
+        rounds = rounds.slice(0, 12);
+        if (!rounds.length) {
+          mount.innerHTML = '<div class="pp-proof-head">Arena record</div><p class="pp-awards-empty">No crowns yet. Enter tonight and build the record — judged blind, no names until the winner is named.</p>';
+          return;
+        }
+        return Promise.all(rounds.map(function (r) {
+          return db.collection('arenaRounds').doc(r.id).collection('entries').doc(r.v.winnerEntryId).get()
+            .then(function (e) { r.img = e && e.exists ? (e.data() || {}).imgUrl : null; })
+            .catch(function () { r.img = null; });
+        })).then(function () {
+          mount.innerHTML = '<div class="pp-proof-head">Arena record</div>';
+          rounds.forEach(function (r) {
+            var row = document.createElement('div'); row.className = 'pp-proof-row';
+            if (r.img) {
+              var img = document.createElement('img');
+              img.className = 'pp-proof-thumb'; img.alt = 'Winning frame'; img.loading = 'lazy'; img.decoding = 'async';
+              img.onerror = function () { img.remove(); };
+              img.src = r.img;
+              row.appendChild(img);
+            }
+            var body = document.createElement('div');
+            var when = r.v.closesAt && r.v.closesAt.toDate ? r.v.closesAt.toDate() : null;
+            var meta = document.createElement('div'); meta.className = 'pp-proof-meta';
+            meta.textContent = (r.v.lane === 'mission' ? 'Mission lane' : 'Daily lane')
+              + (when ? ' · ' + when.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '')
+              + (r.v.entryCount ? ' · ' + r.v.entryCount + (r.v.entryCount === 1 ? ' frame' : ' frames') : '')
+              + ' · judged blind';
+            body.appendChild(meta);
+            var title = document.createElement('div'); title.className = 'pp-proof-title';
+            title.textContent = r.v.title || r.id;
+            body.appendChild(title);
+            if (r.v.brief) {
+              var brief = document.createElement('div'); brief.className = 'pp-proof-brief';
+              brief.textContent = r.v.brief;
+              body.appendChild(brief);
+            }
+            var link = document.createElement('a');
+            link.className = 'pp-proof-link';
+            link.href = '/arena-winner.html?round=' + encodeURIComponent(r.id);
+            link.textContent = 'View crown record';
+            body.appendChild(link);
+            row.appendChild(body);
+            mount.appendChild(row);
+          });
+        });
+      }).catch(function () {
+        _ppArenaRecordUid[mountId] = null;
+        mount.innerHTML = '<div class="pp-proof-head">Arena record</div><p class="pp-awards-empty">Couldn’t load the Arena record. Check your connection and reload.</p>';
+      });
+    }
     function ppRenderPublicAwards(info) {
       var grid = document.getElementById('ppAwardsGridPublic');
       var count = document.getElementById('ppAwardsCount');
@@ -8324,6 +8408,7 @@ var _pfProCache = null;
       ppSetOth(info.openToHire === true, false);
       ppRenderPublicBadges(info);
       ppRenderPublicAwards(info);
+      ppRenderArenaRecord(info.uid, 'ppArenaRecordPublic');
       ppPlaceHeaderBits('ppCover', 'ppNameRow');
       setupProfileTabs();
       document.getElementById('ppXP').textContent = info.xp || 0;
@@ -8796,6 +8881,7 @@ var _pfProCache = null;
     window.ppClubRow = ppClubRow;
     window.ppDedupeClubs = ppDedupeClubs;
     window.ppRenderPublicAwards = ppRenderPublicAwards;
+    window.ppRenderArenaRecord = ppRenderArenaRecord;
     window.ppShowTabPublic = ppShowTabPublic;
     window.ppApplyProfilePriority = ppApplyProfilePriority;
     window.setupProfileTabs = setupProfileTabs;
