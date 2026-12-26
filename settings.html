@@ -15,6 +15,7 @@
 
   <!-- ===== FIREBASE INIT ===== -->
   <script src="/scripts/firebase-init.js?v=20261007b"></script>
+  <script src="/scripts/name-policy.js?v=20261226a"></script>
   <script src="/scripts/cd-upload.js?v=20261014b"></script>
   <script src="/scripts/instructor-public.js?v=20261210a"></script>
   <script src="/scripts/group-room.js?v=20261218a"></script>
@@ -733,14 +734,8 @@ var acctWired = false;
 /* Username policy — kept identical to login.html (signup): lowercase,
    3–24 chars, letters/numbers/._-, no leading/trailing/consecutive
    separators, reserved words blocked, unique via usernames/{name}. */
-var USERNAME_RE = /^[a-z0-9][a-z0-9_.-]{1,22}[a-z0-9]$/;
-var USERNAME_RESERVED = ['admin','administrator','root','api','support','help','billing','login','signin','signout','signup','auth','settings','dashboard','app','system','null','undefined','test','dev','official','moderator','mod','staff','security','privacy','terms','about','contact','blog','shop','store','pro','premium','founding','founder','camerasdecoded','cameras-decoded','cynetis','cynetis-7','signalkeeper','signal-keeper'];
-function usernameProblem(u) {
-  u = (u || '').toLowerCase();
-  if (!USERNAME_RE.test(u)) return 'format';
-  if (/[._-]{2}/.test(u)) return 'format';
-  if (USERNAME_RESERVED.indexOf(u) !== -1) return 'reserved';
-  return null;
+function usernameProblem(u, ctx) {
+  return window.CDNamePolicy ? CDNamePolicy.usernameProblem(u, ctx) : 'format';
 }
 
 function cdToast(msg, type) {
@@ -796,6 +791,11 @@ async function loadSettings(user) {
       acctDocData.email = user.email;
     }
     setupAccountEditing(user, d);
+    if (d.nameChangeRequired) {
+      cdToast('Your display name was reset by Cameras Decoded. Pick a new name below — if you believe this was a mistake, contact us through the contact page.', 'error');
+      var nf = document.getElementById('nameForm');
+      if (nf) nf.hidden = false;
+    }
     setupPrivacyToggles(d);
     if (d.photoURL) {
       var av2 = document.getElementById('avatarPreview');
@@ -885,6 +885,9 @@ function setupAvatarUpload() {
     var file = e.target.files[0];
     if (!file) return;
     if (file.size > 5*1024*1024) { cdToast('File too large (max 5MB)', 'error'); return; }
+    if (window.CDNamePolicy && await CDNamePolicy.isHouseAvatarFile(file, { role: acctDocData.role })) {
+      cdToast('That is Cameras Decoded house artwork — use a photo of your own.', 'error'); return;
+    }
     document.getElementById('uploadStatus').textContent = 'Uploading...';
     try {
       var up = await window.CDUpload.upload(file);
@@ -969,6 +972,9 @@ function setupInstructorAvatar(user, d) {
     var file = e.target.files[0];
     if (!file) return;
     if (file.size > 5*1024*1024) { cdToast('File too large (max 5MB)', 'error'); return; }
+    if (window.CDNamePolicy && await CDNamePolicy.isHouseAvatarFile(file, { role: acctDocData.role })) {
+      cdToast('That is Cameras Decoded house artwork — use a photo of your own.', 'error'); return;
+    }
     document.getElementById('instPhotoStatus').textContent = 'Uploading...';
     try {
       var up = await window.CDUpload.upload(file);
@@ -1705,13 +1711,17 @@ async function saveDisplayName() {
   var v = acctEl('nameInput').value.trim().slice(0, 60);
   var status = acctEl('nameStatus');
   if (!v) { status.textContent = 'Name cannot be empty.'; return; }
+  if (window.CDNamePolicy && CDNamePolicy.displayNameProblem(v,
+      { current: acctDocData.displayName || '', role: acctDocData.role })) {
+    status.textContent = CDNamePolicy.ERROR; return;
+  }
   var btn = acctEl('saveNameBtn');
   btn.disabled = true;
   try {
     // Keep the legacy `name` field in sync: user-state.js builds window.USER
     // from `name`, and the Arena/feed stamp entries from window.USER.name.
     // Writing displayName alone left those surfaces on the signup-era name.
-    await userDocRef.update({ displayName: v, name: v });
+    await userDocRef.update({ displayName: v, name: v, nameChangeRequired: false });
     acctDocData.displayName = v;
     acctDocData.name = v;
     acctEl('displayNameDisplay').textContent = v;
@@ -1728,8 +1738,8 @@ async function saveUsername() {
   var raw = acctEl('usernameInput').value.trim().toLowerCase();
   var current = acctDocData.username || '';
   if (raw === current) { status.textContent = 'That is already your username.'; return; }
-  var prob = usernameProblem(raw);
-  if (prob === 'reserved') { status.textContent = 'That name is reserved.'; return; }
+  var prob = usernameProblem(raw, { current: current, role: acctDocData.role });
+  if (prob && prob !== 'format') { status.textContent = CDNamePolicy.ERROR; return; }
   if (prob) { status.textContent = 'Usernames are 3–24 characters: lowercase letters, numbers, . _ - with no doubles or edge separators.'; return; }
   var last = acctDocData.usernameChangedAt && acctDocData.usernameChangedAt.toDate ? acctDocData.usernameChangedAt.toDate() : null;
   if (last) {
@@ -1758,10 +1768,16 @@ async function saveUsername() {
     acctDocData.username = raw;
     acctDocData.usernameChangedAt = firebase.firestore.Timestamp.now();
     acctEl('usernameDisplay').textContent = '@' + raw;
-    // Release the old claim so the name can be used again. Owner-delete —
-    // lands with the updated Firestore rules; harmless if it fails before.
+    // Tombstone the old claim: the name stays retired to this
+    // account so nobody else can immediately claim it and pose
+    // as the operator who built the record under it. The owner
+    // can reclaim it later (the claim still carries their uid).
     if (current && current !== raw) {
-      try { await window.db.collection('usernames').doc(current).delete(); } catch (e) {}
+      try {
+        await window.db.collection('usernames').doc(current).update({
+          retiredAt: firebase.firestore.FieldValue.serverTimestamp()
+        });
+      } catch (e) {}
     }
     acctEl('usernameForm').hidden = true;
     cdToast('Username changed to @' + raw);

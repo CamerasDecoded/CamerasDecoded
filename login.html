@@ -525,6 +525,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
+  <script src="/scripts/name-policy.js?v=20261226a"></script>
 
   <script>
     // Firebase init
@@ -606,14 +607,8 @@
     // ---- Username policy: lowercase, 3-24 chars, letters/numbers/._- only,
     // no leading/trailing/consecutive separators, reserved words blocked,
     // globally unique via the usernames/{name} claim collection. ----
-    const USERNAME_RE = /^[a-z0-9][a-z0-9_.-]{1,22}[a-z0-9]$/;
-    const USERNAME_RESERVED = ['admin','administrator','root','api','support','help','billing','login','signin','signout','signup','auth','settings','dashboard','app','system','null','undefined','test','dev','official','moderator','mod','staff','security','privacy','terms','about','contact','blog','shop','store','pro','premium','founding','founder','camerasdecoded','cameras-decoded','cynetis','cynetis-7','signalkeeper','signal-keeper'];
-    function usernameProblem(u) {
-      u = (u || '').toLowerCase();
-      if (!USERNAME_RE.test(u)) return 'format';
-      if (/[._-]{2}/.test(u)) return 'format';
-      if (USERNAME_RESERVED.indexOf(u) !== -1) return 'reserved';
-      return null;
+    function usernameProblem(u, ctx) {
+      return window.CDNamePolicy ? CDNamePolicy.usernameProblem(u, ctx) : 'format';
     }
     // Claim usernames/{name} — Firestore rules reject when taken.
     // The claim is uid-bound and never changes hands.
@@ -703,8 +698,9 @@
       const username = await claimUniqueUsername(rawBase, user.uid);
       const referralCode = await getUniqueReferralCode(username, user.uid);
       const data = buildNewUserDoc({
-        displayName: user.displayName || '', email: user.email || '',
-        username, referralCode, photoURL: user.photoURL || null
+        displayName: window.CDNamePolicy ? CDNamePolicy.safeDisplayName(user.displayName || '') : (user.displayName || ''),
+        email: user.email || '', username, referralCode,
+        photoURL: (window.CDNamePolicy && CDNamePolicy.isHouseAvatarUrl(user.photoURL)) ? null : (user.photoURL || null)
       });
       const referrer = await resolveReferrer(user.uid);
       if (referrer) { data.referredBy = referrer.uid; data.referredByCode = referrer.code; }

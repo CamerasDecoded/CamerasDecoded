@@ -414,7 +414,12 @@
           var chain = Promise.resolve();
           if (ctx.username) {
             chain = chain.then(function () {
-              return d().collection('usernames').doc(ctx.username).delete();
+              /* Tombstone, never release: a deleted operator's
+                 username stays retired so nobody can claim it
+                 and pose as the record built under it. */
+              return d().collection('usernames').doc(ctx.username).update({
+                retiredAt: firebase.firestore.FieldValue.serverTimestamp()
+              }).catch(function () {});
             });
           }
           chain = chain.then(function () {
