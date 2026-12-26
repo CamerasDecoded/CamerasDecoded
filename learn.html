@@ -209,7 +209,7 @@ footer{padding:34px 0 120px;color:var(--muted);font-size:12.5px;line-height:1.6}
 <section id="resultsSection"><div class="sec-head"><h2 id="resultsTitle">Start with the problem</h2><span id="resultCount"></span></div>
 <p class="sec-note" id="resultsNote">Search or tap a problem above. Results stack in order: the answer first, then the lesson, the quick procedure, your exact camera setup, an example, the deeper read, and the practice step.</p>
 <div class="rows" id="results"><div class="empty">Loading the checked library…</div></div></section>
-<section><div class="sec-head"><h2>Continue learning</h2><span id="continueState">Your place</span></div><div class="rows" id="continueRows"></div></section>
+<section><div class="sec-head"><h2 id="continueTitle">Continue learning</h2><span id="continueState">Your place</span></div><div class="rows" id="continueRows"></div></section>
 <section><div class="sec-head"><h2>Every door, one roof</h2><span>Pick your way in</span></div><div class="doors">
 <a class="door" href="/field-manual.html"><img src="/images/fm-chapters/fm-ch1.jpg?v=20261225a" alt=""><div class="shade"></div><div class="txt"><div class="kind">Structured lessons</div><h3>Field Manuals</h3><p>№ 01 Camera Craft and № 02 The Finish — chapters, quizzes, progress.</p></div></a>
 <a class="door" href="/camera-select.html"><img src="/blog-images/best-camera-nobody-noticed.jpg?v=20261225a" alt=""><div class="shade"></div><div class="txt"><div class="kind">Your exact body</div><h3>Camera Select</h3><p>Five lessons per model — setup, autofocus, fixes free; buttons and video Pro.</p></div></a>
@@ -223,10 +223,12 @@ footer{padding:34px 0 120px;color:var(--muted);font-size:12.5px;line-height:1.6}
 <footer>One shared index powers Learn and Ask CD. Verified, checked, and tagged records stay labeled as what they are.</footer></div>
 <script src="/scripts/ask-cd-search.js?v=20261225a"></script>
 <script>
-var ITEMS=[],BYID={},resultsEl=document.getElementById('results'),titleEl=document.getElementById('resultsTitle'),noteEl=document.getElementById('resultsNote'),countEl=document.getElementById('resultCount'),qEl=document.getElementById('q');
+var ITEMS=[],BYID={},AUTH=null,INDEX_DONE=false,resultsEl=document.getElementById('results'),titleEl=document.getElementById('resultsTitle'),noteEl=document.getElementById('resultsNote'),countEl=document.getElementById('resultCount'),qEl=document.getElementById('q');
 function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;')}
 function camName(i){return ((i.brand||'')+' '+(i.model||'')).trim()}
-function savedCamera(){try{var raw=localStorage.getItem('cd_cameras');if(raw){var p=JSON.parse(raw);if(p&&p.primary)return p.primary;if(p&&p.list&&p.list[0])return ((p.list[0].brand||'')+' '+(p.list[0].model||'')).trim();}return localStorage.getItem('cd_camera')||''}catch(e){return ''}}
+if(window.USER&&window.USER.isLoggedIn)AUTH=true;
+window.addEventListener('userStateReady',function(e){AUTH=!!(e.detail&&e.detail.isLoggedIn);if(INDEX_DONE)continueRows();});
+function savedCamera(){if(AUTH!==true)return '';try{var raw=localStorage.getItem('cd_cameras');if(raw){var p=JSON.parse(raw);if(p&&p.primary)return p.primary;if(p&&p.list&&p.list[0])return ((p.list[0].brand||'')+' '+(p.list[0].model||'')).trim();}return localStorage.getItem('cd_camera')||''}catch(e){return ''}}
 function mark(i){return {'Ask CD':'ASK','Field Manual':'FM','Protocol':'PRO','Camera Select':'CAM','Snapshot':'SNAP','Article':'READ','Practice':'REP'}[i.displayType]||'CD'}
 function render(list,label){titleEl.textContent=label;countEl.textContent=list.length?list.length+' result'+(list.length>1?'s':''):'';
  if(!list.length){resultsEl.innerHTML='<div class="empty"><b>No solid match in the library yet.</b><br>Ask CD logs the question so it can become a lesson or article — no guessing dressed up as an answer.</div>';return;}
@@ -245,14 +247,17 @@ function apply(label){var q=qEl.value.trim(),f=filters(),active=q||f.topic||f.ty
  var hits=q?AskCDSearch.search(pool,q,24,{}).hits.map(function(h){return h.item}):pool.slice(0,24);
  render(hits,label||(q?'Path for “'+q+'”':'Filtered across the library'));}
 function fillSelect(id,vals){var el=document.getElementById(id);vals.forEach(function(v){var o=document.createElement('option');o.value=v;o.textContent=v;el.appendChild(o)})}
-function continueRows(){var chapter='';try{chapter=localStorage.getItem('fm_chapter')||''}catch(e){}
+function continueRows(){var chapter='';if(AUTH===true){try{chapter=localStorage.getItem('fm_chapter')||''}catch(e){}}
  var lesson=ITEMS.find(function(i){return i.id==='fm01-'+chapter})||BYID['fm01-ch03-focus'];
- var cam=savedCamera();var camLesson=ITEMS.find(function(i){return i.type==='lesson'&&camName(i)===cam&&/autofocus/i.test(i.title)});
- document.getElementById('continueState').textContent=chapter||cam?'From this device':'Start here';
+ var cam=savedCamera();var camLesson=cam?ITEMS.find(function(i){return i.type==='lesson'&&camName(i)===cam&&/autofocus/i.test(i.title)}):null;
+ var firstName=AUTH===true&&window.USER&&window.USER.name?String(window.USER.name).trim().split(/\s+/)[0]:'';
+ document.getElementById('continueTitle').textContent=AUTH===false?'Start here':'Continue learning';
+ document.getElementById('continueState').textContent=AUTH===false?'Free to start':(firstName?'Your place · '+firstName:'Your place');
  var rows=[];if(lesson)rows.push({href:lesson.url,img:'/images/fm-chapters/fm-ch1.jpg?v=20261225a',kind:'Field Manual № 01',title:lesson.title.replace(' — Field Manual No. 01',''),body:chapter?'Pick up where you left off.':'Start with focus, placed on purpose.',meta:lesson.access.toUpperCase()});
  if(camLesson)rows.push({href:camLesson.url,img:camLesson.img,kind:'Camera Select · Your camera',title:camLesson.title,body:camLesson.shortAnswer,meta:'FREE'});
  else rows.push({href:'/camera-select.html',img:'/blog-images/best-camera-nobody-noticed.jpg?v=20261225a',kind:'Camera Select · Your exact body',title:'Set up your exact camera',body:'Pick your model. First Setup, Autofocus, and Common Fixes are free.',meta:'FREE'});
- document.getElementById('continueRows').innerHTML=rows.map(function(r){return '<a class="row" href="'+esc(r.href)+'"><img class="thumb" src="/'+esc(r.img).replace(/^\//,'')+'" alt=""><div class="body"><div class="kind">'+esc(r.kind)+'</div><h3>'+esc(r.title)+'</h3><p>'+esc(r.body)+'</p></div><div class="meta"><span class="free">'+esc(r.meta)+'</span></div><div class="go"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M9 5l7 7-7 7"/></svg></div></a>'}).join('');}
+ if(AUTH===false)rows.push({href:'/login.html',img:'',kind:'Save your place',title:'Sign in to save your place',body:'Your chapter, your camera, and your progress follow your account — not just this device.',meta:'FREE'});
+ document.getElementById('continueRows').innerHTML=rows.map(function(r){return '<a class="row" href="'+esc(r.href)+'">'+(r.img?'<img class="thumb" src="/'+esc(r.img).replace(/^\//,'')+'" alt="">':'<div class="thumb noimg">CD</div>')+'<div class="body"><div class="kind">'+esc(r.kind)+'</div><h3>'+esc(r.title)+'</h3><p>'+esc(r.body)+'</p></div><div class="meta"><span class="free">'+esc(r.meta)+'</span></div><div class="go"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M9 5l7 7-7 7"/></svg></div></a>'}).join('');}
 function practiceRows(){var rows=[
  ['/arcade.html','/images/drill-square-base.jpg?v=20261225a','Daily Drill','Today’s drill','One prompt a day, shot on your camera, streak on the line.'],
  ['/darkroom.html','/blog-images/first-print-darkroom.jpg?v=20261225a','Darkroom','Edit with intent','The Finish, hands-on: read the photo before you touch a slider.'],
@@ -265,8 +270,8 @@ function practiceRows(){var rows=[
 fetch('/scripts/learn-index.json?v=20261225a').then(function(r){if(!r.ok)throw new Error(r.status);return r.json()}).then(function(data){ITEMS=data.items||[];ITEMS.forEach(function(i){BYID[i.id]=i});
  fillSelect('fTopic',data.topics||[]);fillSelect('fType',Array.from(new Set(ITEMS.map(function(i){return i.displayType}))).sort());
  fillSelect('fCamera',Array.from(new Set(ITEMS.map(camName).filter(Boolean))).sort());
- continueRows();practiceRows();apply();
-}).catch(function(){resultsEl.innerHTML='<div class="empty"><b>The library did not load.</b><br>Refresh once. If it stays down, Ask CD and the surface doors below still work.</div>';continueRows();practiceRows();});
+ INDEX_DONE=true;continueRows();practiceRows();apply();
+}).catch(function(){resultsEl.innerHTML='<div class="empty"><b>The library did not load.</b><br>Refresh once. If it stays down, Ask CD and the surface doors below still work.</div>';INDEX_DONE=true;continueRows();practiceRows();});
 document.getElementById('searchForm').addEventListener('submit',function(e){e.preventDefault();apply();document.getElementById('resultsSection').scrollIntoView({behavior:'smooth',block:'start'})});
 qEl.addEventListener('input',function(){apply()});
 ['fTopic','fType','fLevel','fCamera','fAccess'].forEach(function(id){document.getElementById(id).addEventListener('change',function(){apply()})});
