@@ -277,6 +277,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
   <script src="/scripts/terms-version.js?v=20261219a"></script>
+  <script src="/scripts/name-policy.js?v=20261226a"></script>
 
   <script>
     // Referral + source capture: stash ?ref=CODE and ?src=CHANNEL
@@ -390,14 +391,8 @@
     // ---- Username policy: lowercase, 3-24 chars, letters/numbers/._- only,
     // no leading/trailing/consecutive separators, reserved words blocked,
     // globally unique via the usernames/{name} claim collection. ----
-    const USERNAME_RE = /^[a-z0-9][a-z0-9_.-]{1,22}[a-z0-9]$/;
-    const USERNAME_RESERVED = ['admin','administrator','root','api','support','help','billing','login','signin','signout','signup','auth','settings','dashboard','app','system','null','undefined','test','dev','official','moderator','mod','staff','security','privacy','terms','about','contact','blog','shop','store','pro','premium','founding','founder','camerasdecoded','cameras-decoded','cynetis','cynetis-7','signalkeeper','signal-keeper'];
-    function usernameProblem(u) {
-      u = (u || '').toLowerCase();
-      if (!USERNAME_RE.test(u)) return 'format';
-      if (/[._-]{2}/.test(u)) return 'format';
-      if (USERNAME_RESERVED.indexOf(u) !== -1) return 'reserved';
-      return null;
+    function usernameProblem(u, ctx) {
+      return window.CDNamePolicy ? CDNamePolicy.usernameProblem(u, ctx) : 'format';
     }
     // Claim usernames/{name} — Firestore rules reject when taken.
     // The claim is uid-bound and never changes hands.
@@ -629,10 +624,14 @@
       errorEl.style.display='none';
 
       if (!displayName) { document.getElementById('displayNameError').style.display='block'; return; }
+      if (window.CDNamePolicy && CDNamePolicy.displayNameProblem(displayName)) {
+        var dnErr = document.getElementById('displayNameError');
+        dnErr.textContent = CDNamePolicy.ERROR; dnErr.style.display='block'; return;
+      }
       if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { document.getElementById('emailError').style.display='block'; return; }
       const uProb = usernameProblem(username);
       const uErrEl = document.getElementById('usernameError');
-      if (uProb === 'reserved') { uErrEl.textContent = 'That name is reserved — pick another.'; uErrEl.style.display='block'; return; }
+      if (uProb && uProb !== 'format') { uErrEl.textContent = CDNamePolicy.ERROR; uErrEl.style.display='block'; return; }
       if (uProb) { uErrEl.textContent = '3–24 chars: lowercase letters, numbers, . _ - (no doubles, none at the edges)'; uErrEl.style.display='block'; return; }
       if (!password || password.length < 6) { document.getElementById('passwordError').style.display='block'; return; }
       if (password !== confirmPassword) { document.getElementById('confirmError').style.display='block'; return; }
@@ -699,15 +698,17 @@
           const rawBase = user.email ? user.email.split('@')[0] : (user.displayName || 'user');
           const username = await claimUniqueUsername(rawBase, user.uid);
           const referralCode = await getUniqueReferralCode(username, user.uid);
+          const safeName = window.CDNamePolicy ? CDNamePolicy.safeDisplayName(user.displayName || '') : (user.displayName || '');
+          const safePhoto = (window.CDNamePolicy && CDNamePolicy.isHouseAvatarUrl(user.photoURL)) ? null : (user.photoURL || null);
           const data = buildNewUserDoc({
-            displayName: user.displayName || '', email: user.email || '',
-            username, referralCode, photoURL: user.photoURL || null,
+            displayName: safeName, email: user.email || '',
+            username, referralCode, photoURL: safePhoto,
             signupSource: readSignupSource()
           });
           const referrer = await resolveReferrer(user.uid);
           if (referrer) { data.referredBy = referrer.uid; data.referredByCode = referrer.code; }
           await db.collection('users').doc(user.uid).set(data, { merge: true });
-          await publishPublicProfile(user.uid, user.displayName || '', username, user.photoURL || null);
+          await publishPublicProfile(user.uid, safeName, username, safePhoto);
           await claimReferralCode(referralCode, user.uid);
           await creditReferrer(referrer, user.uid);
           clearSignupSource();

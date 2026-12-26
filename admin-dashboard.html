@@ -914,6 +914,19 @@
       </div>
     </div>
 
+
+    <!-- IMPERSONATION REPORTS (name protection queue) -->
+    <div class="notif-panel" id="impersonationPanel">
+      <div class="panel-header">
+        <h3><i class="fas fa-user-shield"></i> Impersonation Reports <span id="impCount" class="pro-req-count" hidden></span></h3>
+        <span style="font-size:12px; color:var(--text-muted);">Name, photo, and introduction claims</span>
+      </div>
+      <p class="mentor-queue-note">Reports from public profiles. Force rename resets the display name to Operator and requires a new name at their next Settings visit. Remove avatar clears the account and public photo. Dismiss closes the report with no change. Appeals come through the contact page.</p>
+      <div id="impList" class="bc-list" aria-live="polite">
+        <p class="bc-empty">Loading impersonation reports…</p>
+      </div>
+    </div>
+
     <!-- EXAM CERTIFICATES (verification queue) -->
     <div class="notif-panel" id="certPanel">
       <div class="panel-header">
@@ -3127,7 +3140,8 @@
     ['psrCount','Partner seat requests','partnerSeatRequestsPanel'],
     ['wallClaimCount','Founding wall claims','wallClaimsPanel'],
     ['retakeReqCount','Exam retake requests','retakeRequestsPanel'],
-    ['certCount','Exam certificates','certPanel']
+    ['certCount','Exam certificates','certPanel'],
+    ['impCount','Impersonation reports','impersonationPanel']
   ];
   var rowsEl=document.getElementById('scNeedsRows');
   QUEUES.forEach(function(q){
@@ -3193,6 +3207,96 @@
     document.querySelectorAll('#usersTableBody tr').forEach(function(tr){
       tr.style.display=(!q||tr.textContent.toLowerCase().indexOf(q)>-1)?'':'none';});
   });
+})();
+</script>
+
+<script>
+/* Impersonation report queue: review, dismiss, force rename,
+   remove avatar. Admin-only by Firestore rules. */
+(function () {
+  var list = document.getElementById('impList');
+  if (!list) return;
+  function esc(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function load() {
+    var db = window.db || (window.firebase && firebase.firestore());
+    if (!db) return;
+    db.collection('impersonationReports').where('status', '==', 'open').limit(50)
+      .onSnapshot(function (snap) {
+        var count = document.getElementById('impCount');
+        if (count) { count.textContent = snap.size; count.hidden = !snap.size; }
+        if (snap.empty) {
+          list.innerHTML = '<p class="bc-empty">No open impersonation reports.</p>';
+          return;
+        }
+        var html = '';
+        snap.forEach(function (doc) {
+          var d = doc.data() || {};
+          html += '<div class="bc-item" data-imp-report="' + esc(doc.id) + '" data-imp-target="' + esc(d.targetUid || '') + '">' +
+            '<div class="bc-main">' +
+              '<div class="bc-title">' + esc(d.targetName || 'Operator') +
+                (d.targetUsername ? ' · @' + esc(d.targetUsername) : '') + '</div>' +
+              '<div class="bc-body">Reported for impersonation. ' +
+                '<a href="/profile.html?u=' + encodeURIComponent(d.targetUsername || d.targetUid || '') + '" target="_blank" rel="noopener">View profile</a></div>' +
+              '<div class="bc-meta"><span class="bc-pill">open</span><span>target ' + esc(d.targetUid || '') + '</span></div>' +
+            '</div>' +
+            '<div class="bc-actions">' +
+              '<button type="button" class="bc-mini" data-imp-act="rename">Force rename</button>' +
+              '<button type="button" class="bc-mini" data-imp-act="avatar">Remove avatar</button>' +
+              '<button type="button" class="bc-mini" data-imp-act="dismiss">Dismiss</button>' +
+            '</div></div>';
+        });
+        list.innerHTML = html;
+      }, function () {
+        list.innerHTML = '<p class="bc-empty">Could not load impersonation reports. If the name-protection rules are not pasted yet, this queue stays empty until they are.</p>';
+      });
+  }
+  list.addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-imp-act]');
+    if (!btn || btn.disabled) return;
+    var item = btn.closest('[data-imp-report]');
+    var reportId = item.getAttribute('data-imp-report');
+    var targetUid = item.getAttribute('data-imp-target');
+    var act = btn.getAttribute('data-imp-act');
+    var db = window.db || firebase.firestore();
+    var stamp = firebase.firestore.FieldValue.serverTimestamp();
+    if (act === 'rename' && !confirm('Reset this display name to Operator and require a new name?')) return;
+    if (act === 'avatar' && !confirm('Remove this account photo everywhere?')) return;
+    btn.disabled = true;
+    var work;
+    if (act === 'dismiss') {
+      work = db.collection('impersonationReports').doc(reportId)
+        .update({ status: 'dismissed', resolvedAt: stamp });
+    } else if (act === 'rename') {
+      var batch = db.batch();
+      batch.update(db.collection('users').doc(targetUid),
+        { displayName: 'Operator', name: 'Operator', nameChangeRequired: true });
+      batch.set(db.collection('publicProfiles').doc(targetUid),
+        { displayName: 'Operator', updatedAt: stamp }, { merge: true });
+      batch.update(db.collection('impersonationReports').doc(reportId),
+        { status: 'renamed', resolvedAt: stamp });
+      work = batch.commit();
+    } else {
+      var batch2 = db.batch();
+      batch2.update(db.collection('users').doc(targetUid),
+        { photoURL: null, instructorAvatarUrl: null });
+      batch2.set(db.collection('publicProfiles').doc(targetUid),
+        { avatarUrl: '', updatedAt: stamp }, { merge: true });
+      batch2.update(db.collection('impersonationReports').doc(reportId),
+        { status: 'avatar-removed', resolvedAt: stamp });
+      work = batch2.commit();
+    }
+    work.catch(function () {
+      btn.disabled = false;
+      alert('That action did not land — nothing was changed. Check the rules paste and try again.');
+    });
+  });
+  if (window.firebase && firebase.auth) {
+    firebase.auth().onAuthStateChanged(function (u) { if (u) load(); });
+  }
 })();
 </script>
 </body>

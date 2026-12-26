@@ -22,6 +22,7 @@
 
   <!-- ===== FIREBASE INIT ===== -->
   <script defer src="/scripts/firebase-init.js?v=20261014a"></script>
+  <script defer src="/scripts/name-policy.js?v=20261226a"></script>
   <script defer src="/scripts/cd-upload.js?v=20261014b"></script>
 
   <!-- ===== SHARED BADGE DEFINITIONS (single source of truth for badge copy) ===== -->
@@ -2462,6 +2463,9 @@
         <button type="button" class="pp-btn" id="ppShareBtn"><i class="fas fa-share-alt"></i> Share</button>
         <button type="button" class="pp-btn" id="ppChallengeBtn">Challenge</button>
       </div>
+      <div style="text-align:right;margin:-8px 0 12px;">
+        <button type="button" id="ppReportBtn" style="background:none;border:none;color:var(--muted,#8a8f98);font-size:12px;cursor:pointer;padding:6px 2px;">Report impersonation</button>
+      </div>
       <!-- Pinned photos: explicitly picked, independent of portfolio order. -->
       <div id="ppPinsSection" style="display:none;">
         <div class="pp-pins-head">Pinned <span class="tag" id="ppPinsTag"></span></div>
@@ -3247,14 +3251,8 @@
     // ---- Username policy: lowercase, 3-24 chars, letters/numbers/._- only,
     // no leading/trailing/consecutive separators, reserved words blocked,
     // globally unique via the usernames/{name} claim collection. ----
-    const USERNAME_RE = /^[a-z0-9][a-z0-9_.-]{1,22}[a-z0-9]$/;
-    const USERNAME_RESERVED = ['admin','administrator','root','api','support','help','billing','login','signin','signout','signup','auth','settings','dashboard','app','system','null','undefined','test','dev','official','moderator','mod','staff','security','privacy','terms','about','contact','blog','shop','store','pro','premium','founding','founder','camerasdecoded','cameras-decoded','cynetis','cynetis-7','signalkeeper','signal-keeper'];
-    function usernameProblem(u) {
-      u = (u || '').toLowerCase();
-      if (!USERNAME_RE.test(u)) return 'format';
-      if (/[._-]{2}/.test(u)) return 'format';
-      if (USERNAME_RESERVED.indexOf(u) !== -1) return 'reserved';
-      return null;
+    function usernameProblem(u, ctx) {
+      return window.CDNamePolicy ? CDNamePolicy.usernameProblem(u, ctx) : 'format';
     }
     // Claim usernames/{name} — Firestore rules reject when taken.
     // The claim is uid-bound and never changes hands.
@@ -3293,10 +3291,10 @@
         const rawBase = email ? email.split('@')[0] : (user.displayName || 'user');
         const username = await claimUniqueUsername(rawBase, uid);
         const defaultData = {
-          displayName: user.displayName || '',
+          displayName: window.CDNamePolicy ? CDNamePolicy.safeDisplayName(user.displayName || '') : (user.displayName || ''),
           email: user.email || '',
           username: username,
-          photoURL: user.photoURL || null,
+          photoURL: (window.CDNamePolicy && CDNamePolicy.isHouseAvatarUrl(user.photoURL)) ? null : (user.photoURL || null),
           role: 'Operator',
           preferredGear: '',
           specialties: '',
@@ -4125,6 +4123,10 @@
           return;
         }
         const statusEl = document.getElementById('uploadStatus');
+        if (window.CDNamePolicy && await CDNamePolicy.isHouseAvatarFile(file, { role: _ppIdentityRole })) {
+          cdToast('That is Cameras Decoded house artwork — use a photo of your own.', 'error');
+          return;
+        }
         statusEl.textContent = 'Uploading...';
         try {
           const up = await window.CDUpload.upload(file);
@@ -5042,6 +5044,10 @@ var _pfProCache = null;
       saveBtn.addEventListener('click', async function () {
         if (!currentUser || !db || saveBtn.disabled) return;
         var intro = (input.value || '').trim().slice(0, 140);
+        if (window.CDNamePolicy && CDNamePolicy.claimProblem(intro, { role: _ppIdentityRole })) {
+          cdToast('That introduction claims a role that is not yours. Say what you do instead.', 'error');
+          return;
+        }
         saveBtn.disabled = true;
         saveBtn.textContent = 'Saving\u2026';
         try {
@@ -5102,6 +5108,10 @@ var _pfProCache = null;
       btn.addEventListener('click', async function () {
         if (!currentUser || !db || btn.disabled) return;
         var v = input.value.trim().slice(0, 600);
+        if (window.CDNamePolicy && CDNamePolicy.claimProblem(v, { role: _ppIdentityRole })) {
+          cdToast('That About claims a role that is not yours. Say what you do instead.', 'error');
+          return;
+        }
         btn.disabled = true;
         btn.textContent = 'Saving…';
         try {
@@ -8658,6 +8668,35 @@ var _pfProCache = null;
         if (!isOwnPreview) return false;
         if (window.CDSocial) window.CDSocial.toast('Visitor preview \u2014 visitors ' + action + ' you from here');
         return true;
+      }
+
+      /* Report impersonation: one tap writes an open report for
+         the Admin queue. Signed-in only, never on your own
+         profile, one open report per reporter/target pair. */
+      var reportBtn = document.getElementById('ppReportBtn');
+      if (reportBtn) {
+        reportBtn.style.display = isOwnPreview ? 'none' : '';
+        reportBtn.onclick = function () {
+          if (needAuth('Sign in to report impersonation')) return;
+          if (!confirm('Report this profile for impersonation? Cameras Decoded will review the name, photo, and introduction.')) return;
+          reportBtn.disabled = true;
+          var rid = viewerUid + '_' + info.uid;
+          db.collection('impersonationReports').doc(rid).set({
+            reporterUid: viewerUid,
+            targetUid: info.uid,
+            targetName: info.displayName || '',
+            targetUsername: info.username || '',
+            reason: 'impersonation',
+            status: 'open',
+            createdAt: firebase.firestore.FieldValue.serverTimestamp()
+          }).then(function () {
+            reportBtn.textContent = 'Reported — under review';
+            if (window.CDSocial) window.CDSocial.toast('Report sent. Thank you.');
+          }).catch(function () {
+            reportBtn.disabled = false;
+            if (window.CDSocial) window.CDSocial.toast('Could not send the report — try again');
+          });
+        };
       }
 
       /* Double-tap guard: the follow write is read-then-write, so two fast

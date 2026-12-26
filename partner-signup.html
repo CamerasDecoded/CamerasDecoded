@@ -13,6 +13,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
   <script src="/scripts/group-branding.js?v=20261218a"></script>
+  <script src="/scripts/name-policy.js?v=20261226a"></script>
 
   <style>
     :root {
@@ -385,6 +386,9 @@
        Changing the slug on a pending update releases the old one. */
     function writeApplicationWithSlug(uid, userPatch, application) {
       var slug = application.sampleBranding && application.sampleBranding.slug;
+      if (slug && window.CDNamePolicy && CDNamePolicy.slugProblem(slug)) {
+        return Promise.reject(new Error(CDNamePolicy.ERROR));
+      }
       var userRef = db.collection('users').doc(uid);
       if (!slug) return userRef.set(userPatch, { merge: true });
       var slugRef = db.collection('groupSlugs').doc(slug);
@@ -500,8 +504,11 @@
     };
 
     function handleSocialUser(user) {
-      const name = user.displayName || '';
-      const username = name ? name.toLowerCase().replace(/\s/g, '') : (user.email ? user.email.split('@')[0] : 'user' + Math.random().toString(36).substring(2,6));
+      const name = window.CDNamePolicy ? CDNamePolicy.safeDisplayName(user.displayName || '') : (user.displayName || '');
+      let username = name ? name.toLowerCase().replace(/[^a-z0-9_.-]/g, '') : (user.email ? user.email.split('@')[0].toLowerCase().replace(/[^a-z0-9_.-]/g, '') : '');
+      if (!username || (window.CDNamePolicy && CDNamePolicy.usernameProblem(username))) {
+        username = 'user' + Math.random().toString(36).substring(2, 8);
+      }
       const referralCode = username.toLowerCase().replace(/[^a-z0-9]/g, '');
       const companyName = document.getElementById('companyName')?.value.trim() || '';
       // Application, not a grant: a normal rules-safe account plus a
@@ -691,6 +698,14 @@
       errorEl.style.display = 'none';
 
       if (!displayName) { document.getElementById('displayNameError').style.display = 'block'; return; }
+      if (window.CDNamePolicy && CDNamePolicy.displayNameProblem(displayName)) {
+        var dnE = document.getElementById('displayNameError');
+        dnE.textContent = CDNamePolicy.ERROR; dnE.style.display = 'block'; return;
+      }
+      if (window.CDNamePolicy && CDNamePolicy.usernameProblem(username.toLowerCase())) {
+        var unE = document.getElementById('usernameError');
+        unE.textContent = CDNamePolicy.ERROR; unE.style.display = 'block'; return;
+      }
       if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { document.getElementById('emailError').style.display = 'block'; return; }
       if (!username) { document.getElementById('usernameError').style.display = 'block'; return; }
       if (!companyName) { document.getElementById('companyError').style.display = 'block'; return; }
