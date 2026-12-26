@@ -30,7 +30,7 @@
   <script defer src="/scripts/haptics.js?v=20261006a"></script>
   <script defer src="/scripts/gear-awards.js?v=20261001a"></script>
   <script defer src="/scripts/gear-share.js?v=20261014a"></script>
-  <script defer src="/scripts/social.js?v=20261226a"></script>
+  <script defer src="/scripts/social.js?v=20261226b"></script>
   <script defer src="/scripts/duel-themes.js?v=20261203a"></script>
   <script defer src="/scripts/group-rivalry.js?v=20261217b"></script>
 
@@ -2603,10 +2603,7 @@
           <label class="pp-id-edit-label" for="bioInput">Introduction</label>
           <textarea class="pp-id-textarea" id="bioInput" maxlength="140" rows="2" placeholder="What you do, who it serves, how you do it" aria-describedby="bioCount idHint"></textarea>
           <div class="pp-bio-count" id="bioCount">0 / 140</div>
-          <label class="pp-id-edit-label" for="focusInput">Focus — shows in About</label>
-          <input type="text" class="pp-bio-input" id="focusInput" maxlength="140" placeholder="Up to four, separated by commas" autocomplete="off" aria-describedby="focusCount" />
-          <div class="pp-bio-count" id="focusCount">0 / 4</div>
-          <p class="pp-id-hint" id="idHint">One short line up top. Focus appears in your About, not the hero.</p>
+          <p class="pp-id-hint" id="idHint">One short line up top.</p>
           <div class="pp-bio-actions">
             <button type="button" class="btn-save" id="bioSaveBtn">Save</button>
             <button type="button" class="biz-ghost-btn" id="bioCancelBtn">Cancel</button>
@@ -3799,16 +3796,13 @@
       var heroBio = document.getElementById('heroBio');
       var bioEditBtn = document.getElementById('bioEditBtn');
       var ownIdentity = ppRenderIdentity('hero', data.role,
-        data.identityIntro || data.bio || '', data.identityFocus);
-      if (heroBio) {
-        heroBio.dataset.bio = ownIdentity.intro;
-        heroBio.dataset.focus = ownIdentity.focus.join(', ');
-      }
+        data.identityIntro || data.bio || '');
+      if (heroBio) heroBio.dataset.bio = ownIdentity.intro;
       if (bioEditBtn) {
         bioEditBtn.classList.toggle('has-bio', !!ownIdentity.intro);
         bioEditBtn.innerHTML = ownIdentity.intro ? '<i class="fas fa-pen" aria-hidden="true"></i> Edit introduction' : 'Add your introduction';
-        bioEditBtn.setAttribute('aria-label', ownIdentity.intro ? 'Edit your introduction and focus' : 'Add your introduction');
-        bioEditBtn.title = ownIdentity.intro ? 'Edit your introduction and focus' : '';
+        bioEditBtn.setAttribute('aria-label', ownIdentity.intro ? 'Edit your introduction' : 'Add your introduction');
+        bioEditBtn.title = ownIdentity.intro ? 'Edit your introduction' : '';
       }
       var trXP = document.getElementById('trXP');
       if (trXP) trXP.textContent = data.totalPoints || 0;
@@ -4979,9 +4973,10 @@ var _pfProCache = null;
     /* Identity standard (locked 2026-12-26): Work first. Contribution
        clear. Evidence visible. Title last. The hero identity is a
        styled role line (derived from the actual account role, never
-       typed as a claim) and ONE short introduction (140 chars). Focus
-       (up to four items) renders in About, never the hero. Legacy bio
-       and keeps syncing truncated for pitch surfaces. */
+       typed as a claim) and ONE short introduction (140 chars). The
+       About Focus row is the existing What-you-shoot categories (up to
+       four) — no second Focus field. Legacy bio keeps syncing truncated
+       for pitch surfaces. */
     var _ppIdentityRole = 'Operator';
     function ppIdentityRoleLabel(role) {
       var r = String(role || '').toLowerCase();
@@ -4999,18 +4994,7 @@ var _pfProCache = null;
       if (r === 'client') return 'What you are looking for, where, and when';
       return 'What you photograph, who it serves, how you work';
     }
-    function ppParseFocus(v) {
-      var items = Array.isArray(v) ? v : String(v || '').split(/[,\u00b7]/);
-      var out = [], seen = {};
-      items.forEach(function (it) {
-        var t = String(it || '').trim().slice(0, 40);
-        var k = t.toLowerCase();
-        if (t && !seen[k] && out.length < 4) { seen[k] = 1; out.push(t); }
-      });
-      while (out.join(' \u00b7 ').length > 140 && out.length) out.pop();
-      return out;
-    }
-    function ppRenderIdentity(prefix, role, intro, focus) {
+    function ppRenderIdentity(prefix, role, intro) {
       var roleEl = document.getElementById(prefix + 'IdRole');
       if (roleEl) roleEl.textContent = ppIdentityRoleLabel(role);
       var introEl = document.getElementById(prefix === 'hero' ? 'heroBio' : 'ppBio');
@@ -5019,52 +5003,32 @@ var _pfProCache = null;
         introEl.textContent = text;
         introEl.style.display = text ? 'block' : 'none';
       }
-      var items = ppParseFocus(focus);
-      /* Focus renders in About only. Own view updates its About row
-         here; the public About card is built by ppRenderBooking. */
-      if (prefix === 'hero') {
-        var row = document.getElementById('ppOwnFocusRow');
-        var rowText = document.getElementById('ppOwnFocusText');
-        if (row && rowText) {
-          rowText.textContent = items.join(' \u00b7 ');
-          row.style.display = items.length ? 'flex' : 'none';
-        }
-      }
-      return { intro: text, focus: items };
+      return { intro: text };
     }
 
-    // Identity editor: introduction + Focus, saved to users and mirrored
+    // Identity editor: introduction only, saved to users and mirrored
     // to publicProfiles in one batch — both land or neither, and a
     // failed save says so plainly.
     function setupBioEditor() {
       var editBtn = document.getElementById('bioEditBtn');
       var wrap = document.getElementById('bioEditWrap');
       var input = document.getElementById('bioInput');
-      var focusInput = document.getElementById('focusInput');
       var saveBtn = document.getElementById('bioSaveBtn');
       var cancelBtn = document.getElementById('bioCancelBtn');
-      if (!editBtn || !wrap || !input || !focusInput || !saveBtn || !cancelBtn) return;
+      if (!editBtn || !wrap || !input || !saveBtn || !cancelBtn) return;
       if (editBtn.dataset.ppBound) return;
       editBtn.dataset.ppBound = '1';
       var count = document.getElementById('bioCount');
-      var focusCount = document.getElementById('focusCount');
       function counts() {
         if (count) {
           count.textContent = input.value.length + ' / 140';
           count.classList.toggle('near-limit', input.value.length >= 126);
         }
-        if (focusCount) {
-          var n = ppParseFocus(focusInput.value).length;
-          focusCount.textContent = n + ' / 4';
-          focusCount.classList.toggle('near-limit', n >= 4);
-        }
       }
       input.addEventListener('input', counts);
-      focusInput.addEventListener('input', counts);
       editBtn.addEventListener('click', function () {
         var bio = document.getElementById('heroBio');
         input.value = (bio && bio.dataset.bio) || '';
-        focusInput.value = (bio && bio.dataset.focus) || '';
         input.placeholder = ppIdentityPrompt(_ppIdentityRole);
         counts();
         wrap.style.display = 'block';
@@ -5078,21 +5042,18 @@ var _pfProCache = null;
       saveBtn.addEventListener('click', async function () {
         if (!currentUser || !db || saveBtn.disabled) return;
         var intro = (input.value || '').trim().slice(0, 140);
-        var focus = ppParseFocus(focusInput.value);
         saveBtn.disabled = true;
         saveBtn.textContent = 'Saving\u2026';
         try {
           var batch = db.batch();
           batch.update(db.collection('users').doc(currentUser.uid), {
             identityIntro: intro,
-            identityFocus: focus,
             /* Legacy pitch surfaces keep reading bio; it mirrors the
                introduction truncated, never the other way around. */
             bio: intro.slice(0, 120)
           });
           batch.set(db.collection('publicProfiles').doc(currentUser.uid), {
             identityIntro: intro,
-            identityFocus: focus,
             bio: intro.slice(0, 120),
             updatedAt: firebase.firestore.FieldValue.serverTimestamp()
           }, { merge: true });
@@ -5100,14 +5061,11 @@ var _pfProCache = null;
           wrap.style.display = 'none';
           editBtn.style.display = '';
           var bioEl = document.getElementById('heroBio');
-          if (bioEl) {
-            bioEl.dataset.bio = intro;
-            bioEl.dataset.focus = focus.join(', ');
-          }
-          ppRenderIdentity('hero', _ppIdentityRole, intro, focus);
+          if (bioEl) bioEl.dataset.bio = intro;
+          ppRenderIdentity('hero', _ppIdentityRole, intro);
           editBtn.classList.toggle('has-bio', !!intro);
           editBtn.innerHTML = intro ? '<i class="fas fa-pen" aria-hidden="true"></i> Edit introduction' : 'Add your introduction';
-          editBtn.setAttribute('aria-label', intro ? 'Edit your introduction and focus' : 'Add your introduction');
+          editBtn.setAttribute('aria-label', intro ? 'Edit your introduction' : 'Add your introduction');
           cdToast('Introduction saved — live on your public profile');
         } catch (err) {
           cdToast('Your introduction could not be saved — nothing was changed. Check your connection and try again.', 'error');
@@ -5179,6 +5137,14 @@ var _pfProCache = null;
       if (place) line = line ? line + ' \u00b7 ' + place : place;
       spec.textContent = line;
       spec.style.display = line ? 'block' : 'none';
+      /* About Focus row = the existing What-you-shoot categories. */
+      var focusRow = document.getElementById('ppOwnFocusRow');
+      var focusText = document.getElementById('ppOwnFocusText');
+      if (focusRow && focusText) {
+        var focusCats = cats.filter(Boolean).slice(0, 4);
+        focusText.textContent = focusCats.join(' \u00b7 ');
+        focusRow.style.display = focusCats.length ? 'flex' : 'none';
+      }
       var av = bizLoaded && bizLoaded.availability;
       var avText = document.getElementById('heroAvailText');
       if (av === 'open') {
@@ -6505,14 +6471,12 @@ var _pfProCache = null;
       if (!card || !body) return;
       var soc = (info && info.socials) || {};
       var aboutText = info && info.about ? String(info.about).trim() : '';
-      var focusItems = ppParseFocus(info && info.identityFocus);
-      var hasAny = !!(info && (aboutText || focusItems.length || info.location || info.craft || (info.categories && info.categories.length) ||
+      var hasAny = !!(info && (aboutText || info.location || info.craft || (info.categories && info.categories.length) ||
         info.availability || info.bookingLink || info.country || (info.languages && info.languages.length) || soc.instagram || soc.website));
       if (!hasAny) { card.style.display = 'none'; return; }
       var line = '';
-      var cats = Array.isArray(info.categories) ? info.categories.filter(Boolean) : [];
-      if (cats.length) line = cats.join(' \u00b7 ');
-      else if (info.craft) line = ppCraftLabel(info.craft);
+      var cats = Array.isArray(info.categories) ? info.categories.filter(Boolean).slice(0, 4) : [];
+      if (!cats.length && info.craft) line = ppCraftLabel(info.craft);
       var sub = [];
       var place = ppPlaceLine(info.location, info.country, info.languages);
       if (place) sub.push(place);
@@ -6520,7 +6484,7 @@ var _pfProCache = null;
       else if (info.availability === 'booked') sub.push('Currently booked');
       var html = '';
       if (aboutText) html += '<p class="pp-about-text">' + ppEsc(aboutText) + '</p>';
-      if (focusItems.length) html += '<div class="pp-focus-row"><span class="pp-focus-label">Focus</span><span class="pp-focus-text">' + ppEsc(focusItems.join(' \u00b7 ')) + '</span></div>';
+      if (cats.length) html += '<div class="pp-focus-row"><span class="pp-focus-label">Focus</span><span class="pp-focus-text">' + ppEsc(cats.join(' \u00b7 ')) + '</span></div>';
       if (line) html += '<p class="pp-book-line">' + ppEsc(line) + '</p>';
       if (sub.length) html += '<p class="pp-book-sub">' + ppEsc(sub.join(' \u00b7 ')) + '</p>';
       var calUrl = info.bookingLink ? ppIsCalendly(info.bookingLink) : '';
@@ -8533,7 +8497,7 @@ var _pfProCache = null;
         ppSpec.textContent = specLine;
         ppSpec.style.display = specLine ? 'block' : 'none';
       }
-      ppRenderIdentity('pp', info.role, info.identityIntro || info.bio || '', info.identityFocus);
+      ppRenderIdentity('pp', info.role, info.identityIntro || info.bio || '');
       var ppAvail = document.getElementById('ppAvail');
       var ppAvailText = document.getElementById('ppAvailText');
       if (ppAvail && ppAvailText) {
