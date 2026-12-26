@@ -10,8 +10,10 @@
 const CACHE = 'cd-v2';
 const LAST_CACHE = 'cd-last-screen';
 const LAST_KEY = '/__cd_last_screen';
-/* Screens never restored: landing, auth, money, admin, share doors. */
-const LAST_SKIP = /^\/(index\.html)?$|^\/(login|signup|sign-up|register|auth|checkout|pro-checkout|cart|admin[^/]*|404|p|g|ref)(\/|\.|$)/;
+/* Screens never restored: landing, auth, money, admin, launchers, share doors.
+   The launchers stamp app context and role-check into their dashboards;
+   recording one as a "last screen" would bounce the other app through it. */
+const LAST_SKIP = /^\/(index\.html)?$|^\/(login|signup|sign-up|register|auth|checkout|pro-checkout|cart|admin[^/]*|launch-[^/]*|404|p|g|ref)(\/|\.|$)/;
 function lastScreenPath(url) {
   if (LAST_SKIP.test(url.pathname)) return null;
   if (!/\.html$/.test(url.pathname) && url.pathname.indexOf('/camera-select/') !== 0) return null;
