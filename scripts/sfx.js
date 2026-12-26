@@ -43,7 +43,9 @@
     tick:    ['tick.mp3',     0.5],
     notify:  ['notify.mp3',   0.6],
     continue:['continue.mp3', 0.7],
-    back:    ['back.mp3',     0.55]
+    back:    ['back.mp3',     0.55],
+    switchLearn:   ['switch-learn.wav',    1],
+    switchPractice:['switch-practice.wav', 1]
   };
 
   var ctx = null;       // AudioContext (created early, resumed in a gesture)
