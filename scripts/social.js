@@ -319,13 +319,11 @@
       bio: data.bio || '',
       // Identity standard (2026-12-26): role is mirrored from the
       // account record (rules check it against users/{uid}, so the
-      // public role line can never be self-claimed), introduction and
-      // Focus (About only) mirror the operator's own words.
+      // public role line can never be self-claimed) and the introduction
+      // mirror the operator's own words. About Focus is the existing
+      // categories field — no separate identity Focus to sync.
       role: String(data.role || 'Operator'),
       identityIntro: String(data.identityIntro || '').slice(0, 140),
-      identityFocus: (Array.isArray(data.identityFocus) ? data.identityFocus : [])
-        .map(function (f) { return String(f || '').trim().slice(0, 40); })
-        .filter(Boolean).slice(0, 4),
       badgeCount: Object.keys(badges).length,
       // Earned badge ids, so the public Awards tab can name them
       // (badgeCount alone cannot). Ids only — no dates, no progress.
@@ -355,7 +353,7 @@
       if (e && e.code === 'permission-denied') {
         var legacy = {};
         Object.keys(payload).forEach(function (k) {
-          if (k !== 'xp' && k !== 'arenaWins' && k !== 'earnedBadges' && k !== 'coverPos' && k !== 'profilePriority' && k !== 'role' && k !== 'identityIntro' && k !== 'identityFocus') legacy[k] = payload[k];
+          if (k !== 'xp' && k !== 'arenaWins' && k !== 'earnedBadges' && k !== 'coverPos' && k !== 'profilePriority' && k !== 'role' && k !== 'identityIntro') legacy[k] = payload[k];
         });
         return ref.set(legacy, { merge: true }).catch(function () {});
       }
