@@ -1133,6 +1133,20 @@
     .sess-thumb { width: 64px; height: 48px; object-fit: cover; border-radius: 6px; flex-shrink: 0; }
     .sess-form-thumb { display: block; width: 100%; height: 84px; object-fit: cover; border-radius: 6px; margin-top: 6px; }
     .sess-img-btns { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+    .mini-slots { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+    .mini-slot { font-family: var(--mono); font-size: 11px; padding: 6px 10px; border: 1px solid rgba(141,235,0,.55); border-radius: 8px; color: var(--green); }
+    .mini-slot.filled { border-color: var(--border-dim); color: var(--text-muted); text-decoration: line-through; opacity: .65; }
+    .mini-rows { margin-top: 10px; }
+    .mini-row { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--border-dim); font-size: 13px; }
+    .mini-row span:first-child { font-weight: 700; }
+    .mini-row span:last-child { color: var(--text-muted); text-align: right; }
+    .mini-proof { margin: 10px 0 0; font-size: 13px; line-height: 1.5; color: var(--text-muted); }
+    .mini-proof b { color: var(--text); }
+    .mini-book { display: block; width: 100%; min-height: 52px; margin-top: 12px; border-radius: 12px; text-align: center; }
+    .mini-book[disabled] { opacity: .55; }
+    .sess-check { display: flex; gap: 10px; align-items: flex-start; margin-top: 12px; font-size: 14px; line-height: 1.5; cursor: pointer; }
+    .sess-check input { margin-top: 3px; width: 16px; height: 16px; accent-color: var(--green); flex: 0 0 auto; }
+    .sess-expired { color: #ffb35c; }
 
     .btn-save {
       padding: 10px 28px;
@@ -6485,7 +6499,7 @@ var _pfProCache = null;
       var btn = document.getElementById('ppTabBookBtn');
       var body = document.getElementById('ppBookTabBody');
       if (!btn || !body) return;
-      var pkgs = ppSessClean(info && info.sessions);
+      var pkgs = ppSessLive(info && info.sessions);
       var hasBooking = !!((info && info.bookingLink) || pkgs.length);
       _ppPublicHasBooking = hasBooking;
       btn.hidden = !hasBooking;
@@ -6593,9 +6607,29 @@ var _pfProCache = null;
             durationMinutes: Number(p.durationMinutes) || 0,
             description: String(p.description || '').trim(),
             link: String(p.link || '').trim(),
-            imageUrl: String(p.imageUrl || '').trim()
+            imageUrl: String(p.imageUrl || '').trim(),
+            type: p.type === 'mini' ? 'mini' : 'standard',
+            date: /^\d{4}-\d{2}-\d{2}$/.test(String(p.date || '')) ? String(p.date) : '',
+            slotCount: Math.max(0, Math.min(50, Math.round(Number(p.slotCount) || 0))),
+            filledCount: Math.max(0, Math.min(50, Math.round(Number(p.filledCount) || 0))),
+            waitlist: p.waitlist === true
           };
         });
+    }
+    function ppMiniExpired(pkg) {
+      if (!pkg || pkg.type !== 'mini' || !pkg.date) return false;
+      var now = new Date();
+      var today = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+      return pkg.date < today;
+    }
+    function ppMiniDateLabel(pkg) {
+      if (!pkg.date) return '';
+      var d = new Date(pkg.date + 'T12:00:00');
+      if (isNaN(d)) return pkg.date;
+      return d.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+    }
+    function ppSessLive(list) {
+      return ppSessClean(list).filter(function (pkg) { return !ppMiniExpired(pkg); });
     }
     function ppSessPrice(p) {
       var n = Number(p);
@@ -6633,7 +6667,7 @@ var _pfProCache = null;
       var body = document.getElementById('ppSessionsBody');
       if (!card || !body) return;
       ppUpdateBookTab(info);
-      var pkgs = ppSessClean(info && info.sessions);
+      var pkgs = ppSessLive(info && info.sessions);
       if (!pkgs.length) { card.style.display = 'none'; body.innerHTML = ''; return; }
       var html = '';
       pkgs.forEach(function (pkg) {
@@ -6641,12 +6675,38 @@ var _pfProCache = null;
         var price = ppSessPrice(pkg.price);
         if (price) meta.push(price);
         if (pkg.durationMinutes > 0) meta.push(pkg.durationMinutes + ' min');
-        var inner = '<div class="sess-row-head"><span class="sess-name">' + ppEsc(pkg.name) + '</span>';
-        if (meta.length) inner += '<span class="sess-meta">' + ppEsc(meta.join(' · ')) + '</span>';
+        var isMini = pkg.type === 'mini';
+        var title = pkg.name + (isMini && pkg.date ? ' \u2014 ' + ppMiniDateLabel(pkg) : '');
+        var inner = '<div class="sess-row-head"><span class="sess-name">' + ppEsc(title) + '</span>';
+        if (meta.length) inner += '<span class="sess-meta">' + ppEsc(meta.join(' \u00b7 ')) + '</span>';
         inner += '</div>';
         if (pkg.description) inner += '<p class="sess-desc">' + ppEsc(pkg.description) + '</p>';
         var act = ppSessAction(pkg, info);
-        if (act && act.type === 'cal') {
+        if (isMini) {
+          var slots = Math.max(1, pkg.slotCount || 1);
+          var filled = Math.min(slots, pkg.filledCount || 0);
+          var full = filled >= slots;
+          inner += '<div class="mini-slots" aria-label="' + filled + ' of ' + slots + ' slots filled">';
+          for (var si = 1; si <= slots; si++) {
+            inner += '<span class="mini-slot' + (si <= filled ? ' filled' : '') + '">Slot ' + si + '</span>';
+          }
+          inner += '</div><div class="mini-rows">';
+          inner += '<div class="mini-row"><span>Slots filled</span><span>' + filled + ' of ' + slots + '</span></div>';
+          if (pkg.waitlist) inner += '<div class="mini-row"><span>Waitlist</span><span>' + (full ? 'Open \u2014 join below' : 'Open if slots fill') + '</span></div>';
+          inner += '</div>';
+          var wins = Number(info && info.arenaWins) || 0;
+          if (wins > 0) inner += '<p class="mini-proof"><b>Judged blind, proven nightly.</b> ' + wins + ' Arena win' + (wins === 1 ? '' : 's') + ' beside this offer \u2014 proof first, booking second.</p>';
+          inner += '<p class="sess-desc">Filled count is confirmed by the operator. Calendly confirms your slot at booking.</p>';
+          var label = full ? (pkg.waitlist ? 'Join the waitlist' : 'Fully booked') : (act && act.type === 'cal' ? 'Book on Calendly' : 'Book');
+          if (full && !pkg.waitlist) {
+            inner += '<button class="pp-btn mini-book" type="button" disabled>Fully booked</button>';
+          } else if (act && act.type === 'cal') {
+            inner += '<button class="pp-btn mini-book" type="button" data-sess-cal="' + ppEsc(act.url) + '" data-sess-label="' + ppEsc(label) + '">' + ppEsc(label) + '</button>';
+            inner += '<div class="pp-calendly" hidden></div>';
+          } else if (act) {
+            inner += '<a class="pp-btn mini-book" href="' + ppEsc(act.url) + '" target="_blank" rel="noopener">' + ppEsc(label) + '</a>';
+          }
+        } else if (act && act.type === 'cal') {
           inner += '<button class="pp-btn pp-sess-book" type="button" data-sess-cal="' + ppEsc(act.url) + '">Book</button>';
           inner += '<div class="pp-calendly" hidden></div>';
         } else if (act) {
@@ -6670,7 +6730,7 @@ var _pfProCache = null;
       body.querySelectorAll('[data-sess-cal]').forEach(function (btn) {
         btn.addEventListener('click', function () {
           var wrap = btn.parentElement ? btn.parentElement.querySelector('.pp-calendly') : null;
-          ppToggleSessionCalendly(btn, wrap, btn.getAttribute('data-sess-cal') || '');
+          ppToggleSessionCalendly(btn, wrap, btn.getAttribute('data-sess-cal') || '', btn.getAttribute('data-sess-label') || '');
         });
       });
       card.style.display = 'block';
@@ -6881,7 +6941,12 @@ var _pfProCache = null;
               durationMinutes: sessNum(f.durationMinutes),
               description: str(f.description),
               link: str(f.link),
-              imageUrl: str(f.imageUrl)
+              imageUrl: str(f.imageUrl),
+              type: str(f.type) === 'mini' ? 'mini' : 'standard',
+              date: str(f.date),
+              slotCount: sessNum(f.slotCount),
+              filledCount: sessNum(f.filledCount),
+              waitlist: (f.waitlist && f.waitlist.booleanValue) === true
             };
           }).filter(function (p) { return String(p.name || '').trim(); }).slice(0, SESS_MAX);
           bizLoadFailed = false;
@@ -7210,8 +7275,10 @@ var _pfProCache = null;
       if (ctl) ctl.innerHTML = sessFormImageInnerHtml();
     }
     function sessFormHtml(pkg) {
-      var p = pkg || { name: '', price: '', durationMinutes: '', description: '', link: '', imageUrl: '' };
+      var p = pkg || { name: '', price: '', durationMinutes: '', description: '', link: '', imageUrl: '', type: 'standard', date: '', slotCount: '', filledCount: 0, waitlist: false };
       var html = '<div class="sess-form">';
+      html += '<label class="sess-form-label" for="sessInType">Package type</label>';
+      html += '<select class="biz-row-input" id="sessInType" data-sess-field="type"><option value="standard"' + (p.type !== 'mini' ? ' selected' : '') + '>Standard package</option><option value="mini"' + (p.type === 'mini' ? ' selected' : '') + '>Dated mini-session</option></select>';
       html += '<label class="sess-form-label" for="sessInName">Package name</label>';
       html += '<input type="text" class="biz-row-input" id="sessInName" data-sess-field="name" value="' + ppEsc(p.name) + '" placeholder="Portrait Session" autocomplete="off" />';
       html += '<label class="sess-form-label" for="sessInPrice">Price ($)</label>';
@@ -7223,6 +7290,16 @@ var _pfProCache = null;
       html += '<label class="sess-form-label" for="sessInLink">Booking link</label>';
       html += '<input type="text" class="biz-row-input" id="sessInLink" data-sess-field="link" value="' + ppEsc(p.link) + '" placeholder="https://calendly.com/you/portrait" inputmode="url" autocomplete="off" />';
       html += '<p class="biz-row-note">Your link — a Calendly event type, your website checkout, any booking page. A Calendly link opens inline on your profile. Leave it blank to use your profile booking link.</p>';
+      html += '<div data-mini-fields' + (p.type === 'mini' ? '' : ' hidden') + '>';
+      html += '<label class="sess-form-label" for="sessInDate">Session date</label>';
+      html += '<input type="date" class="biz-row-input" id="sessInDate" data-sess-field="date" value="' + ppEsc(p.date || '') + '" />';
+      html += '<label class="sess-form-label" for="sessInSlots">Slots</label>';
+      html += '<input type="text" class="biz-row-input" id="sessInSlots" data-sess-field="slotCount" value="' + ppEsc(p.slotCount === '' || p.slotCount == null ? '' : String(p.slotCount)) + '" placeholder="8" inputmode="numeric" autocomplete="off" />';
+      html += '<label class="sess-form-label" for="sessInFilled">Slots filled (confirmed by you)</label>';
+      html += '<input type="text" class="biz-row-input" id="sessInFilled" data-sess-field="filledCount" value="' + ppEsc(String(p.filledCount || 0)) + '" placeholder="0" inputmode="numeric" autocomplete="off" />';
+      html += '<label class="sess-check"><input type="checkbox" data-sess-field="waitlist"' + (p.waitlist ? ' checked' : '') + ' /><span>Offer a waitlist when slots fill. Joining uses your booking link \u2014 Cameras Decoded does not hold the list.</span></label>';
+      html += '<p class="biz-row-note">Update the filled count as Calendly bookings confirm. Past-dated offers hide from your public profile on their own.</p>';
+      html += '</div>';
       html += '<span class="sess-form-label">Background image</span>';
       html += '<div data-sess-img-ctl>' + sessFormImageInnerHtml() + '</div>';
       html += '<div class="biz-row-actions"><button type="button" class="btn-save" data-act="sess-save">Save package</button><button type="button" class="biz-ghost-btn" data-act="sess-cancel">Cancel</button></div>';
@@ -7243,7 +7320,13 @@ var _pfProCache = null;
         inner += '<button type="button" class="biz-row-btn" data-act="sess-edit">Edit</button>';
         inner += '<button type="button" class="biz-row-btn" data-act="sess-remove">Remove</button>';
         inner += '</span></div>';
-        if (meta.length) inner += '<div class="sess-meta" style="margin-top:2px;">' + ppEsc(meta.join(' · ')) + '</div>';
+        if (pkg.type === 'mini') {
+          meta.push(ppMiniDateLabel(pkg));
+          meta.push(Math.min(pkg.slotCount || 0, pkg.filledCount || 0) + ' of ' + (pkg.slotCount || 0) + ' filled');
+          if (pkg.waitlist) meta.push('Waitlist on');
+          if (ppMiniExpired(pkg)) meta.push('Expired \u2014 hidden publicly');
+        }
+        if (meta.length) inner += '<div class="sess-meta" style="margin-top:2px;">' + ppEsc(meta.join(' \u00b7 ')) + '</div>';
         if (pkg.description) inner += '<p class="sess-desc">' + ppEsc(pkg.description) + '</p>';
         if (pkg.link) inner += '<div class="biz-row-value">' + bizLinkFor('website', pkg.link) + '</div>';
         if (pkg.imageUrl) {
@@ -7257,6 +7340,15 @@ var _pfProCache = null;
     }
     function sessRenderRows() {
       ppRenderOwnBookStatus();
+      if (window.CDAge && window.CDAge.isMinor && window.CDAge.isMinor()) {
+        var mRows = document.getElementById('sessRows');
+        var mAdd = document.getElementById('sessAddWrap');
+        var mLoad = document.getElementById('sessLoading');
+        if (mLoad) mLoad.style.display = 'none';
+        if (mAdd) mAdd.style.display = 'none';
+        if (mRows) { mRows.style.display = 'block'; mRows.innerHTML = '<p class="biz-note" style="margin:0;">Booking packages open at 18. Learn, Practice, the Arena, and Signal are fully yours \u2014 build the proof now.</p>'; }
+        return;
+      }
       var loading = document.getElementById('sessLoading');
       var fail = document.getElementById('sessLoadFail');
       var rows = document.getElementById('sessRows');
@@ -7294,16 +7386,37 @@ var _pfProCache = null;
       var durRaw = val('duration');
       var dur = durRaw === '' ? 0 : Number(durRaw);
       if (!isFinite(dur) || dur < 0) { cdToast('Duration needs to be minutes, like 60.', 'error'); return null; }
+      var type = val('type') === 'mini' ? 'mini' : 'standard';
+      var date = '', slotCount = 0, filledCount = 0, waitlist = false;
+      if (type === 'mini') {
+        date = val('date');
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { cdToast('Pick the session date.', 'error'); return null; }
+        slotCount = Number(val('slotCount'));
+        if (!isFinite(slotCount) || slotCount < 1 || slotCount > 50) { cdToast('Slots needs to be 1 to 50.', 'error'); return null; }
+        slotCount = Math.round(slotCount);
+        filledCount = Number(val('filledCount') || 0);
+        if (!isFinite(filledCount) || filledCount < 0 || filledCount > slotCount) { cdToast('Filled cannot pass the slot count.', 'error'); return null; }
+        filledCount = Math.round(filledCount);
+        var wl = row ? row.querySelector('[data-sess-field="waitlist"]') : null;
+        waitlist = !!(wl && wl.checked);
+        if (!val('link')) { cdToast('A mini-session needs your Calendly or booking link.', 'error'); return null; }
+      }
       return {
         name: name,
         price: price,
         durationMinutes: Math.round(dur),
         description: val('description'),
         link: ppNormUrl(val('link')),
-        imageUrl: sessFormImage || ''
+        imageUrl: sessFormImage || '',
+        type: type,
+        date: date,
+        slotCount: slotCount,
+        filledCount: filledCount,
+        waitlist: waitlist
       };
     }
     function sessSaveList(nextList, btn, doneMsg) {
+      if (window.CDAge && window.CDAge.isMinor && window.CDAge.isMinor()) { cdToast('Booking packages open at 18.', 'error'); return; }
       if (!currentUser || !db || sessList === null) return;
       if (btn) btn.disabled = true;
       var ref = db.collection('publicProfiles').doc(currentUser.uid);
@@ -7364,6 +7477,13 @@ var _pfProCache = null;
         }
       });
       if (rows) rows.addEventListener('change', function (e) {
+        var typeSel = e.target;
+        if (typeSel && typeSel.hasAttribute && typeSel.hasAttribute('data-sess-field') && typeSel.getAttribute('data-sess-field') === 'type') {
+          var tRow = typeSel.closest ? typeSel.closest('.sess-row') : null;
+          var miniFields = tRow ? tRow.querySelector('[data-mini-fields]') : null;
+          if (miniFields) miniFields.hidden = typeSel.value !== 'mini';
+          return;
+        }
         var input = e.target;
         if (!input || !input.hasAttribute || !input.hasAttribute('data-sess-file')) return;
         var row = input.closest ? input.closest('.sess-row') : null;
@@ -7390,6 +7510,7 @@ var _pfProCache = null;
         sessFormImage = '';
         sessRenderRows();
       });
+      window.addEventListener('cdAgeReady', function () { sessRenderRows(); });
       var retryBtn = document.getElementById('sessRetryBtn');
       if (retryBtn) retryBtn.addEventListener('click', function () {
         sessLoadFailed = false;
