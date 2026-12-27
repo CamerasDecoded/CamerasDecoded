@@ -2087,6 +2087,13 @@
       flex-shrink: 0; white-space: nowrap;
     }
     .pp-tab.active { color: #fff; border-bottom-color: var(--green); }
+    /* Stable tabs (owner 2026-12-26): hero/strip never move on switch;
+       content below crossfades and the view only ever grows (JS reserves
+       the tallest height seen) so scroll never clamps/yanks. */
+    @keyframes ppPanelIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+    .pp-panel-in { animation: ppPanelIn .24s ease both; }
+    @media (prefers-reduced-motion: reduce) { .pp-panel-in { animation: none; } }
+    #ppPostsList:empty, #ppPostsListPublic:empty { min-height: 280px; }
 
     /* Profile posts: flat rows in the Signal feed's language — no card
        per post, divider rows on every width (the flat-mobile rule's
@@ -5309,16 +5316,49 @@ var _pfProCache = null;
       book: ['bookingCard', 'sessionsCard'],
       about: ['statsCard', 'clubsCard']
     };
+    /* No-jump tabs: reserve the view's current height before swapping
+       panels and only ever grow it, so a shorter tab never shrinks the
+       page under the reader (which clamps scroll and yanks the screen).
+       Everything above the panels stays exactly in place; content below
+       crossfades and expands as needed. */
+    function ppReserveProfileHeight(viewId) {
+      var v = document.getElementById(viewId);
+      if (!v || v.offsetParent === null && getComputedStyle(v).display === 'none') return;
+      var h = v.offsetHeight;
+      var cur = parseFloat(v.style.minHeight) || 0;
+      if (h > cur) v.style.minHeight = h + 'px';
+    }
+    function ppFinishTabSwap(viewId, panel) {
+      if (panel) {
+        panel.classList.remove('pp-panel-in');
+        void panel.offsetWidth;
+        panel.classList.add('pp-panel-in');
+      }
+      requestAnimationFrame(function () { ppReserveProfileHeight(viewId); });
+    }
+    window.addEventListener('resize', function () {
+      ['profileContent', 'publicProfileView'].forEach(function (id) {
+        var v = document.getElementById(id);
+        if (v) { v.style.minHeight = ''; ppReserveProfileHeight(id); }
+      });
+    });
     function ppScrollTabIntoView(stripId, name) {
       var strip = document.getElementById(stripId);
       if (!strip) return;
       var b = strip.querySelector('.pp-tab[data-tab="' + name + '"]');
       if (!b) return;
       var left = b.offsetLeft, right = left + b.offsetWidth;
-      if (left < strip.scrollLeft) strip.scrollLeft = left;
-      else if (right > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = right - strip.clientWidth;
+      var targetLeft = null;
+      if (left < strip.scrollLeft) targetLeft = left;
+      else if (right > strip.scrollLeft + strip.clientWidth) targetLeft = right - strip.clientWidth;
+      if (targetLeft !== null) {
+        var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (strip.scrollTo) strip.scrollTo({ left: targetLeft, behavior: reduce ? 'auto' : 'smooth' });
+        else strip.scrollLeft = targetLeft;
+      }
     }
     function ppShowTab(name) {
+      ppReserveProfileHeight('profileContent');
       _ppActiveTab = name;
       var panels = { portfolio: 'ppTabPortfolio', posts: 'ppTabPosts', awards: 'ppTabAwards', duels: 'ppTabDuels', book: 'ppTabBook', about: 'ppTabAbout' };
       Object.keys(panels).forEach(function (k) {
@@ -5342,6 +5382,7 @@ var _pfProCache = null;
       if (name === 'duels') ppRenderOwnDuelsShowcase();
       if (name === 'book') ppRenderOwnBookStatus();
       if (name === 'about') ppLoadOwnClubs();
+      ppFinishTabSwap('profileContent', target);
     }
     /* Own Book status: setup state + what clients see. Reads the same
        loaded booking data as the editor cards (bizLoaded / sessList);
@@ -5703,6 +5744,7 @@ var _pfProCache = null;
       }
     }
     function ppShowTabPublic(name) {
+      ppReserveProfileHeight('publicProfileView');
       _ppActivePublicTab = name;
       var port = document.getElementById('ppTabPublicPortfolio');
       var posts = document.getElementById('ppTabPublicPosts');
@@ -5724,6 +5766,8 @@ var _pfProCache = null;
       // Duels showcase loads lazily on first open, same as posts.
       if (name === 'duels') ppLoadPublicDuels();
       if (name === 'about') ppLoadPublicClubs();
+      var shown = { portfolio: port, posts: posts, duels: duels, awards: awards, about: about, book: book }[name];
+      ppFinishTabSwap('publicProfileView', shown);
     }
     function setupProfileTabs() {
       if (window._ppTabsWired) return;
