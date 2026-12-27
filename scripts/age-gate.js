@@ -68,7 +68,7 @@
   }
   var btnCss = 'display:block;width:100%;padding:14px;border:0;border-radius:12px;background:#8deb00;color:#0a0f05;font-weight:800;font-size:15px;cursor:pointer;margin-top:16px;';
   var ghostCss = 'display:block;width:100%;padding:12px;border:1px solid rgba(255,255,255,.25);border-radius:12px;background:transparent;color:#e8f0e4;font-size:14px;cursor:pointer;margin-top:10px;text-align:center;text-decoration:none;box-sizing:border-box;';
-  var inputCss = 'width:100%;padding:13px;border-radius:12px;border:1px solid rgba(255,255,255,.25);background:#12150f;color:#fff;font-size:16px;box-sizing:border-box;margin-top:8px;color-scheme:dark;';
+  var inputCss = 'display:block;width:100%;max-width:100%;min-width:0;padding:13px;border-radius:12px;border:1px solid rgba(255,255,255,.25);background:#12150f;color:#fff;font-size:16px;box-sizing:border-box;margin-top:8px;color-scheme:dark;-webkit-appearance:none;appearance:none;outline:none;';
 
   function closureScreen() {
     showModal(
@@ -112,6 +112,8 @@
         err.style.display = 'block';
       });
     });
+    input.addEventListener('focus', function () { input.style.borderColor = '#8deb00'; input.style.boxShadow = 'inset 0 0 0 1px #8deb00'; });
+    input.addEventListener('blur', function () { input.style.borderColor = 'rgba(255,255,255,.25)'; input.style.boxShadow = 'none'; });
     setTimeout(function () { try { input.focus(); } catch (e) {} }, 50);
   }
 

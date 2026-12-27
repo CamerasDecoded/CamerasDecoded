@@ -354,7 +354,7 @@
     if (document.querySelector('script[src*="age-gate.js"]')) return;
     if (window.CDAge) return;
     const script = document.createElement('script');
-    script.src = '/scripts/age-gate.js?v=20261227a';
+    script.src = '/scripts/age-gate.js?v=20261227b';
     document.body.appendChild(script);
   }
 
