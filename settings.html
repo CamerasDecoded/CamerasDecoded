@@ -778,6 +778,29 @@ var userDocRef = null;
 var acctUser = null;
 var acctDocData = {};
 var acctWired = false;
+var aboutDirty = false;
+
+/* About You answers live in two shapes: profile.html/onboarding write
+   profile.*, this page dual-writes top-level + profile.*. Read both,
+   top-level first, or saved answers load blank here and the next Save
+   overwrites them with empties. */
+function aboutValue(d, key) {
+  if (d && d[key] !== undefined && d[key] !== null && d[key] !== '') return d[key];
+  return (d && d.profile) ? d.profile[key] : undefined;
+}
+function confLabel(v) { return v <= 3 ? 'New Signal' : v <= 7 ? 'Locking On' : 'Locked'; }
+function refreshAboutHint() {
+  var hint = document.getElementById('aboutHint');
+  if (!hint) return;
+  var missing = ABOUT_SELECTS.filter(function(pair) {
+    var sel = document.getElementById(pair[0]);
+    return !sel || !sel.value;
+  }).length;
+  var pain = document.querySelectorAll('#painRow .chip.selected').length;
+  hint.textContent = (!missing && pain)
+    ? 'About You complete — saved answers stay on your account.'
+    : 'Answer the questions above, then tap Save.';
+}
 
 /* Username policy — kept identical to login.html (signup): lowercase,
    3–24 chars, letters/numbers/._-, no leading/trailing/consecutive
@@ -857,27 +880,45 @@ async function loadSettings(user) {
     // Instructor photo card (Phase A1): only for instructors, and only
     // once — loadSettings runs per auth change.
     setupInstructorAvatar(user, d);
-    // Gear
-    if (d.cameraBrand) {
+    // Gear (same dual shape as About You: top-level or profile.*)
+    var savedBrand = aboutValue(d, 'cameraBrand');
+    if (savedBrand) {
       document.querySelectorAll('#brandGrid .brand-card').forEach(function(b) {
-        if (b.dataset.brand === d.cameraBrand) { b.classList.add('selected'); b.setAttribute('aria-checked','true'); }
+        if (b.dataset.brand === savedBrand) { b.classList.add('selected'); b.setAttribute('aria-checked','true'); }
       });
     }
-    (d.lenses || []).forEach(function(l) {
+    (aboutValue(d, 'lenses') || []).forEach(function(l) {
       var c = document.querySelector('#lensRow .chip[data-lens="' + l + '"]');
       if (c) c.classList.add('selected');
     });
-    (d.interests || []).forEach(function(i) {
+    (aboutValue(d, 'interests') || []).forEach(function(i) {
       var c = document.querySelector('#interestRow .chip[data-interest="' + i + '"]');
       if (c) c.classList.add('selected');
     });
     setupProfileAbout(user, d);
     setupProfilePriority(user, d);
-    // About selects
-    ABOUT_SELECTS.forEach(function(pair) {
-      var sel = document.getElementById(pair[0]);
-      if (sel) sel.value = d[pair[1]] || '';
-    });
+    // About You: restore every field, not just the selects — the
+    // slider and pain chips loading blank is what read as "not saving".
+    // Never clobber edits made while the doc was loading.
+    if (!aboutDirty) {
+      ABOUT_SELECTS.forEach(function(pair) {
+        var sel = document.getElementById(pair[0]);
+        if (sel) sel.value = aboutValue(d, pair[1]) || '';
+      });
+      var conf = parseInt(aboutValue(d, 'confidence'), 10);
+      var slider = document.getElementById('confidenceSlider');
+      if (slider && conf >= 1 && conf <= 10) {
+        slider.value = conf;
+        document.getElementById('confStatus').textContent = confLabel(conf);
+      }
+      (aboutValue(d, 'painPoints') || []).forEach(function(pain) {
+        var chip = document.querySelector('#painRow .chip[data-pain="' + pain + '"]');
+        if (chip) chip.classList.add('selected');
+      });
+      document.getElementById('painCount').textContent =
+        document.querySelectorAll('#painRow .chip.selected').length;
+      refreshAboutHint();
+    }
     // Referral: heal/register the code, then show the working link.
     if (window.CDSocial && window.CDSocial.ensureReferralCode) {
       window.CDSocial.ensureReferralCode().then(function(code) {
@@ -1250,6 +1291,12 @@ function setupProfileAbout(user, d) {
 }
 
 function setupProfileSelectors() {
+  if (window.__cdSettingsSelectorsBound) return;
+  window.__cdSettingsSelectorsBound = true;
+  ABOUT_SELECTS.forEach(function(pair) {
+    var sel = document.getElementById(pair[0]);
+    if (sel) sel.addEventListener('change', function() { aboutDirty = true; refreshAboutHint(); });
+  });
   var brandGrid = document.getElementById('brandGrid');
   if (brandGrid) brandGrid.addEventListener('click', function(e) {
     var card = e.target.closest('.brand-card');
@@ -1271,14 +1318,16 @@ function setupProfileSelectors() {
       }
       chip.classList.toggle('selected');
       if (id === 'painRow') {
+        aboutDirty = true;
         document.getElementById('painCount').textContent = row.querySelectorAll('.chip.selected').length;
+        refreshAboutHint();
       }
     });
   });
   var slider = document.getElementById('confidenceSlider');
   if (slider) slider.addEventListener('input', function() {
-    var v = parseInt(slider.value, 10);
-    document.getElementById('confStatus').textContent = v <= 3 ? 'New Signal' : v <= 7 ? 'Locking On' : 'Locked';
+    aboutDirty = true;
+    document.getElementById('confStatus').textContent = confLabel(parseInt(slider.value, 10));
   });
   document.getElementById('saveGearBtn').addEventListener('click', saveGear);
   document.getElementById('saveAboutBtn').addEventListener('click', saveAbout);
@@ -1301,6 +1350,9 @@ async function saveGear() {
 }
 
 async function saveAbout() {
+  var btn = document.getElementById('saveAboutBtn');
+  if (!userDocRef) { cdToast('Sign in to save your About You answers.', 'error'); return; }
+  if (btn && btn.disabled) return;
   var data = {};
   ABOUT_SELECTS.forEach(function(pair) {
     var sel = document.getElementById(pair[0]);
@@ -1312,10 +1364,14 @@ async function saveAbout() {
   ABOUT_SELECTS.forEach(function(pair) { data['profile.' + pair[1]] = data[pair[1]]; });
   data['profile.confidence'] = data.confidence;
   data['profile.painPoints'] = data.painPoints;
+  if (btn) btn.disabled = true;
   try {
     await userDocRef.update(data);
-    cdToast('Saved');
-  } catch(e) { cdToast('Your About choices could not be saved. Check your connection and tap Save again \u2014 your picks are still selected.', 'error'); }
+    aboutDirty = false;
+    refreshAboutHint();
+    cdToast('About You saved');
+  } catch(e) { cdToast('Your About You answers could not be saved — nothing was changed. Check your connection and tap Save again; your picks are still selected.', 'error'); }
+  finally { if (btn) btn.disabled = false; }
 }
 
 function setupCopyReferral() {
