@@ -321,7 +321,7 @@ function renderSeg(){
   }
 }
 function modelRow(m){
-  return '<button class="row'+(m[0]===model?' sel':'')+'" data-model="'+m[0]+'" data-img="'+m[1]+'">'
+  return '<button class="row'+(m[0]===model?' sel':'')+'" data-model="'+m[0]+'" data-brand="'+(m[4]||'')+'" data-img="'+m[1]+'">'
     +'<img class="thumb" src="'+m[1]+'" alt="">'
     +'<span class="grow"><b>'+m[0]+'</b><small>'+m[2]+'</small></span>'
     +'<span class="state"><b>'+TILES.length+' LESSONS</b><br><span class="free">SETUP FREE</span></span>'
@@ -344,7 +344,7 @@ function renderTree(){
       +'</button>';
     if(open){
       if(d.ffNote) h+='<p class="badge-copy" style="padding:10px 14px 2px">'+d.ffNote+'</p>';
-      h+='<div class="models">'+matches.map(modelRow).join('')+'</div>';
+      h+='<div class="models">'+matches.map(function(m){return modelRow(m.concat([k]));}).join('')+'</div>';
     }
   });
   el('tree').innerHTML=any?h:'<p class="nohit">No body matches that search. Check the badge on the front of the camera and try the model name.</p>';
@@ -358,10 +358,26 @@ function renderTree(){
   Array.prototype.forEach.call(el('tree').querySelectorAll('[data-model]'),function(b){
     b.addEventListener('click',function(){
       model=b.getAttribute('data-model');modelImg=b.getAttribute('data-img');
-      renderTree();renderInside();
+      brand=b.getAttribute('data-brand')||brand;saveCamera(brand,model);
+      renderSeg();renderTree();renderInside();
       el('insideTitle').scrollIntoView({behavior:'smooth',block:'start'});
     });
   });
+}
+/* Selecting a body saves it as the primary camera in the shared
+   cd_cameras list Ask CD, Learn, dashboard, and Snapshot read
+   (cd_camera mirrors the primary). Existing saved cameras stay in
+   the list; the explicit pick becomes primary. */
+function saveCamera(k,name){
+  try{
+    var brandName=DATA[k].name,label=(brandName+' '+name).trim(),list=[];
+    var raw=localStorage.getItem('cd_cameras');
+    if(raw){var p=JSON.parse(raw);if(p&&Array.isArray(p.list))list=p.list;}
+    if(!list.some(function(c){return ((c.brand||'')+' '+(c.model||'')).trim()===label;}))
+      list.push({brand:brandName,model:name});
+    localStorage.setItem('cd_cameras',JSON.stringify({list:list,primary:label}));
+    localStorage.setItem('cd_camera',label);
+  }catch(e){}
 }
 function openBrand(k){brand=k;renderSeg();renderTree();}
 function lessonRow(t,i,link){
