@@ -18,6 +18,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
   <script src="/scripts/name-policy.js?v=20261226a"></script>
+  <script src="/scripts/age-gate.js?v=20261227a"></script>
 
   <style>
     :root {
@@ -572,6 +573,12 @@
       </select>
     </div>
     <div class="form-group">
+      <label for="dateOfBirth">Date of birth</label>
+      <input type="date" id="dateOfBirth" autocomplete="bday" style="color-scheme:dark;" />
+      <div class="error-hint" id="dobError">Enter your date of birth.</div>
+      <div class="field-hint">Instructor accounts are 18+. Your birthdate stays private — never on your public profile.</div>
+    </div>
+    <div class="form-group">
       <label for="password">Password <span style="color:#666;font-weight:400;">(min 6 chars)</span></label>
       <div class="password-wrapper">
         <input type="password" id="password" placeholder="••••••••" autocomplete="new-password" />
@@ -725,11 +732,36 @@
       }
     }
 
+
+    // Instructor signup is an adult door: 18+ birthdate required before
+    // any account is created, on email and social paths alike.
+    function requireAdultDob() {
+      var input = document.getElementById('dateOfBirth');
+      var err = document.getElementById('dobError');
+      var c = window.CDAge ? CDAge.checkDob(input ? input.value : '') : { ok: false, error: 'Enter your date of birth.' };
+      if (c.ok && c.band === '18+') { if (err) err.style.display = 'none'; return c; }
+      if (err) {
+        err.textContent = c.ok || c.band ? 'Instructor accounts are for ages 18 and up.' : c.error;
+        err.style.display = 'block';
+      }
+      if (input) { try { input.scrollIntoView({ behavior: 'smooth', block: 'center' }); input.focus(); } catch (e) {} }
+      return null;
+    }
+    function dobFields() {
+      var input = document.getElementById('dateOfBirth');
+      return {
+        dateOfBirth: input ? input.value : null,
+        ageBand: '18+',
+        dobCapturedAt: firebase.firestore.FieldValue.serverTimestamp()
+      };
+    }
     window.signUpWithGoogle = function() {
+      if (!requireAdultDob()) return;
       const provider = new firebase.auth.GoogleAuthProvider();
       auth.signInWithPopup(provider).then(result => handleSocialUser(result.user)).catch(err => cdToast(err.message, 'error'));
     };
     window.signUpWithFacebook = function() {
+      if (!requireAdultDob()) return;
       const provider = new firebase.auth.FacebookAuthProvider();
       provider.addScope('email');
       provider.addScope('public_profile');
@@ -773,7 +805,8 @@
         updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
         tourCompleted: false
       };
-      if (storedReferral) userData.referredBy = storedReferral;
+      Object.assign(userData, dobFields());
+                  if (storedReferral) userData.referredBy = storedReferral;
       const userRef = db.collection('users').doc(user.uid);
       userRef.get()
         .then(snap => {
@@ -809,6 +842,7 @@
     }
 
     window.createAccount = function() {
+      if (!requireAdultDob()) return;
       const btn = document.getElementById('createBtn');
       const spinner = document.getElementById('signupSpinner');
       const errorEl = document.getElementById('signupError');
@@ -862,7 +896,8 @@
             updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
             tourCompleted: false
           };
-          if (storedReferral) userData.referredBy = storedReferral;
+          Object.assign(userData, dobFields());
+                  if (storedReferral) userData.referredBy = storedReferral;
           return db.collection('users').doc(user.uid).set(userData, { merge: true }).then(() => user);
         })
         .then(user => db.collection('referralCodes').doc(referralCode).set({ uid: user.uid, createdAt: firebase.firestore.FieldValue.serverTimestamp() }).catch(() => {}))

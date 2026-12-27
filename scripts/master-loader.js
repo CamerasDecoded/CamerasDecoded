@@ -347,6 +347,17 @@
   // Presence: presence.js heartbeats lastSeenAt while signed in and
   // powers the always-visible "Online now" dot (no hide/opt-out,
   // owner 2026-12-23). Loader-owned so it runs on every page.
+  // Age gate: 13+ with minor limits. Resolves the signed-in user's
+  // age band from their private birthdate, prompts existing users
+  // once, guards adult doors for minors, guardian-confirms checkout.
+  function loadAgeGate() {
+    if (document.querySelector('script[src*="age-gate.js"]')) return;
+    if (window.CDAge) return;
+    const script = document.createElement('script');
+    script.src = '/scripts/age-gate.js?v=20261227a';
+    document.body.appendChild(script);
+  }
+
   function loadPresence() {
     if (document.querySelector('script[src*="presence.js"]')) return;
     if (window.CDPresence) return;
@@ -482,6 +493,7 @@
     loadCfAnalytics();
     injectFloatingHeader();
     loadUserState();
+    loadAgeGate();
     loadPresence();
     loadPartnerSeats();
     loadInstructorLinks();
