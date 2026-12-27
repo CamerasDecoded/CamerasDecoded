@@ -2,6 +2,10 @@
 <title>Learn — Cameras Decoded</title><meta name="description" content="One search across Cameras Decoded Field Manuals, Protocols, Camera Select, Snapshots, Ask CD, and articles.">
 <meta property="og:title" content="Learn — Cameras Decoded"><meta property="og:description" content="Start with the problem. The answer, lesson, exact-camera setup, example, and practice step come back together.">
 <meta property="og:image" content="https://camerasdecoded.com/blog-images/bad-light-street.jpg"><link rel="canonical" href="https://camerasdecoded.com/learn.html">
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
+<script src="/scripts/firebase-init.js?v=20261007b"></script>
 <script src="/scripts/desktop-sidebar.js?v=20261225a"></script><style>
 :root{
   --green:#8deb00; --dark:#08080a; --card:rgba(12,12,14,.92);
@@ -252,11 +256,16 @@ footer{padding:34px 0 120px;color:var(--muted);font-size:12.5px;line-height:1.6}
 <footer>One shared index powers Learn and Ask CD. Verified, checked, and tagged records stay labeled as what they are.</footer></div>
 <script src="/scripts/ask-cd-search.js?v=20261225a"></script><script src="/scripts/sfx.js?v=20261226a"></script>
 <script>
-var ITEMS=[],BYID={},AUTH=null,INDEX_DONE=false,resultsEl=document.getElementById('results'),titleEl=document.getElementById('resultsTitle'),noteEl=document.getElementById('resultsNote'),countEl=document.getElementById('resultCount'),qEl=document.getElementById('q');
+var ITEMS=[],BYID={},AUTH=null,INDEX_DONE=false,COMPLETED=null,PROGRESS_UID=null,resultsEl=document.getElementById('results'),titleEl=document.getElementById('resultsTitle'),noteEl=document.getElementById('resultsNote'),countEl=document.getElementById('resultCount'),qEl=document.getElementById('q');
 function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;')}
 function camName(i){return ((i.brand||'')+' '+(i.model||'')).trim()}
 if(window.USER&&window.USER.isLoggedIn)AUTH=true;
-window.addEventListener('userStateReady',function(e){AUTH=!!(e.detail&&e.detail.isLoggedIn);if(INDEX_DONE)continueRows();});
+window.addEventListener('userStateReady',function(e){AUTH=!!(e.detail&&e.detail.isLoggedIn);if(INDEX_DONE)continueRows();loadProgress();});
+function loadProgress(){var uid=AUTH===true&&window.USER?window.USER.uid:null;if(!uid||PROGRESS_UID===uid)return;PROGRESS_UID=uid;
+ try{var db=window.db||(typeof firebase!=='undefined'&&firebase.firestore?firebase.firestore():null);if(!db)return;
+ db.collection('guideProgress').doc(uid).get().then(function(snap){var d=(snap&&snap.exists)?(snap.data()||{}):{};COMPLETED=Array.isArray(d.completedLessons)?d.completedLessons:[];if(INDEX_DONE)continueRows();}).catch(function(){});}catch(e){}}
+function camKey(s){return String(s||'').toLowerCase().replace(/[^a-z0-9]/g,'').replace('canonr6markii','canoneosr6ii').replace('sonyalpha','sony')}
+function camLessonFor(cam){if(!cam)return null;var k=camKey(cam);return ITEMS.find(function(i){return i.type==='lesson'&&/autofocus/i.test(i.title)&&camKey(camName(i))===k})||null}
 function savedCamera(){if(AUTH!==true)return '';try{var raw=localStorage.getItem('cd_cameras');if(raw){var p=JSON.parse(raw);if(p&&p.primary)return p.primary;if(p&&p.list&&p.list[0])return ((p.list[0].brand||'')+' '+(p.list[0].model||'')).trim();}return localStorage.getItem('cd_camera')||''}catch(e){return ''}}
 function mark(i){return {'Ask CD':'ASK','Field Manual':'FM','Protocol':'PRO','Camera Select':'CAM','Snapshot':'SNAP','Article':'READ','Practice':'REP'}[i.displayType]||'CD'}
 function render(list,label){titleEl.textContent=label;countEl.textContent=list.length?list.length+' result'+(list.length>1?'s':''):'';
@@ -265,7 +274,7 @@ function render(list,label){titleEl.textContent=label;countEl.textContent=list.l
   return '<a class="row" href="'+esc(it.url)+'"><div class="stepnum">'+(i+1)+'</div>'+(img?'<img class="thumb" src="/'+esc(img).replace(/^\//,'')+'" alt="" loading="lazy" onerror="this.outerHTML=\'<div class=&quot;thumb noimg&quot;>'+mark(it)+'</div>\'">':'<div class="thumb noimg">'+mark(it)+'</div>')+'<div class="body"><div class="kind">'+esc(it.displayType)+' · '+esc((it.topics||[])[0]||'')+'</div><h3>'+esc(it.title)+'</h3><p>'+esc(it.shortAnswer)+'</p></div><div class="meta"><span class="'+(it.access==='pro'||it.access==='paid'?'pro':'free')+'">'+esc(String(it.access||'free').toUpperCase())+'</span><br>'+esc(String(it.level||'').toUpperCase())+(camName(it)?'<br>'+esc(camName(it)).toUpperCase():'')+'</div><div class="go"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M9 5l7 7-7 7"/></svg></div></a>'}).join('');}
 function filters(){return {topic:fTopic.value,type:fType.value,level:fLevel.value,camera:fCamera.value,access:fAccess.value}}
 function pass(it,f){if(f.topic&&(it.topics||[]).indexOf(f.topic)<0)return false;if(f.type&&it.displayType!==f.type)return false;if(f.level&&it.level!==f.level)return false;if(f.access&&it.access!==f.access)return false;if(f.camera&&camName(it)&&camName(it)!==f.camera)return false;return it.type!=='signal-source';}
-function blurryPath(){var cam=savedCamera();var lesson=ITEMS.find(function(i){return i.type==='lesson'&&/autofocus/i.test(i.title)&&camName(i)===cam})||BYID['cs-sony-a7iv-autofocus'];
+function blurryPath(){var cam=savedCamera();var lesson=camLessonFor(cam)||BYID['cs-sony-a7iv-autofocus'];
  var snap=ITEMS.find(function(i){return i.type==='snapshot'&&camName(i)===camName(lesson||{})&&/Portrait · Indoor Artificial/.test(i.title)})||ITEMS.find(function(i){return i.id==='snapshot-sony-a7iv-portrait-indoor-artificial'});
  var ask={displayType:'Ask CD',topics:['Focus'],title:'Why does my camera focus on the background instead of my subject?',shortAnswer:'Autofocus grabs the closest, highest-contrast edge inside the area you let it search. One focus point, placed by you, gives it no choice but yours.',url:'/ask.html?q='+encodeURIComponent('Why does my camera focus on the background instead of my subject?'),access:'free',level:'beginner',img:''};
  return [ask,BYID['fm01-ch03-focus'],BYID['protocol-006'],BYID['protocol-005'],lesson,snap,BYID['blog-focus-is-one-distance'],BYID['practice-challenge']].filter(Boolean);}
@@ -277,12 +286,18 @@ function apply(label){var q=qEl.value.trim(),f=filters(),active=q||f.topic||f.ty
  render(hits,label||(q?'Path for “'+q+'”':'Filtered across the library'));}
 function fillSelect(id,vals){var el=document.getElementById(id);vals.forEach(function(v){var o=document.createElement('option');o.value=v;o.textContent=v;el.appendChild(o)})}
 function continueRows(){var chapter='';if(AUTH===true){try{chapter=localStorage.getItem('fm_chapter')||''}catch(e){}}
- var lesson=ITEMS.find(function(i){return i.id==='fm01-'+chapter})||BYID['fm01-ch03-focus'];
- var cam=savedCamera();var camLesson=cam?ITEMS.find(function(i){return i.type==='lesson'&&camName(i)===cam&&/autofocus/i.test(i.title)}):null;
+ var fm=ITEMS.filter(function(i){return i.id.indexOf('fm01-')===0});
+ var decoded=AUTH===true&&Array.isArray(COMPLETED)&&fm.length>0&&fm.every(function(i){return COMPLETED.indexOf(i.id.slice(5))>=0});
+ var lesson=null;
+ if(AUTH===true&&Array.isArray(COMPLETED)&&fm.length){lesson=fm.find(function(i){return COMPLETED.indexOf(i.id.slice(5))<0})||null;}
+ else lesson=ITEMS.find(function(i){return i.id==='fm01-'+chapter})||BYID['fm01-ch03-focus'];
+ var cam=savedCamera();var camLesson=camLessonFor(cam);
  var firstName=AUTH===true&&window.USER&&window.USER.name?String(window.USER.name).trim().split(/\s+/)[0]:'';
  document.getElementById('continueTitle').textContent=AUTH===false?'Start here':'Continue learning';
  document.getElementById('continueState').textContent=AUTH===false?'Free to start':(firstName?'Your place · '+firstName:'Your place');
- var rows=[];if(lesson)rows.push({href:lesson.url,img:'/images/fm-chapters/fm-ch1.jpg?v=20261225a',kind:'Field Manual № 01',title:lesson.title.replace(' — Field Manual No. 01',''),body:chapter?'Pick up where you left off.':'Start with focus, placed on purpose.',meta:lesson.access.toUpperCase()});
+ var rows=[];
+ if(decoded)rows.push({href:'/field-manual.html',img:'/images/fm-chapters/fm-ch1.jpg?v=20261225a',kind:'Field Manual № 01',title:'Manual № 01 decoded',body:'Every lesson done. Review a chapter, or take the final exam.',meta:'DONE'});
+ else if(lesson)rows.push({href:lesson.url,img:'/images/fm-chapters/fm-ch1.jpg?v=20261225a',kind:'Field Manual № 01',title:lesson.title.replace(' — Field Manual No. 01',''),body:(Array.isArray(COMPLETED)&&COMPLETED.length)||chapter?'Pick up where you left off.':'Start with focus, placed on purpose.',meta:lesson.access.toUpperCase()});
  if(camLesson)rows.push({href:camLesson.url,img:camLesson.img,kind:'Camera Select · Your camera',title:camLesson.title,body:camLesson.shortAnswer,meta:'FREE'});
  else rows.push({href:'/camera-select.html',img:'/blog-images/best-camera-nobody-noticed.jpg?v=20261225a',kind:'Camera Select · Your exact body',title:'Set up your exact camera',body:'Pick your model. First Setup, Autofocus, and Common Fixes are free.',meta:'FREE'});
  if(AUTH===false)rows.push({href:'/login.html',img:'',kind:'Save your place',title:'Sign in to save your place',body:'Your chapter, your camera, and your progress follow your account — not just this device.',meta:'FREE'});
