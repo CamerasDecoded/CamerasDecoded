@@ -84,6 +84,7 @@ window.CDPro = (function () {
         : new Date()
     };
     await ref.set(payload, { merge: true });
+    try { if (window.CDUTM) CDUTM.pro(plan); } catch (e) {}
     return payload;
   }
 
@@ -114,7 +115,7 @@ window.CDPro = (function () {
     if (window.CDPro) return Promise.resolve(window.CDPro);
     return new Promise(function (resolve) {
       var s = document.createElement('script');
-      s.src = '/scripts/pro-checkout.js?v=20260918b';
+      s.src = '/scripts/pro-checkout.js?v=20261228a';
       s.onload = function () { resolve(window.CDPro || null); };
       s.onerror = function () { resolve(window.CDPro || null); };
       document.head.appendChild(s);

@@ -368,6 +368,15 @@
     document.body.appendChild(script);
   }
 
+  // UTM tracking: first-touch capture + account stamp + funnel counters.
+  function loadUtm() {
+    if (document.querySelector('script[src*="utm-capture.js"]')) return;
+    if (window.CDUTM) return;
+    const script = document.createElement('script');
+    script.src = '/scripts/utm-capture.js?v=20261228a';
+    document.body.appendChild(script);
+  }
+
   function loadPresence() {
     if (document.querySelector('script[src*="presence.js"]')) return;
     if (window.CDPresence) return;
@@ -505,6 +514,7 @@
     loadUserState();
     loadAgeGate();
     loadGuestPass();
+    loadUtm();
     loadPresence();
     loadPartnerSeats();
     loadInstructorLinks();
