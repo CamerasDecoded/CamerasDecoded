@@ -19,7 +19,7 @@
   <script>try{localStorage.setItem('cd_app_context','admin');}catch(e){}</script>
 
   <!-- ===== MASTER LOADER (injects header HTML + bottom nav container, loads shared CSS & bottom-nav.js) ===== -->
-  <script src="/scripts/master-loader.js?v=20261227b"></script>
+  <script src="/scripts/master-loader.js?v=20261227c"></script>
 
   <!-- ===== FIREBASE SDKs ===== -->
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
@@ -754,6 +754,22 @@
       </div>
     </div>
 
+    <!-- GUEST PASS (owner-flipped claim window) -->
+    <div class="notif-panel" id="guestPassPanel">
+      <div class="panel-header">
+        <h3>Guest Pass</h3>
+        <span style="font-size:12px; color:var(--text-muted);">Enter the Arena, Pro opens 72 hours</span>
+      </div>
+      <div class="current-announcement">
+        <strong>Status:</strong> <span id="guestPassStatus">Loading…</span>
+      </div>
+      <div class="panel-actions">
+        <button class="btn-publish" id="guestPassOn">Open 7-day claim window</button>
+        <button class="btn-clear" id="guestPassOff">Close window</button>
+      </div>
+      <div style="font-size:12px; color:var(--text-muted); margin-top:8px;">Off by default. Opening stamps the window start now; first qualifying Arena entry starts that operator's 72-hour pass. Closing stops new claims; passes already running finish their 72 hours.</div>
+    </div>
+
     <!-- NOTIFICATION BROADCASTS (engine campaign feed) -->
     <div class="notif-panel" id="broadcastPanel">
       <div class="panel-header">
@@ -1323,6 +1339,45 @@
         cdToast('Announcement cleared');
       } catch (err) { cdToast('Failed to clear: ' + err.message, 'error'); }
     });
+
+
+    // ================================================================
+    // GUEST PASS (owner switch -> config/guestPass)
+    // ================================================================
+    (function guestPassAdmin() {
+      var statusEl = document.getElementById('guestPassStatus');
+      function fmt(ms) {
+        try { return new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(ms)) + ' CST'; }
+        catch (e) { return ''; }
+      }
+      db.collection('config').doc('guestPass').onSnapshot(function (doc) {
+        if (!statusEl) return;
+        var d = doc.exists ? doc.data() : null;
+        if (!d || !d.enabled) { statusEl.textContent = 'Off — no claim window open.'; return; }
+        var start = d.startsAt && d.startsAt.toMillis ? d.startsAt.toMillis() : 0;
+        var end = start + (d.claimDays || 7) * 864e5;
+        statusEl.textContent = Date.now() < end
+          ? 'Window OPEN — claims close ' + fmt(end) + '. Pass: ' + (d.passHours || 72) + ' hours from first entry.'
+          : 'Window ended ' + fmt(end) + ' — open a new one to run it again.';
+      }, function () { if (statusEl) statusEl.textContent = 'Could not read Guest Pass config.'; });
+      document.getElementById('guestPassOn').addEventListener('click', async function () {
+        try {
+          await db.collection('config').doc('guestPass').set({
+            enabled: true,
+            startsAt: firebase.firestore.FieldValue.serverTimestamp(),
+            claimDays: 7, passHours: 72,
+            updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+          });
+          cdToast('Guest Pass window open — 7 days to claim');
+        } catch (err) { cdToast('Failed to open: ' + err.message, 'error'); }
+      });
+      document.getElementById('guestPassOff').addEventListener('click', async function () {
+        try {
+          await db.collection('config').doc('guestPass').set({ enabled: false, updatedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
+          cdToast('Guest Pass window closed');
+        } catch (err) { cdToast('Failed to close: ' + err.message, 'error'); }
+      });
+    })();
 
     // ================================================================
     // BROADCASTS (notification engine campaign feed)

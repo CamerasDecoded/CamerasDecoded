@@ -358,6 +358,16 @@
     document.body.appendChild(script);
   }
 
+  // Guest Pass: owner-flipped claim window; entry-derived 72h Pro.
+  // Off by default (no config doc = invisible). Loader-owned.
+  function loadGuestPass() {
+    if (document.querySelector('script[src*="guest-pass.js"]')) return;
+    if (window.CDGuestPass) return;
+    const script = document.createElement('script');
+    script.src = '/scripts/guest-pass.js?v=20261227a';
+    document.body.appendChild(script);
+  }
+
   function loadPresence() {
     if (document.querySelector('script[src*="presence.js"]')) return;
     if (window.CDPresence) return;
@@ -494,6 +504,7 @@
     injectFloatingHeader();
     loadUserState();
     loadAgeGate();
+    loadGuestPass();
     loadPresence();
     loadPartnerSeats();
     loadInstructorLinks();
