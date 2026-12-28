@@ -1311,6 +1311,7 @@ span.fm-cover-btn.is-off{opacity:.55;pointer-events:none}
   function db(){ return (typeof window.db !== "undefined") ? window.db : null; }
 
   function showView(id){
+    if(typeof fmStopPlayerAudio === "function") fmStopPlayerAudio();
     ["fm-loading","fm-nodata","fm-locked","fm-chapter","fm-lesson","fm-shelf"].forEach(function(v){
       $(v).hidden = (v !== id);
     });
@@ -1494,15 +1495,54 @@ span.fm-cover-btn.is-off{opacity:.55;pointer-events:none}
      live from the lesson's own quiz; passing hands the first-try score to
      finishLesson, so XP, the perfect bonus and the chapter bonus all flow
      through the one existing ledger. Reading view stays one tap away. */
-  var deckState = null, deckAudio = null, deckTypeTimer = null;
+  var deckState = null, deckTypeTimer = null;
 
-  function deckStopAudio(){
-    if(deckTypeTimer){ clearInterval(deckTypeTimer); deckTypeTimer = null; }
-    if(deckAudio){ try{ deckAudio.pause(); }catch(e){} deckAudio = null; }
+  /* One voice at a time, everywhere in the player. Deck narration and the
+     Listen door share this single tracked instance: starting a line stops
+     and unloads the previous one first, and a generation token makes a
+     late-resolving play() from a superseded line pause itself instead of
+     talking over the new line. Reaction clips are tracked the same way
+     and yield to her voice. */
+  var fmVoiceAudio = null, fmVoiceSeq = 0, fmReactAudio = null;
+  function fmKillAudio(a){
+    if(!a) return;
+    try{ a.pause(); }catch(e){}
+    try{ a.currentTime = 0; }catch(e){}
+    try{ a.removeAttribute("src"); a.load(); }catch(e){}
+  }
+  function fmStopVoice(){
+    fmVoiceSeq++;
+    fmKillAudio(fmVoiceAudio); fmVoiceAudio = null;
     var av = $("fmd-avatar"); if(av) av.classList.remove("speaking");
   }
+  function fmStopReact(){ fmKillAudio(fmReactAudio); fmReactAudio = null; }
+  function fmStopPlayerAudio(){
+    if(deckTypeTimer){ clearInterval(deckTypeTimer); deckTypeTimer = null; }
+    fmStopVoice(); fmStopReact();
+  }
+  function fmPlayVoice(src){
+    fmStopVoice(); fmStopReact(); /* not the typewriter: deckSpeak just started it */
+    var seq = ++fmVoiceSeq;
+    var a = new Audio(src);
+    fmVoiceAudio = a;
+    a.addEventListener("ended", function(){
+      if(seq !== fmVoiceSeq) return;
+      fmVoiceAudio = null;
+      var av = $("fmd-avatar"); if(av) av.classList.remove("speaking");
+    });
+    var av2 = $("fmd-avatar"); if(av2) av2.classList.add("speaking");
+    try{
+      var pr = a.play();
+      if(pr && pr.catch) pr.catch(function(){});
+      if(pr && pr.then) pr.then(function(){ if(seq !== fmVoiceSeq) fmKillAudio(a); });
+    }catch(e){}
+    return a;
+  }
+  window.addEventListener("pagehide", fmStopPlayerAudio);
+
+  function deckStopAudio(){ fmStopPlayerAudio(); }
   function deckSpeak(text, key){
-    deckStopAudio();
+    fmStopPlayerAudio();
     var el = $("fmd-speech"); if(!el) return;
     el.textContent = "";
     var n = 0;
@@ -1510,16 +1550,16 @@ span.fm-cover-btn.is-off{opacity:.55;pointer-events:none}
       el.textContent = text.slice(0, ++n);
       if(n >= text.length){ clearInterval(deckTypeTimer); deckTypeTimer = null; }
     }, 13);
-    if(key){
-      deckAudio = new Audio("/media/field-manual/audio/" + key + ".mp3");
-      deckAudio.addEventListener("ended", function(){ var av = $("fmd-avatar"); if(av) av.classList.remove("speaking"); });
-      var p = deckAudio.play();
-      if(p && p.catch) p.catch(function(){});
-      var av2 = $("fmd-avatar"); if(av2) av2.classList.add("speaking");
-    }
+    if(key) fmPlayVoice("/media/field-manual/audio/" + key + ".mp3");
   }
   function deckReact(kind){
-    try{ new Audio("/media/camera-select/audio/shared/" + kind + ".mp3").play().catch(function(){}); }catch(e){}
+    if(fmVoiceAudio && !fmVoiceAudio.paused && !fmVoiceAudio.ended) return; /* her voice wins */
+    fmStopReact();
+    try{
+      fmReactAudio = new Audio("/media/camera-select/audio/shared/" + kind + ".mp3");
+      var pr = fmReactAudio.play();
+      if(pr && pr.catch) pr.catch(function(){});
+    }catch(e){ fmReactAudio = null; }
   }
   function deckGuideHtml(){
     return '<div class="fmd-guide"><div class="fmd-avatar" id="fmd-avatar"><img src="/cynetis-avatar.png" alt="Cynetis-7"></div>'
@@ -2642,7 +2682,7 @@ span.fm-cover-btn.is-off{opacity:.55;pointer-events:none}
     if(!btn) return;
     btn.addEventListener("click", function(){
       var src = lesson && (lesson.audioUrl || lesson.voiceUrl);
-      if(src){ try{ new Audio(src).play().catch(function(){}); }catch(e){} }
+      if(src){ fmPlayVoice(src); }
       else toast("Her voice line for this lesson is being recorded.");
     });
   }
@@ -2753,6 +2793,7 @@ span.fm-cover-btn.is-off{opacity:.55;pointer-events:none}
   }
 
   function renderQuestion(){
+    fmStopPlayerAudio();
     var st = quizState;
     var q = st.lesson.quiz.questions[st.qi];
     var h = '<p class="fm-kicker">' + esc(st.lesson.title) + ' · System Check · ' + (st.qi+1) + ' of ' + st.lesson.quiz.questions.length + '</p>';
@@ -2774,6 +2815,7 @@ span.fm-cover-btn.is-off{opacity:.55;pointer-events:none}
   }
 
   function answerQuiz(choiceIdx){
+    fmStopPlayerAudio();
     var st = quizState;
     if(!st || st.answered) return;
     st.answered = true;
@@ -2807,6 +2849,7 @@ span.fm-cover-btn.is-off{opacity:.55;pointer-events:none}
      Used by the quiz "Complete Lesson" button and by quiz-less lessons
      (their last content page completes them directly). */
   async function finishLesson(lesson, score){
+    fmStopPlayerAudio();
     var btn = $("fm-complete") || $("fm-next");
     if(btn) btn.disabled = true;
     lastAward = await awardLesson(lesson, score);
@@ -2841,6 +2884,7 @@ span.fm-cover-btn.is-off{opacity:.55;pointer-events:none}
   }
 
   function renderQuizResults(){
+    fmStopPlayerAudio();
     var st = quizState;
     var total = st.lesson.quiz.questions.length;
     var perfect = st.score === total;
@@ -3016,6 +3060,7 @@ span.fm-cover-btn.is-off{opacity:.55;pointer-events:none}
   /* ---------------- celebration: stings, sound, confetti ---------------- */
   var fmStingSeq = 0; /* generation counter: a stale timer from a dismissed sting must never hide a fresh replay */
   function playFmSting(tier, onDone){
+    fmStopPlayerAudio();
     var mySeq = ++fmStingSeq;
     tier = tier || { src: "/media/signal-decoded-success.mp4", kick: "SIGNAL DECODED" };
     var sting = $("fmSting");
@@ -3034,6 +3079,7 @@ span.fm-cover-btn.is-off{opacity:.55;pointer-events:none}
       if(onDone) onDone();
     };
     kick.textContent = tier.kick;
+    try{ vid.pause(); }catch(e){}
     vid.innerHTML = "";
     var srcEl = document.createElement("source");
     srcEl.src = tier.src; srcEl.type = "video/mp4";
@@ -3088,6 +3134,7 @@ span.fm-cover-btn.is-off{opacity:.55;pointer-events:none}
     vid.appendChild(srcEl);
     try{ vid.load(); }catch(e){}               /* warm the file so a 404 skips the gate */
     playBtn.onclick = function(){
+      fmStopPlayerAudio();
       fmTrack("invite_start");
       gate.hidden = true; skip.hidden = false; vid.hidden = false;
       try{
@@ -3169,6 +3216,7 @@ span.fm-cover-btn.is-off{opacity:.55;pointer-events:none}
     };
     btn.addEventListener("click", function(){
       localStorage.setItem("fm_sound", fmSoundOn() ? "off" : "on");
+      if(!fmSoundOn()) fmStopPlayerAudio();
       paint();
       if(fmSoundOn()) sfx("correct");
     });
