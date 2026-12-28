@@ -681,6 +681,8 @@
     .adm-band>*{position:relative}.adm-band h3{font-size:19px;color:#fff}.adm-band p{color:rgba(255,255,255,.7);font-size:13px;margin:6px 0 14px;max-width:520px}
     .adm-mono{font-family:'Space Mono',monospace;font-size:12px;color:rgba(255,255,255,.75);word-break:break-all}
     .adm-field{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);border-radius:12px;padding:12px 14px;width:100%;color:#fff;font:600 13px Montserrat,sans-serif}
+    select.adm-field{appearance:none;-webkit-appearance:none;background-image:linear-gradient(45deg,transparent 50%,rgba(255,255,255,.55) 50%),linear-gradient(135deg,rgba(255,255,255,.55) 50%,transparent 50%);background-position:calc(100% - 18px) 55%,calc(100% - 13px) 55%;background-size:5px 5px;background-repeat:no-repeat;padding-right:34px;box-sizing:border-box}
+    select.adm-field option,select.adm-field optgroup{background:#101014;color:#fff}
     .adm-grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
     .adm-grid2 label{font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:rgba(255,255,255,.45);display:block;margin-bottom:6px}
     .adm-btn{background:#8deb00;color:#08080a;border:0;border-radius:12px;font:800 13px Montserrat,sans-serif;padding:11px 18px;cursor:pointer}
@@ -1035,7 +1037,55 @@
         <div><label for="utmCampaign">Campaign</label><input class="adm-field" id="utmCampaign" value="one-more-day"></div>
         <div><label for="utmContent">Content (optional)</label><input class="adm-field" id="utmContent" value=""></div>
         <div><label for="utmTerm">Term (optional)</label><input class="adm-field" id="utmTerm" value=""></div>
-        <div><label for="utmLanding">Landing page</label><input class="adm-field" id="utmLanding" value="/arena-live.html"></div>
+        <div><label for="utmLanding">Landing page</label><select class="adm-field" id="utmLanding">
+          <optgroup label="Tonight">
+            <option value="/arena-live.html" selected>Arena tonight</option>
+            <option value="/">Home</option>
+            <option value="/feed.html">Signal feed</option>
+            <option value="/missions.html">Missions</option>
+            <option value="/leaderboard.html">Leaderboard</option>
+          </optgroup>
+          <optgroup label="Learn">
+            <option value="/learn.html">Learn + Practice</option>
+            <option value="/field-manual.html">Field Manual player</option>
+            <option value="/camera-select.html">Camera Select</option>
+            <option value="/snapshot-library.html">Snapshot Library</option>
+            <option value="/protocols.html">Protocols</option>
+            <option value="/ask.html">Ask CD</option>
+          </optgroup>
+          <optgroup label="Play">
+            <option value="/arcade.html">Arcade</option>
+            <option value="/duel.html">Duels</option>
+            <option value="/quiz-full.html">Quiz Arena</option>
+          </optgroup>
+          <optgroup label="Read and listen">
+            <option value="/blog-updates.html">Blog</option>
+            <option value="/podcast.html">Podcast</option>
+            <option value="/cynetis-chat.html">Cynetis-7 Chat</option>
+          </optgroup>
+          <optgroup label="Offer">
+            <option value="/camera-confidence-guide.html">Camera Confidence Guide</option>
+            <option value="/why-pro.html">Why Pro</option>
+            <option value="/pro-checkout.html">Pro checkout</option>
+            <option value="/free.html">Free page</option>
+            <option value="/founding-200.html">Founding 200</option>
+          </optgroup>
+          <optgroup label="People">
+            <option value="/hire.html">Hire an operator</option>
+            <option value="/operators.html">Operators</option>
+            <option value="/instructor.html">Teach with CD</option>
+            <option value="/partners.html">Partners</option>
+            <option value="/groups.html">Clubs</option>
+          </optgroup>
+          <optgroup label="Account">
+            <option value="/signup.html">Sign up</option>
+            <option value="/login.html">Log in</option>
+            <option value="/faq.html">FAQ</option>
+            <option value="/about.html">About</option>
+            <option value="/roadmap.html">Roadmap</option>
+          </optgroup>
+          <option value="custom">Custom path…</option>
+        </select><input class="adm-field" id="utmLandingCustom" value="" placeholder="/blog/your-post.html" aria-label="Custom landing path" style="margin-top:8px" hidden></div>
       </div>
       <div class="adm-mono" id="utmBuilt" style="margin:12px 0"></div>
       <button type="button" class="adm-btn" id="utmCopy">Copy tagged link</button>
@@ -3495,7 +3545,8 @@
   // Campaigns: link builder + copy + results.
   function clean(v) { return String(v || '').toLowerCase().replace(/[^a-z0-9._-]/g, '-').slice(0, 64); }
   function built() {
-    var landing = document.getElementById('utmLanding').value.trim() || '/';
+    var landingSel = document.getElementById('utmLanding').value;
+    var landing = (landingSel === 'custom' ? document.getElementById('utmLandingCustom').value.trim() : landingSel) || '/';
     if (landing[0] !== '/') landing = '/' + landing;
     var q = 'utm_source=' + clean(document.getElementById('utmSource').value || 'direct')
       + '&utm_medium=' + clean(document.getElementById('utmMedium').value || 'none')
@@ -3505,8 +3556,14 @@
     return 'https://camerasdecoded.com' + landing + '?' + q;
   }
   function refreshBuilt() { document.getElementById('utmBuilt').textContent = built(); }
-  ['utmSource','utmMedium','utmCampaign','utmContent','utmTerm','utmLanding'].forEach(function (id) {
+  ['utmSource','utmMedium','utmCampaign','utmContent','utmTerm','utmLanding','utmLandingCustom'].forEach(function (id) {
     document.getElementById(id).addEventListener('input', refreshBuilt);
+    document.getElementById(id).addEventListener('change', refreshBuilt);
+  });
+  document.getElementById('utmLanding').addEventListener('change', function () {
+    var custom = document.getElementById('utmLandingCustom');
+    custom.hidden = this.value !== 'custom';
+    if (!custom.hidden) custom.focus();
   });
   refreshBuilt();
   function copy(text) {
