@@ -123,6 +123,7 @@ n++; assert.strictEqual(P.slugProblem('minneapolis-shooters'), null);
 /* --- House avatar URLs + safe social names --- */
 n++; assert.ok(P.isHouseAvatarUrl('https://camerasdecoded.com/cynetis-avatar.png'));
 n++; assert.ok(P.isHouseAvatarUrl('/images/crew/marisol-luna.png'));
+n++; assert.ok(P.isHouseAvatarUrl('https://camerasdecoded.com/images/crew/house-avatar.jpg?v=20261228a'));
 n++; assert.strictEqual(P.isHouseAvatarUrl('https://res.cloudinary.com/x/image/upload/me.jpg'), false);
 n++; assert.strictEqual(P.isHouseAvatarUrl('/cynetis-avatar.png', { isAdmin: true }), false);
 n++; assert.strictEqual(P.safeDisplayName('The Signal Keeper'), '');

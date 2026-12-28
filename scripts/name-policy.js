@@ -302,9 +302,10 @@
     '700baa12bec4a85f53d6b3d03b1aa3757f8cc359f90b1e29e419ded979778202', /* crew/marisol-luna.png */
     '04f4281db781a23b8c3743c84b43ffe5378556d15676e52a39ea98e67a277e4e', /* crew/signal-keeper.png */
     'bda2081bbdaf771850569e05b7b39feec062c8cabb4535efb01a009cb0fab878', /* crew/vivian-hart.png */
-    '9d0208d689b7c69810d2e45dd64f9ed627abe29757de02b0486016610be78a87'  /* crew/zora-sol.png */
+    '9d0208d689b7c69810d2e45dd64f9ed627abe29757de02b0486016610be78a87', /* crew/zora-sol.png */
+    '3980089c711787975f93ad020359b8a614603e9a16eb9fb73abd3028ada20c3f'  /* crew/house-avatar.jpg */
   ];
-  var HOUSE_AVATAR_URL_RE = /(cynetis-7-character|cynetis-avatar|cynetis-7-the-entity|cameras-decoded-logo|cameras-decoded-transparent-logo|cameras-decoded-globe|cynetis-7-camdec-logo|images\/crew\/(cynetis-7-crew|kenji-tanaka|marisol-luna|signal-keeper|vivian-hart|zora-sol))\.(png|jpe?g|webp)/i;
+  var HOUSE_AVATAR_URL_RE = /(cynetis-7-character|cynetis-avatar|cynetis-7-the-entity|cameras-decoded-logo|cameras-decoded-transparent-logo|cameras-decoded-globe|cynetis-7-camdec-logo|images\/crew\/(cynetis-7-crew|kenji-tanaka|marisol-luna|signal-keeper|vivian-hart|zora-sol|house-avatar))\.(png|jpe?g|webp)/i;
   function isHouseAvatarUrl(url, ctx) {
     if (ctx && (ctx.isAdmin || ctx.role === 'admin')) return false;
     return HOUSE_AVATAR_URL_RE.test(String(url || ''));
