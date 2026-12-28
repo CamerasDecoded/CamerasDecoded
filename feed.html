@@ -92,8 +92,8 @@ body{display:block !important;justify-content:normal !important;align-items:norm
   margin:0 -16px;padding:20px 16px}
 @media(max-width:640px){
   /* owner 2026-12-23: posted media runs edge to edge on phones */
-  #feedList:not(.photos-grid) .feed-image,
-  #feedList:not(.photos-grid) .carousel{width:calc(100% + 32px);margin-left:-16px;margin-right:-16px;border-radius:0}
+  #feedList:not(.photos-grid) .feed-image.media-tall,
+  #feedList:not(.photos-grid) .carousel.media-tall{width:calc(100% + 32px);margin-left:-16px;margin-right:-16px;border-radius:0}
   #feedList.photos-grid{margin:0 -16px;gap:2px}
   #feedList.photos-grid .feed-card{padding:0 0 12px;border-radius:0;border-left:none;border-right:none}
   #feedList.photos-grid .feed-card-header,
@@ -142,6 +142,18 @@ body{display:block !important;justify-content:normal !important;align-items:norm
 .mentor-owner-row strong{color:var(--muted)}
 .feed-text{font-size:14px;line-height:1.5;color:var(--text);margin-bottom:10px}
 .feed-image{width:100%;border-radius:12px;margin-bottom:10px;display:block;background:var(--surface-2)}
+/* Mixed dimensions (owner 2026-12-27, mock v2): source aspect buckets the
+   row so the scroll mixes silhouettes. Ratio reserved before load. */
+#feedList:not(.photos-grid) .feed-image,#feedList:not(.photos-grid) .carousel{object-fit:cover}
+#feedList:not(.photos-grid) .media-cine{width:100%;max-width:608px;aspect-ratio:16/9;border-radius:12px}
+#feedList:not(.photos-grid) .media-photo{width:81%;max-width:420px;aspect-ratio:3/2;border-radius:12px;margin-left:auto}
+#feedList:not(.photos-grid) .media-square{width:81%;max-width:360px;aspect-ratio:1/1;border-radius:12px;margin-right:auto}
+#feedList:not(.photos-grid) .media-tall{width:min(520px,100%);aspect-ratio:4/5;border-radius:12px}
+@media(max-width:640px){#feedList:not(.photos-grid) .media-tall{aspect-ratio:402/520}}
+#feedList:not(.photos-grid) .carousel.media-cine,#feedList:not(.photos-grid) .carousel.media-photo,
+#feedList:not(.photos-grid) .carousel.media-square,#feedList:not(.photos-grid) .carousel.media-tall{margin-bottom:10px}
+#feedList:not(.photos-grid) .carousel .carousel-track,#feedList:not(.photos-grid) .carousel .carousel-slide{height:100%}
+#feedList:not(.photos-grid) .carousel-slide img{height:100%;aspect-ratio:auto;object-fit:cover}
 /* Blurred previews (2026-12-24): photo starts as its tiny blurred
    preview (new posts) or the surface tone (older posts), then the
    real frame sharpens in — no blank gaps, no pop. */
@@ -1500,16 +1512,36 @@ async function loadFeed() {
     });
 
     /* --- carousel: auto-advancing multi-image --- */
+    function mediaBucket(aspect){
+      const a = Number(aspect);
+      if(!a || !isFinite(a)) return 'media-photo';
+      if(a >= 1.6) return 'media-cine';
+      if(a >= 1.2) return 'media-photo';
+      if(a >= 0.9) return 'media-square';
+      return 'media-tall';
+    }
+    window.__cdMediaBucket = function(img){
+      try{
+        if(img.naturalWidth && img.naturalHeight && !img.dataset.bucketKnown){
+          const b = mediaBucket(img.naturalWidth / img.naturalHeight);
+          const host = img.closest('.carousel') || img;
+          host.classList.remove('media-cine','media-photo','media-square','media-tall');
+          host.classList.add(b);
+        }
+      }catch(e){}
+      img.classList.add('img-in');
+    };
     function carouselHTML(urls, thumb, aspect){
       if(!urls || !urls.length) return '';
       const okThumb = (typeof thumb === 'string' && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(thumb)) ? thumb : '';
       const bg = okThumb ? ` style="background-image:url('${okThumb}')"` : '';
-      const bgSingle = okThumb ? ` style="background-image:url('${okThumb}')${aspect ? ';aspect-ratio:' + aspect + ';object-fit:cover' : ''}"` : '';
-      const fade = ` loading="lazy" decoding="async" onload="this.classList.add('img-in')" onerror="this.classList.add('img-in')" alt=""/>`;
-      if(urls.length === 1) return `<img class="feed-image" src="${esc(urls[0])}"${bgSingle}${fade}`;
-      const slides = urls.map((u,i) => `<div class="carousel-slide"><img src="${esc(u)}"${i===0?bg:''}${fade}</div>`).join('');
+      const bucket = mediaBucket(aspect);
+      const known = aspect ? ' data-bucket-known="1"' : '';
+      const fade = ` loading="lazy" decoding="async" onload="window.__cdMediaBucket(this)" onerror="this.classList.add('img-in')" alt=""/>`;
+      if(urls.length === 1) return `<img class="feed-image ${bucket}"${known} src="${esc(urls[0])}"${bg}${fade}`;
+      const slides = urls.map((u,i) => `<div class="carousel-slide"><img src="${esc(u)}"${i===0?known:''}${i===0?bg:''}${fade}</div>`).join('');
       const dots = urls.map((_,i) => `<div class="carousel-dot${i===0?' on':''}"></div>`).join('');
-      return `<div class="carousel" data-carousel>` +
+      return `<div class="carousel ${bucket}" data-carousel>` +
         `<div class="carousel-track">${slides}</div>` +
         `<div class="carousel-dots">${dots}</div>` +
         `<div class="carousel-count">1/${urls.length}</div>` +
