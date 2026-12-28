@@ -92,8 +92,6 @@ body{display:block !important;justify-content:normal !important;align-items:norm
   margin:0 -16px;padding:20px 16px}
 @media(max-width:640px){
   /* owner 2026-12-23: posted media runs edge to edge on phones */
-  #feedList:not(.photos-grid) .feed-image.media-tall,
-  #feedList:not(.photos-grid) .carousel.media-tall{width:calc(100% + 32px);margin-left:-16px;margin-right:-16px;border-radius:0}
   #feedList.photos-grid{margin:0 -16px;gap:2px}
   #feedList.photos-grid .feed-card{padding:0 0 12px;border-radius:0;border-left:none;border-right:none}
   #feedList.photos-grid .feed-card-header,
@@ -146,10 +144,10 @@ body{display:block !important;justify-content:normal !important;align-items:norm
    row so the scroll mixes silhouettes. Ratio reserved before load. */
 #feedList:not(.photos-grid) .feed-image,#feedList:not(.photos-grid) .carousel{object-fit:cover}
 #feedList:not(.photos-grid) .media-cine{width:100%;max-width:608px;aspect-ratio:16/9;border-radius:12px}
-#feedList:not(.photos-grid) .media-photo{width:81%;max-width:420px;aspect-ratio:3/2;border-radius:12px;margin-left:auto}
+#feedList:not(.photos-grid) .media-photo{width:81%;max-width:420px;aspect-ratio:3/2;border-radius:12px;margin-left:0;margin-right:auto}
 #feedList:not(.photos-grid) .media-square{width:81%;max-width:360px;aspect-ratio:1/1;border-radius:12px;margin-right:auto}
-#feedList:not(.photos-grid) .media-tall{width:min(520px,100%);aspect-ratio:4/5;border-radius:12px}
-@media(max-width:640px){#feedList:not(.photos-grid) .media-tall{aspect-ratio:402/520}}
+#feedList:not(.photos-grid) .media-tall{width:72%;max-width:380px;aspect-ratio:4/5;border-radius:12px;margin-left:0;margin-right:auto}
+@media(max-width:640px){#feedList:not(.photos-grid) .media-tall{width:72%;aspect-ratio:4/5}}
 #feedList:not(.photos-grid) .carousel.media-cine,#feedList:not(.photos-grid) .carousel.media-photo,
 #feedList:not(.photos-grid) .carousel.media-square,#feedList:not(.photos-grid) .carousel.media-tall{margin-bottom:10px}
 #feedList:not(.photos-grid) .carousel .carousel-track,#feedList:not(.photos-grid) .carousel .carousel-slide{height:100%}
@@ -208,7 +206,7 @@ button.feed-action.duel-expired-action{color:var(--muted-2);border-color:var(--b
 .ed-excerpt{font-size:13px;color:var(--muted);line-height:1.5;margin-bottom:10px;
   display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .ed-meta{display:flex;align-items:center;gap:10px;margin-bottom:10px}
-.ed-cta{display:inline-block;font-family:var(--font-d);font-size:12px;color:#0a0a0a;
+.ed-cta{display:inline-block;position:relative;z-index:1;margin:2px 0 12px;font-family:var(--font-d);font-size:12px;color:#0a0a0a;
   background:var(--green);text-decoration:none;border-radius:8px;padding:10px 18px;font-weight:700}
 /* cynetis-7 transmissions */
 .feed-card.cynetis{border-color:rgba(141,235,0,.28);background:linear-gradient(135deg,var(--surface),#0a0f06)}
@@ -227,6 +225,7 @@ button.feed-action.duel-expired-action{color:var(--muted-2);border-color:var(--b
 .cyn-scrim{position:absolute;inset:0;background:linear-gradient(180deg,transparent 55%,rgba(8,10,6,.88) 100%);pointer-events:none}
 .cyn-stage .feed-card-header{position:absolute;left:16px;right:16px;bottom:10px;margin:0;z-index:2}
 #feedList.photos-grid .cyn-stage{margin:-12px -12px 10px;height:170px}
+.cyn-stage.stage-tall{height:300px}.cyn-stage.stage-short{height:150px}.cyn-stage.stage-mid{height:232px}
 @media(prefers-reduced-motion:reduce){.cyn-loop{transition:none}}
 /* plasma edge must never be clipped by the card (PR B) */
 .feed-card.cynetis.cdp-edge-live{overflow:visible}
@@ -1531,12 +1530,12 @@ async function loadFeed() {
       }catch(e){}
       img.classList.add('img-in');
     };
-    function carouselHTML(urls, thumb, aspect){
+    function carouselHTML(urls, thumb, aspect, forceBucket){
       if(!urls || !urls.length) return '';
       const okThumb = (typeof thumb === 'string' && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(thumb)) ? thumb : '';
       const bg = okThumb ? ` style="background-image:url('${okThumb}')"` : '';
-      const bucket = mediaBucket(aspect);
-      const known = aspect ? ' data-bucket-known="1"' : '';
+      const bucket = forceBucket || mediaBucket(aspect);
+      const known = (aspect || forceBucket) ? ' data-bucket-known="1"' : '';
       const fade = ` loading="lazy" decoding="async" onload="window.__cdMediaBucket(this)" onerror="this.classList.add('img-in')" alt=""/>`;
       if(urls.length === 1) return `<img class="feed-image ${bucket}"${known} src="${esc(urls[0])}"${bg}${fade}`;
       const slides = urls.map((u,i) => `<div class="carousel-slide"><img src="${esc(u)}"${i===0?known:''}${i===0?bg:''}${fade}</div>`).join('');
@@ -1546,6 +1545,14 @@ async function loadFeed() {
         `<div class="carousel-dots">${dots}</div>` +
         `<div class="carousel-count">1/${urls.length}</div>` +
       `</div>`;
+    }
+    let __edRhythm = 0, __cynRhythm = 0;
+    const ED_RHYTHM = ['media-cine','media-square','media-photo','media-tall'];
+    const CYN_RHYTHM = ['','stage-tall','stage-short','stage-mid'];
+    function editorialBucket(d){
+      const a = Number(d.imageAspect);
+      if(a && a < 1.2) return mediaBucket(a);
+      return ED_RHYTHM[(__edRhythm++) % ED_RHYTHM.length];
     }
     function getImageUrls(d){
       if(Array.isArray(d.imageUrls) && d.imageUrls.length) return d.imageUrls;
@@ -2576,7 +2583,7 @@ async function loadFeed() {
           `</div>`+
           (d.title ? `<div class="ed-title">${esc(dec(d.title))}</div>` : '')+
           (d.text ? `<div class="ed-excerpt">${esc(d.text)}</div>` : '')+
-          carouselHTML(getImageUrls(d), d.imageThumb, d.imageAspect)+
+          carouselHTML(getImageUrls(d), d.imageThumb, d.imageAspect, editorialBucket(d))+
           (d.actionUrl ? `<a class="ed-cta" href="${esc(d.actionUrl)}">${esc(d.actionLabel||'Read')}</a>` : '')+
           actionBarHTML(d);
         el._feedData = d;
@@ -2652,7 +2659,7 @@ async function loadFeed() {
         `</div>`;
       /* transmissions carry her loop as the card visual, header over it */
       const cynStage = d.type === 'cynetis_post' ?
-        `<div class="cyn-stage" aria-hidden="true">` +
+        `<div class="cyn-stage ${CYN_RHYTHM[(__cynRhythm++) % CYN_RHYTHM.length]}" aria-hidden="true">` +
           `<video class="cyn-loop" src="/media/cynetis-7/cynetis-loop.mp4?v=20261125a" poster="/media/cynetis-7/cynetis-loop-poster.jpg?v=20261125a" muted loop playsinline preload="none"></video>` +
           `<div class="cyn-scrim"></div>` +
           headerHtml +
