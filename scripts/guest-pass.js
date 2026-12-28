@@ -111,7 +111,7 @@
         slot.innerHTML = '<div class="gp-band"><div class="gp-row"><span class="gp-pass">GUEST PASS \u00b7 '
           + (last6 ? 'FINAL HOURS' : '48 HOURS LEFT') + '</span><span class="gp-chip" data-gp-clock></span></div>'
           + (last6
-            ? '<h2>Keep the house open.</h2><p>Your Guest Pass ends soon. <b>Annual Pro is $119</b> \u2014 the Camera Confidence Guide included, Founding 200 door open while spots last. No discount, no pressure trick: the price is the price.</p>'
+            ? '<h2>Keep the house open.</h2><p>Your Guest Pass ends soon. <b>Annual Pro is $119</b> \u2014 the Camera Confidence Guide included, Founding 200 door open while spots last. We\u2019d love for you to stay with us. Either way, your proof, your entries, and tonight\u2019s Arena are yours to keep.</p>'
               + '<a class="gp-cta" href="/pro-checkout.html">GO PRO \u00b7 $119/YEAR</a>'
               + '<div class="gp-sub">Or weekly at $4.99 \u00b7 <a href="/pro-checkout.html" style="color:#b6ff3c">see plans</a></div>'
             : '<h2>Your proof is building.</h2><p>Two days of Pro left. Enter tonight, vote blind, open the full Manual \u2014 <b>make the pass leave proof behind</b> on your profile.</p>'

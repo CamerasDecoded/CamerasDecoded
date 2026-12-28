@@ -364,7 +364,7 @@
     if (document.querySelector('script[src*="guest-pass.js"]')) return;
     if (window.CDGuestPass) return;
     const script = document.createElement('script');
-    script.src = '/scripts/guest-pass.js?v=20261227a';
+    script.src = '/scripts/guest-pass.js?v=20261227b';
     document.body.appendChild(script);
   }
 
