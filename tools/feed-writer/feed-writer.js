@@ -43,6 +43,10 @@ async function main() {
     type,
     actorUid: arg("actorUid") || "cameras-decoded",
     actorName: arg("actorName") || "Cameras Decoded",
+    // House avatar: mentors in the CD studio (owner, 2026-12-28).
+    // Only stamped for the house actor; other actors pass --actorAvatar.
+    actorAvatar: arg("actorAvatar") || ((arg("actorUid") || "cameras-decoded") === "cameras-decoded"
+      ? "https://camerasdecoded.com/images/crew/house-avatar.jpg?v=20261228a" : undefined),
     title: title,
     text: arg("text") || "",
     imageUrl: arg("imageUrl") || null,
@@ -54,7 +58,7 @@ async function main() {
     visibility: "public",
   };
   // Strip nulls (Firestore rejects undefined, nulls are fine but noisy)
-  Object.keys(doc).forEach((k) => { if (doc[k] === null) delete doc[k]; });
+  Object.keys(doc).forEach((k) => { if (doc[k] === null || doc[k] === undefined) delete doc[k]; });
 
   // Upsert: if an item with same type+targetId exists, update it (avoids duplicates)
   const targetId = arg("targetId") || "";
