@@ -109,6 +109,19 @@ img{display:block;max-width:100%}
 .op .proof{color:#9be815;font-weight:800;letter-spacing:.06em}
 .empty{display:none;color:#aebba1;line-height:1.5;padding-top:22px}
 .wall-state{color:#aebba1;line-height:1.5;padding-top:22px}
+/* Direct search: specialty + location, the categorized door into the
+   wall. Flat glass controls, no card box, spacing tokens. */
+.search{display:grid;gap:var(--space-3,12px);padding-top:var(--space-4,16px)}
+.search-row{display:grid;grid-template-columns:1fr 1fr;gap:var(--space-3,12px)}
+.search label{display:grid;gap:var(--space-2,8px);font-size:10px;letter-spacing:.24em;font-weight:900;color:#9be815}
+.search select,.search input{width:100%;min-height:50px;border-radius:12px;border:1px solid rgba(255,255,255,.22);background:rgba(8,12,4,.72);backdrop-filter:blur(12px);color:#f4f7ef;font:inherit;font-size:15px;font-weight:700;letter-spacing:normal;padding:0 14px}
+.search select:focus,.search input:focus{outline:2px solid rgba(141,235,0,.65);outline-offset:1px}
+.search-foot{display:flex;align-items:center;justify-content:space-between;gap:var(--space-3,12px)}
+.search-status{color:#aebba1;font-size:12.5px;line-height:1.45;margin:0}
+.search-clear{background:none;border:0;color:#d9ff9a;font:inherit;font-size:13px;font-weight:800;cursor:pointer;padding:6px 0;white-space:nowrap}
+.search-clear[hidden]{display:none}
+.empty button{margin-top:var(--space-3,12px);min-height:44px;border-radius:12px;border:1px solid rgba(141,235,0,.55);background:rgba(141,235,0,.12);color:#d9ff9a;font:inherit;font-weight:800;padding:0 16px;cursor:pointer}
+@media(max-width:520px){.search-row{grid-template-columns:1fr}}
 @media(min-width:821px) and (max-width:1024px){body.cd-ds-on .stage{margin-left:52px}}
 @media(min-width:1025px) and (max-width:1100px){body.cd-ds-on .stage{margin-left:32px}}
 @media(min-width:1101px){body.cd-ds-on .stage{margin-left:216px}}
@@ -152,9 +165,26 @@ img{display:block;max-width:100%}
    <div><div class="label">OPERATORS ON THE WALL</div><div class="count"><span id="count">0</span><small>STILL MATCHING</small></div></div>
    <p class="match-note" id="note">Every answer filters the wall live. No guessing.</p>
   </div>
+  <form class="search" id="search" aria-label="Search operators by specialty and location">
+   <div class="search-row">
+    <label for="searchSpecialty">SPECIALTY
+     <select id="searchSpecialty"><option value="">Any specialty</option></select>
+    </label>
+    <label for="searchLocation">LOCATION
+     <input id="searchLocation" type="search" autocomplete="off" placeholder="City, region, or country">
+    </label>
+   </div>
+   <div class="search-foot">
+    <p class="search-status" id="searchStatus" role="status">Search the wall directly, or answer Cynetis-7 on the left.</p>
+    <button class="search-clear" id="searchClear" type="button" hidden>Clear search</button>
+   </div>
+  </form>
   <div class="grid" id="grid"></div>
   <p class="wall-state" id="wallState">Loading operators…</p>
-  <p class="empty" id="empty">No operator matches all of that yet. Loosen one answer and the wall repopulates.</p>
+  <div class="empty" id="empty">
+   <p style="margin:0">No operator matches all of that yet. Clear the search or loosen one answer and the wall repopulates.</p>
+   <button id="emptyClear" type="button">Clear search and answers</button>
+  </div>
  </section>
 </div>
 
@@ -165,6 +195,10 @@ document.addEventListener('DOMContentLoaded', function () {
   var QS = [];         /* questions, options derived from the live wall */
   var step = 0, answers = {}, gigSent = false, gigSending = false;
   var grid = document.getElementById('grid');
+  var searchSpecialty = document.getElementById('searchSpecialty');
+  var searchLocation = document.getElementById('searchLocation');
+  var searchClear = document.getElementById('searchClear');
+  var searchStatus = document.getElementById('searchStatus');
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -174,11 +208,158 @@ document.addEventListener('DOMContentLoaded', function () {
   function thumb(url, w) {
     return String(url || '').replace('/image/upload/', '/image/upload/w_' + w + ',h_' + w + ',c_fill,f_auto,q_auto/');
   }
+  /* Categorized profiles (priority 2): the same 26-category taxonomy
+     profile.html writes to publicProfiles.categories, grouped in the
+     same four shelves. Search accepts the canonical names plus plain
+     aliases (portrait, ecomm, event) in the URL and the picker. */
+  var CAT_SHELVES = [
+    { label: 'People', cats: ['Portraits', 'Weddings', 'Events', 'Family',
+      'Newborn', 'Fashion', 'Beauty', 'Sports'] },
+    { label: 'Places', cats: ['Street', 'Landscape', 'Wildlife',
+      'Real Estate', 'Architecture', 'Automotive'] },
+    { label: 'Business', cats: ['Product', 'Food', 'Editorial', 'Studio',
+      'Commercial', 'Corporate', 'E-comm'] },
+    { label: 'Motion', cats: ['Video', 'Content', 'Vlogging', 'Streaming',
+      'Documentaries'] }
+  ];
+  var CAT_ALIASES = {
+    portrait: 'Portraits', wedding: 'Weddings', event: 'Events',
+    sport: 'Sports', ecomm: 'E-comm', ecommerce: 'E-comm',
+    'e-commerce': 'E-comm', realestate: 'Real Estate',
+    documentary: 'Documentaries', vlog: 'Vlogging', stream: 'Streaming'
+  };
+  function normText(s) {
+    return String(s == null ? '' : s).toLowerCase()
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/[-_,.]+/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  function canonicalCat(v) {
+    var raw = String(v || '').trim();
+    if (!raw) return '';
+    var key = normText(raw).replace(/ /g, '');
+    if (CAT_ALIASES[key]) return CAT_ALIASES[key];
+    if (CAT_ALIASES[raw.toLowerCase()]) return CAT_ALIASES[raw.toLowerCase()];
+    var found = '';
+    CAT_SHELVES.forEach(function (shelf) {
+      shelf.cats.forEach(function (c) {
+        if (normText(c).replace(/ /g, '') === key) found = c;
+      });
+    });
+    return found || raw;
+  }
   function locText(loc) {
     if (!loc) return '';
     if (typeof loc === 'string') return loc;
-    return [loc.city, loc.state].filter(Boolean).join(', ') || loc.label || '';
+    return loc.display || [loc.city, loc.region || loc.state].filter(Boolean).join(', ') || loc.label || '';
   }
+  /* Full place line for the card: picked-city display plus country when
+     the display does not already carry it. */
+  function placeText(loc, country) {
+    var place = locText(loc);
+    var ctry = String(country || '').trim();
+    if (ctry && normText(place).indexOf(normText(ctry)) === -1) {
+      place = place ? place + ' \u00b7 ' + ctry : ctry;
+    }
+    return place;
+  }
+  /* Location search haystack: every structured field the picker stored
+     (display, city, region, slugs, country code) plus the country
+     field and legacy free text, normalized once per operator. A query
+     matches when every word in it appears — "Minneapolis MN",
+     "minneapolis-mn" and "Minnesota" all find the same operator, and
+     same-name cities separate by region or country. */
+  function locHaystack(loc, country) {
+    var parts = [country || ''];
+    if (typeof loc === 'string') parts.push(loc);
+    else if (loc) {
+      parts.push(loc.display, loc.city, loc.region, loc.state, loc.label,
+        loc.regionSlug, loc.citySlug, loc.countryCode);
+    }
+    return normText(parts.filter(Boolean).join(' '));
+  }
+  function locationMatches(o, query) {
+    var q = normText(query);
+    if (!q || q === 'anywhere') return true;
+    return q.split(' ').every(function (word) {
+      return o.locHay.indexOf(word) !== -1;
+    });
+  }
+  /* Direct search shares the intake answers: specialty is answers.c,
+     location is answers.city. Either door filters the same wall, and
+     the URL carries both so a search is a shareable deep link
+     (/hire.html?specialty=Newborn&location=Minneapolis). */
+  function searchActive() {
+    return !!(answers.c || (answers.city && answers.city !== 'Anywhere'));
+  }
+  function syncSearchControls() {
+    searchSpecialty.value = answers.c ? canonicalCat(answers.c) : '';
+    searchLocation.value = (answers.city && answers.city !== 'Anywhere')
+      ? answers.city : '';
+    searchClear.hidden = !searchActive();
+  }
+  function updateSearchUrl() {
+    try {
+      var url = new URL(location.href);
+      if (answers.c) url.searchParams.set('specialty', canonicalCat(answers.c));
+      else url.searchParams.delete('specialty');
+      if (answers.city && answers.city !== 'Anywhere') {
+        url.searchParams.set('location', answers.city);
+      } else url.searchParams.delete('location');
+      history.replaceState(null, '', url.pathname + url.search + url.hash);
+    } catch (e) { /* URL sync is a nicety; filtering already happened */ }
+  }
+  function applySearch() {
+    var spec = canonicalCat(searchSpecialty.value);
+    var loc = searchLocation.value.trim();
+    if (spec) answers.c = spec; else delete answers.c;
+    if (loc) answers.city = loc; else delete answers.city;
+    searchClear.hidden = !searchActive();
+    updateSearchUrl();
+    renderWall();
+  }
+  function clearSearch() {
+    delete answers.c;
+    delete answers.city;
+    syncSearchControls();
+    updateSearchUrl();
+    renderWall();
+  }
+  CAT_SHELVES.forEach(function (shelf) {
+    var group = document.createElement('optgroup');
+    group.label = shelf.label;
+    shelf.cats.forEach(function (c) {
+      var opt = document.createElement('option');
+      opt.value = c;
+      opt.textContent = c;
+      group.appendChild(opt);
+    });
+    searchSpecialty.appendChild(group);
+  });
+  try {
+    var params = new URLSearchParams(location.search);
+    var paramSpec = canonicalCat(params.get('specialty') || params.get('category') || '');
+    var paramLoc = (params.get('location') || params.get('city') || '').trim();
+    if (paramSpec) answers.c = paramSpec;
+    if (paramLoc && paramLoc !== 'Anywhere') answers.city = paramLoc;
+  } catch (e) { /* no params: plain wall */ }
+  syncSearchControls();
+  document.getElementById('search').addEventListener('submit', function (e) {
+    e.preventDefault();
+    applySearch();
+  });
+  searchSpecialty.addEventListener('change', applySearch);
+  var searchTimer = null;
+  searchLocation.addEventListener('input', function () {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(applySearch, 220);
+  });
+  searchClear.onclick = clearSearch;
+  document.getElementById('emptyClear').onclick = function () {
+    answers = {};
+    step = 0;
+    clearSearch();
+    ask();
+  };
   function proofText(o) {
     if (o.arenaWins > 0) return o.arenaWins === 1 ? 'Arena winner' : o.arenaWins + ' Arena wins';
     if (o.badgeCount > 0) return o.badgeCount + (o.badgeCount === 1 ? ' badge earned' : ' badges earned');
@@ -310,8 +491,10 @@ document.addEventListener('DOMContentLoaded', function () {
   function matches(o) {
     return Object.keys(answers).every(function (k) {
       var v = answers[k];
-      if (k === 'c') return !v || (o.categories || []).indexOf(v) !== -1;
-      if (k === 'city') return v === 'Anywhere' || o.city === v;
+      if (k === 'c') return !v || (o.categories || []).some(function (c) {
+        return canonicalCat(c) === canonicalCat(v);
+      });
+      if (k === 'city') return locationMatches(o, v);
       if (k === 'b') { var p = minPrice(o); return !v || !p || p <= v; }
       if (k === 'w') return v === 'flex' || o.availability === 'open' || o.openToHire === true;
       return true;
@@ -333,6 +516,17 @@ document.addEventListener('DOMContentLoaded', function () {
       if (p < 1) requestAnimationFrame(tick);
     })(t0);
     document.getElementById('empty').style.display = (OPS.length && !n) ? 'block' : 'none';
+    if (searchActive()) {
+      var what = answers.c ? canonicalCat(answers.c) + ' operators' : 'Operators';
+      var where = (answers.city && answers.city !== 'Anywhere')
+        ? ' near ' + answers.city : '';
+      searchStatus.textContent = n
+        ? what + where + ': ' + n + ' on the wall.'
+        : 'No ' + what.toLowerCase() + where + ' yet. Clear the search to see the whole wall.';
+    } else {
+      searchStatus.textContent = 'Search the wall directly, or answer Cynetis-7 on the left.';
+    }
+    searchClear.hidden = !searchActive();
     var book = document.getElementById('book');
     book.disabled = !first;
     book.onclick = first ? function () {
@@ -372,6 +566,8 @@ document.addEventListener('DOMContentLoaded', function () {
       b.onclick = function () {
         b.classList.add('sel');
         answers[QS[step].key] = val;
+        syncSearchControls();
+        updateSearchUrl();
         renderWall();
         setTimeout(function () { step++; ask(); }, 520);
       };
@@ -434,7 +630,10 @@ document.addEventListener('DOMContentLoaded', function () {
     });
   };
   document.getElementById('back').onclick = function () {
-    if (step > 0) { step--; delete answers[QS[step].key]; renderWall(); ask(); }
+    if (step > 0) {
+      step--; delete answers[QS[step].key];
+      syncSearchControls(); updateSearchUrl(); renderWall(); ask();
+    }
   };
 
   function renderOps() {
@@ -447,12 +646,13 @@ document.addEventListener('DOMContentLoaded', function () {
       var face = o.avatarUrl
         ? '<img class="face" src="' + esc(thumb(o.avatarUrl, 256)) + '" alt="" loading="lazy" decoding="async" onerror="this.outerHTML=\'<span class=&quot;face face-initial&quot;>' + esc((o.name || 'O').charAt(0).toUpperCase()) + '</span>\'">'
         : '<span class="face face-initial">' + esc((o.name || 'O').charAt(0).toUpperCase()) + '</span>';
-      var line = [(o.categories || [])[0] || '', o.city].filter(Boolean).join(' · ');
+      var catsLine = (o.categories || []).slice(0, 4).join(' \u00b7 ');
+      var line = [catsLine, o.place].filter(Boolean).join(' — ');
       a.innerHTML = face + '<b>' + esc(o.name) + '</b>' +
         (line ? '<span>' + esc(line) + '</span>' : '') +
         '<span class="proof">' + esc(proofText(o) + (o.profilePriority === 'hire' ? ' \u00b7 Hire priority' : o.profilePriority === 'compete' ? ' \u00b7 Compete priority' : '')) + '</span>';
       grid.appendChild(a);
-      ringColorFor(o, a, i * 60);
+      ringColorFor(o, a, Math.min(i, 40) * 60);
     });
   }
 
@@ -469,7 +669,10 @@ document.addEventListener('DOMContentLoaded', function () {
     buildQuestions(); ask();
     return;
   }
-  window.db.collection('publicProfiles').orderBy('xp', 'desc').limit(120).get()
+  /* The whole operator set, not an XP slice: specialty + location
+     search must find the only Newborn operator in town even at low XP.
+     500 is a safety cap far above the current wall, not a filter. */
+  window.db.collection('publicProfiles').orderBy('xp', 'desc').limit(500).get()
     .then(function (snap) {
       var ops = [];
       snap.forEach(function (doc) {
@@ -484,6 +687,8 @@ document.addEventListener('DOMContentLoaded', function () {
           coverPhoto: d.coverPhoto || '',
           categories: Array.isArray(d.categories) ? d.categories.filter(Boolean) : [],
           city: locText(d.location),
+          place: placeText(d.location, d.country),
+          locHay: locHaystack(d.location, d.country),
           availability: d.availability || '',
           openToHire: d.openToHire === true,
           profilePriority: (d.profilePriority === 'hire' || d.profilePriority === 'compete') ? d.profilePriority : 'balanced',
@@ -500,7 +705,7 @@ document.addEventListener('DOMContentLoaded', function () {
         var bw = b.profilePriority === 'hire' ? 2 : b.profilePriority === 'compete' ? 0 : 1;
         return bh - ah || bw - aw || b.arenaWins - a.arenaWins || b.xp - a.xp;
       });
-      OPS = ops.slice(0, 60);
+      OPS = ops;
       document.getElementById('wallState').style.display = OPS.length ? 'none' : 'block';
       if (!OPS.length) {
         failWall('No operators on the wall yet. Check back after tonight\u2019s Arena.');

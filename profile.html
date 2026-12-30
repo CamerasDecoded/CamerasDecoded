@@ -1885,6 +1885,16 @@
       flex: 0 0 auto;
     }
     .pp-focus-row .pp-focus-text { font-size: 13.5px; line-height: 1.5; color: #d8d8d8; font-weight: 600; }
+    /* Categorized profiles (priority 2): Focus categories and the
+       place line are doors into hire search — more like this, near
+       here. Obviously tappable, never screaming. */
+    .pp-focus-text a, .pp-spec a {
+      color: inherit; text-decoration: underline;
+      text-decoration-color: rgba(141,235,0,.55);
+      text-decoration-thickness: 1px; text-underline-offset: 3px;
+    }
+    .pp-focus-text a:hover, .pp-spec a:hover,
+    .pp-focus-text a:focus-visible, .pp-spec a:focus-visible { color: var(--green); }
     .pp-id-edit-label {
       display: block; text-align: left; font-family: var(--mono);
       font-size: 10px; font-weight: 700; letter-spacing: 2px;
@@ -5226,19 +5236,20 @@ var _pfProCache = null;
       var spec = document.getElementById('heroSpec');
       var avail = document.getElementById('heroAvail');
       if (!spec || !avail) return;
-      var cats = (bizLoaded && bizLoaded.categories) || [];
-      var line = cats.length ? cats.join(' \u00b7 ') : ppCraftLabel(bizLoaded && bizLoaded.craft);
-      var place = ppPlaceLine(bizLoaded && bizLoaded.location,
-        bizLoaded && bizLoaded.country, bizLoaded && bizLoaded.languages);
-      if (place) line = line ? line + ' \u00b7 ' + place : place;
-      spec.textContent = line;
-      spec.style.display = line ? 'block' : 'none';
-      /* About Focus row = the existing What-you-shoot categories. */
+      var cats = ((bizLoaded && bizLoaded.categories) || []).filter(Boolean);
+      var specHtml = ppSpecHtml(cats, bizLoaded && bizLoaded.craft,
+        bizLoaded && bizLoaded.location, bizLoaded && bizLoaded.country,
+        bizLoaded && bizLoaded.languages);
+      spec.innerHTML = specHtml;
+      spec.style.display = specHtml ? 'block' : 'none';
+      /* About Focus row = the existing What-you-shoot categories,
+         each a door into hire search for that specialty near here. */
       var focusRow = document.getElementById('ppOwnFocusRow');
       var focusText = document.getElementById('ppOwnFocusText');
       if (focusRow && focusText) {
-        var focusCats = cats.filter(Boolean).slice(0, 4);
-        focusText.textContent = focusCats.join(' \u00b7 ');
+        var focusCats = cats.slice(0, 4);
+        focusText.innerHTML = ppFocusLinksHtml(focusCats,
+          bizLoaded && bizLoaded.location);
         focusRow.style.display = focusCats.length ? 'flex' : 'none';
       }
       var av = bizLoaded && bizLoaded.availability;
@@ -6494,6 +6505,38 @@ var _pfProCache = null;
       if (langs.length) parts.push(langs.join(', '));
       return parts.join(' \u00b7 ');
     }
+    /* Hire-search doors: a Focus category opens the wall filtered to
+       that specialty; the place opens it filtered to that location.
+       Both together when a category is tapped on a located profile. */
+    function ppHireHref(specialty, loc) {
+      var q = [];
+      if (specialty) q.push('specialty=' + encodeURIComponent(specialty));
+      var place = ppLocDisplay(loc);
+      if (place) q.push('location=' + encodeURIComponent(place));
+      return '/hire.html' + (q.length ? '?' + q.join('&') : '');
+    }
+    function ppFocusLinksHtml(cats, loc) {
+      return cats.map(function (c) {
+        return '<a href="' + ppEsc(ppHireHref(c, loc)) + '">' + ppEsc(c) + '</a>';
+      }).join(' \u00b7 ');
+    }
+    /* Hero spec line with doors: category links, place link, languages
+       plain. Falls back to the craft label when no categories stand. */
+    function ppSpecHtml(cats, craft, loc, country, languages) {
+      var parts = [];
+      if (cats.length) parts.push(ppFocusLinksHtml(cats.slice(0, 4), loc));
+      else if (ppCraftLabel(craft)) parts.push(ppEsc(ppCraftLabel(craft)));
+      var place = ppPlaceLine(loc, country, []);
+      if (place) {
+        parts.push('<a href="' + ppEsc(ppHireHref('', loc)) + '">' +
+          ppEsc(place) + '</a>');
+      }
+      var langs = (Array.isArray(languages) ? languages : []).map(function (l) {
+        return String(l || '').trim();
+      }).filter(Boolean).slice(0, 2);
+      if (langs.length) parts.push(ppEsc(langs.join(', ')));
+      return parts.join(' \u00b7 ');
+    }
     function ppCraftLabel(c) {
       if (c === 'video') return 'Videographer';
       if (c === 'hybrid') return 'Photo + video';
@@ -6624,7 +6667,7 @@ var _pfProCache = null;
       var html = '';
       if (aboutText) html += '<p class="pp-about-text">' + ppEsc(aboutText) + '</p>';
       if (info && String(info.tier || '').toLowerCase() === 'pro') html += '<p class="pp-pro-note">PRO marks paid membership — it is not a measure of photographic ability. The work and record above are the evidence.</p>';
-      if (cats.length) html += '<div class="pp-focus-row"><span class="pp-focus-label">Focus</span><span class="pp-focus-text">' + ppEsc(cats.join(' \u00b7 ')) + '</span></div>';
+      if (cats.length) html += '<div class="pp-focus-row"><span class="pp-focus-label">Focus</span><span class="pp-focus-text">' + ppFocusLinksHtml(cats, info.location) + '</span></div>';
       if (line) html += '<p class="pp-book-line">' + ppEsc(line) + '</p>';
       if (sub.length) html += '<p class="pp-book-sub">' + ppEsc(sub.join(' \u00b7 ')) + '</p>';
       var calUrl = info.bookingLink ? ppIsCalendly(info.bookingLink) : '';
@@ -8748,11 +8791,10 @@ var _pfProCache = null;
       var ppSpec = document.getElementById('ppSpec');
       if (ppSpec) {
         var cats = Array.isArray(info.categories) ? info.categories.filter(Boolean) : [];
-        var specLine = cats.length ? cats.join(' \u00b7 ') : ppCraftLabel(info.craft);
-        var place = ppPlaceLine(info.location, info.country, info.languages);
-        if (place) specLine = specLine ? specLine + ' \u00b7 ' + place : place;
-        ppSpec.textContent = specLine;
-        ppSpec.style.display = specLine ? 'block' : 'none';
+        var specHtml = ppSpecHtml(cats, info.craft, info.location,
+          info.country, info.languages);
+        ppSpec.innerHTML = specHtml;
+        ppSpec.style.display = specHtml ? 'block' : 'none';
       }
       ppRenderIdentity('pp', info.role, info.identityIntro || info.bio || '');
       var ppAvail = document.getElementById('ppAvail');
