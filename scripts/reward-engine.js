@@ -105,6 +105,8 @@
       { ...xpPatch, ...streakPatch, ...badgePatch, ...activityPatch },
       { merge: true }
     );
+    // Bust the More-sheet profile-row cache (bottom-nav.js).
+    try { sessionStorage.removeItem('cd_profile_row'); window.dispatchEvent(new CustomEvent('cdStatsChanged')); } catch (e) {}
     if (newlyUnlocked.length && window.CDBadges && typeof window.CDBadges.award === 'function') {
       newlyUnlocked.forEach(id => { try { window.CDBadges.award(uid, id); } catch (e) {} });
     }

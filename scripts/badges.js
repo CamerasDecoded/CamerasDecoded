@@ -84,6 +84,8 @@
         : new Date();
       upd.badges[badgeId] = ts;
       return ref.set(upd, { merge: true }).then(function () {
+        // Bust the More-sheet profile-row cache (bottom-nav.js).
+        try { sessionStorage.removeItem('cd_profile_row'); window.dispatchEvent(new CustomEvent('cdStatsChanged')); } catch (e) {}
         queueSting(badgeId);
         /* feed: badge milestone lands in Signal All/Following
            (best-effort, never blocks the award). */
