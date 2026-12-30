@@ -367,6 +367,7 @@
       <div class="acct-form-btns">
         <button class="btn-save btn-small" id="saveUsernameBtn" type="button">Save</button>
         <button class="btn-ghost" id="cancelUsernameBtn" type="button">Cancel</button>
+        <button class="btn-ghost" id="requestHandleBtn" type="button" hidden>Request this handle</button>
       </div>
       <span class="status-text" id="usernameStatus"></span>
     </div>
@@ -1800,6 +1801,7 @@ function setupAccountEditing(user, d) {
   });
   acctEl('cancelUsernameBtn').addEventListener('click', function() { acctEl('usernameForm').hidden = true; });
   acctEl('saveUsernameBtn').addEventListener('click', saveUsername);
+  acctEl('requestHandleBtn').addEventListener('click', requestProtectedHandle);
 
   // Email: password accounts get the change form; social accounts are
   // managed by their provider, so the row just says so.
@@ -1885,6 +1887,16 @@ async function saveUsername() {
   var current = acctDocData.username || '';
   if (raw === current) { status.textContent = 'That is already your username.'; return; }
   var prob = usernameProblem(raw, { current: current, role: acctDocData.role });
+  if (prob === 'protected' || prob === 'reserved') {
+    /* Protected identity handle: not self-serve. The operator
+       requests it; the Admin account approves or declines in
+       the name-protection queue. Approval writes the registry
+       claim, the account record, and the public mirror. */
+    acctEl('requestHandleBtn').hidden = false;
+    status.textContent = 'That handle is protected. If it is legitimately yours, request it and Cameras Decoded will review the request.';
+    return;
+  }
+  acctEl('requestHandleBtn').hidden = true;
   if (prob && prob !== 'format') { status.textContent = CDNamePolicy.ERROR; return; }
   if (prob) { status.textContent = 'Usernames are 3–24 characters: lowercase letters, numbers, . _ - with no doubles or edge separators.'; return; }
   var last = acctDocData.usernameChangedAt && acctDocData.usernameChangedAt.toDate ? acctDocData.usernameChangedAt.toDate() : null;
@@ -1938,6 +1950,55 @@ async function saveUsername() {
     cdToast('Username changed to @' + raw);
   } catch (e) {
     status.textContent = 'Could not change username \u2014 check the name is still available and your connection is on, then try again. Your current username is unchanged.';
+  }
+  btn.disabled = false;
+}
+
+async function requestProtectedHandle() {
+  var status = acctEl('usernameStatus');
+  var raw = acctEl('usernameInput').value.trim().toLowerCase();
+  var current = acctDocData.username || '';
+  var prob = usernameProblem(raw, { current: current, role: acctDocData.role });
+  if (prob !== 'protected' && prob !== 'reserved') {
+    status.textContent = 'That handle does not need a request — use Save.';
+    return;
+  }
+  var btn = acctEl('requestHandleBtn');
+  btn.disabled = true;
+  status.textContent = 'Sending request\u2026';
+  try {
+    var claim = await window.db.collection('usernames').doc(raw).get();
+    if (claim.exists && claim.data().uid !== acctUser.uid) {
+      status.textContent = 'That username is taken.';
+      btn.disabled = false;
+      return;
+    }
+    var ref = window.db.collection('protectedHandleRequests')
+      .doc(acctUser.uid + '_' + raw);
+    var existing = await ref.get();
+    if (existing.exists && existing.data().status === 'open') {
+      status.textContent = 'Request already open for @' + raw + ' — it is waiting on review.';
+      btn.disabled = false;
+      return;
+    }
+    if (existing.exists && existing.data().status === 'approved') {
+      status.textContent = '@' + raw + ' was approved for this account.';
+      btn.disabled = false;
+      return;
+    }
+    if (existing.exists) await ref.delete();
+    await ref.set({
+      uid: acctUser.uid,
+      username: raw,
+      currentUsername: current,
+      displayName: acctDocData.displayName || '',
+      status: 'open',
+      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+    status.textContent = 'Request sent for @' + raw + '. Your current username stays @' + current + ' until the request is approved.';
+    cdToast('Handle request sent');
+  } catch (e) {
+    status.textContent = 'Could not send the request \u2014 check your connection and try again.';
   }
   btn.disabled = false;
 }

@@ -988,6 +988,19 @@
       </div>
     </div>
 
+
+    <!-- PROTECTED HANDLE REQUESTS (name protection queue) -->
+    <div class="notif-panel" id="protectedHandlePanel">
+      <div class="panel-header">
+        <h3><i class="fas fa-at"></i> Protected Handle Requests <span id="phCount" class="pro-req-count" hidden></span></h3>
+        <span style="font-size:12px; color:var(--text-muted);">Operator requests, Admin decides</span>
+      </div>
+      <p class="mentor-queue-note">An operator asked for a protected handle (for example the Signal Keeper identity). Approve only when the handle legitimately belongs to that account. Approval writes the registry claim, the account username, and the public mirror together, and retires the old handle. Decline changes nothing.</p>
+      <div id="phList" class="bc-list" aria-live="polite">
+        <p class="bc-empty">Loading protected handle requests…</p>
+      </div>
+    </div>
+
     <!-- EXAM CERTIFICATES (verification queue) -->
     <div class="notif-panel" id="certPanel">
       <div class="panel-header">
@@ -3328,7 +3341,8 @@
     ['wallClaimCount','Founding wall claims','wallClaimsPanel'],
     ['retakeReqCount','Exam retake requests','retakeRequestsPanel'],
     ['certCount','Exam certificates','certPanel'],
-    ['impCount','Impersonation reports','impersonationPanel']
+    ['impCount','Impersonation reports','impersonationPanel'],
+    ['phCount','Protected handle requests','protectedHandlePanel']
   ];
   var rowsEl=document.getElementById('scNeedsRows');
   QUEUES.forEach(function(q){
@@ -3487,6 +3501,116 @@
 })();
 </script>
 
+
+<script>
+/* Protected handle queue: operator requests a protected
+   username in Settings; Admin approves or declines here.
+   Approval is one batch — registry claim, users.username,
+   publicProfiles mirror, old-handle tombstone, request
+   resolved — and the rules only allow the protected writes
+   inside that approved batch. */
+(function () {
+  var list = document.getElementById('phList');
+  if (!list) return;
+  function esc(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function load() {
+    var db = window.db || (window.firebase && firebase.firestore());
+    if (!db) return;
+    db.collection('protectedHandleRequests').where('status', '==', 'open').limit(50)
+      .onSnapshot(function (snap) {
+        var count = document.getElementById('phCount');
+        if (count) { count.textContent = snap.size; count.hidden = !snap.size; }
+        if (snap.empty) {
+          list.innerHTML = '<p class="bc-empty">No open protected handle requests.</p>';
+          return;
+        }
+        var html = '';
+        snap.forEach(function (doc) {
+          var d = doc.data() || {};
+          html += '<div class="bc-item" data-ph-request="' + esc(doc.id) + '">' +
+            '<div class="bc-main">' +
+              '<div class="bc-title">@' + esc(d.username || '') + '</div>' +
+              '<div class="bc-body">' + esc(d.displayName || 'Operator') +
+                (d.currentUsername ? ' · currently @' + esc(d.currentUsername) : '') +
+                ' · <a href="/profile.html?u=' + encodeURIComponent(d.uid || '') + '" target="_blank" rel="noopener">View profile</a></div>' +
+              '<div class="bc-meta"><span class="bc-pill">open</span><span>uid ' + esc(d.uid || '') + '</span></div>' +
+            '</div>' +
+            '<div class="bc-actions">' +
+              '<button type="button" class="bc-mini" data-ph-act="approve">Approve handle</button>' +
+              '<button type="button" class="bc-mini" data-ph-act="decline">Decline</button>' +
+            '</div></div>';
+        });
+        list.innerHTML = html;
+      }, function () {
+        list.innerHTML = '<p class="bc-empty">Could not load protected handle requests. If the updated rules are not pasted yet, this queue stays empty until they are.</p>';
+      });
+  }
+  list.addEventListener('click', async function (e) {
+    var btn = e.target.closest('[data-ph-act]');
+    if (!btn || btn.disabled) return;
+    var item = btn.closest('[data-ph-request]');
+    var requestId = item.getAttribute('data-ph-request');
+    var act = btn.getAttribute('data-ph-act');
+    var db = window.db || firebase.firestore();
+    var stamp = firebase.firestore.FieldValue.serverTimestamp();
+    btn.disabled = true;
+    try {
+      var reqRef = db.collection('protectedHandleRequests').doc(requestId);
+      if (act === 'decline') {
+        if (!confirm('Decline this protected handle request? Nothing changes for the operator.')) { btn.disabled = false; return; }
+        await reqRef.update({ status: 'declined', resolvedAt: stamp });
+        return;
+      }
+      var reqSnap = await reqRef.get();
+      if (!reqSnap.exists || reqSnap.data().status !== 'open') {
+        alert('That request is no longer open.');
+        return;
+      }
+      var d = reqSnap.data();
+      if (!confirm('Approve @' + d.username + ' for this operator account?')) { btn.disabled = false; return; }
+      var claimRef = db.collection('usernames').doc(d.username);
+      var claim = await claimRef.get();
+      if (claim.exists && claim.data().uid !== d.uid) {
+        alert('That handle is already claimed by another account. Nothing was changed.');
+        btn.disabled = false;
+        return;
+      }
+      var userSnap = await db.collection('users').doc(d.uid).get();
+      var current = userSnap.exists ? (userSnap.data().username || '') : (d.currentUsername || '');
+      var oldClaim = null;
+      if (current && current !== d.username) {
+        oldClaim = await db.collection('usernames').doc(current).get();
+      }
+      var batch = db.batch();
+      if (!claim.exists) {
+        batch.set(claimRef, { uid: d.uid, createdAt: stamp });
+      } else if (claim.data().retiredAt) {
+        batch.update(claimRef, { retiredAt: firebase.firestore.FieldValue.delete() });
+      }
+      batch.update(db.collection('users').doc(d.uid),
+        { username: d.username, usernameChangedAt: stamp });
+      batch.set(db.collection('publicProfiles').doc(d.uid),
+        { username: d.username, updatedAt: stamp }, { merge: true });
+      if (oldClaim && oldClaim.exists && oldClaim.data().uid === d.uid) {
+        batch.update(db.collection('usernames').doc(current), { retiredAt: stamp });
+      }
+      batch.update(reqRef, { status: 'approved', resolvedAt: stamp });
+      await batch.commit();
+    } catch (err) {
+      btn.disabled = false;
+      alert('That action did not land — nothing was changed. Check the rules paste and try again.');
+    }
+  });
+  if (window.firebase && firebase.auth) {
+    firebase.auth().onAuthStateChanged(function (u) { if (u) load(); });
+  }
+})();
+</script>
+
 <script>
 /* Admin tabs (2026-12-28): existing panels move into tab containers in mock
    order. Moving nodes preserves ids, listeners, and every loader; behavior
@@ -3494,7 +3618,7 @@
 (function () {
   var MAP = {
     tonight: ['scPlatform','scNeeds',null,'guestPassPanel',null,'admJumpLinks'],
-    queues: ['proRequestsPanel','wallClaimsPanel','impersonationPanel','mentorQueue',
+    queues: ['proRequestsPanel','wallClaimsPanel','impersonationPanel','protectedHandlePanel','mentorQueue',
              'instructorApplicationsPanel','partnerApplicationsPanel','partnerSeatRequestsPanel',
              'retakeRequestsPanel','certPanel','reviewsPanel'],
     campaigns: ['admCampaignsPanel'],
