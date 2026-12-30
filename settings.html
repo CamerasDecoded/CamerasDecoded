@@ -996,7 +996,18 @@ function setupAvatarUpload() {
     try {
       var up = await window.CDUpload.upload(file);
       if (up && up.url) {
-        await userDocRef.update({ photoURL: up.url });
+        /* Mirror in the same batch: public view reads
+           publicProfiles.avatarUrl, and Settings has no sync
+           listener to heal it later (owner audit 2026-12-29). */
+        var _avUid = (acctUser && acctUser.uid) ||
+          (firebase.auth().currentUser && firebase.auth().currentUser.uid);
+        var _avBatch = window.db.batch();
+        _avBatch.update(userDocRef, { photoURL: up.url });
+        if (_avUid) _avBatch.set(window.db.collection('publicProfiles').doc(_avUid),
+          { avatarUrl: up.url, updatedAt: firebase.firestore.FieldValue.serverTimestamp() },
+          { merge: true });
+        await _avBatch.commit();
+        acctDocData.photoURL = up.url;
         var av = document.getElementById('avatarPreview');
         av.innerHTML = '';
         var ai = document.createElement('img');
@@ -1013,7 +1024,15 @@ function setupAvatarUpload() {
   });
   removeBtn.addEventListener('click', async function() {
     if (!confirm('Remove your profile photo?')) return;
-    await userDocRef.update({ photoURL: null });
+    var _avUid2 = (acctUser && acctUser.uid) ||
+      (firebase.auth().currentUser && firebase.auth().currentUser.uid);
+    var _avBatch2 = window.db.batch();
+    _avBatch2.update(userDocRef, { photoURL: null });
+    if (_avUid2) _avBatch2.set(window.db.collection('publicProfiles').doc(_avUid2),
+      { avatarUrl: '', updatedAt: firebase.firestore.FieldValue.serverTimestamp() },
+      { merge: true });
+    await _avBatch2.commit();
+    acctDocData.photoURL = null;
     document.getElementById('avatarPreview').innerHTML = '<i class="fas fa-user" style="font-size:32px;color:#555;"></i>';
     removeBtn.style.display = 'none';
     cdToast('Photo removed');
@@ -1840,7 +1859,15 @@ async function saveDisplayName() {
     // Keep the legacy `name` field in sync: user-state.js builds window.USER
     // from `name`, and the Arena/feed stamp entries from window.USER.name.
     // Writing displayName alone left those surfaces on the signup-era name.
-    await userDocRef.update({ displayName: v, name: v, nameChangeRequired: false });
+    /* Batch the public mirror too: public view reads
+       publicProfiles.displayName, which otherwise stays on the old
+       name until own profile loads and syncs (owner audit 2026-12-29). */
+    var _nmBatch = window.db.batch();
+    _nmBatch.update(userDocRef, { displayName: v, name: v, nameChangeRequired: false });
+    _nmBatch.set(window.db.collection('publicProfiles').doc(acctUser.uid),
+      { displayName: v, updatedAt: firebase.firestore.FieldValue.serverTimestamp() },
+      { merge: true });
+    await _nmBatch.commit();
     acctDocData.displayName = v;
     acctDocData.name = v;
     acctEl('displayNameDisplay').textContent = v;
@@ -1883,7 +1910,16 @@ async function saveUsername() {
     if (!claim.exists) {
       await claimRef.set({ uid: acctUser.uid, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
     }
-    await userDocRef.update({ username: raw, usernameChangedAt: firebase.firestore.FieldValue.serverTimestamp() });
+    /* Batch the public mirror too: public view and Signal search
+       read publicProfiles.username — writing users alone left the
+       old handle public until own profile synced (owner report
+       2026-12-29). Claim above, tombstone below, both records here. */
+    var _unStamp = firebase.firestore.FieldValue.serverTimestamp();
+    var _unBatch = window.db.batch();
+    _unBatch.update(userDocRef, { username: raw, usernameChangedAt: _unStamp });
+    _unBatch.set(window.db.collection('publicProfiles').doc(acctUser.uid),
+      { username: raw, updatedAt: _unStamp }, { merge: true });
+    await _unBatch.commit();
     acctDocData.username = raw;
     acctDocData.usernameChangedAt = firebase.firestore.Timestamp.now();
     acctEl('usernameDisplay').textContent = '@' + raw;
