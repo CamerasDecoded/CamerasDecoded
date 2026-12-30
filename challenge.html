@@ -772,7 +772,11 @@
         const yd = new Date(); yd.setDate(yd.getDate() - 1);
         const yKey = cdTodayKey(yd);
         const prevStreak = Number(u.dailyChallengeStreak || u.streakDays || u.streak || 0);
-        const newStreak = (Array.isArray(log) && log.includes(yKey)) ? prevStreak + 1 : 1;
+        const lastSeenC = u.lastActivityDate || u.lastActiveDate || u.lastStreakDate || u.lastXpDate;
+        const trioNextC = lastSeenC === key ? (prevStreak || 1) : lastSeenC === yKey ? prevStreak + 1 : 1;
+        const dsC = (u.dailyStreak && typeof u.dailyStreak === 'object') ? u.dailyStreak : {};
+        const dailyNextC = dsC.last === key ? (Number(dsC.count || 0) || 1) : dsC.last === yKey ? Number(dsC.count || 0) + 1 : 1;
+        const newStreak = Math.max(trioNextC, dailyNextC);
         // Day-aware: freshDay means the stored total already belongs to today
         // (xpTodayDate === today) — increment it. Otherwise the stored total
         // is yesterday's stale value — set the day's first XP absolutely.
@@ -780,7 +784,8 @@
         const freshDay = cdDayFresh(u);
         await docRef.set({
           challengeLog: firebase.firestore.FieldValue.arrayUnion(key),
-          dailyChallengeStreak: newStreak,
+          dailyChallengeStreak: newStreak, streakDays: newStreak, streak: newStreak,
+          dailyStreak: { last: key, count: newStreak },
           ...(freshDay
             ? { xpToday: firebase.firestore.FieldValue.increment(10) }
             : { xpToday: 10, dailyXp: 10, xpTodayDate: key }),

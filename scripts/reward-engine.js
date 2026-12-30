@@ -36,7 +36,6 @@
   const XP_GOAL_KEYS     = ['xpGoal', 'dailyXpGoal'];
   const STREAK_KEYS      = ['dailyChallengeStreak', 'streakDays', 'streak'];
   const LAST_ACTIVE_KEYS = ['lastActivityDate', 'lastActiveDate', 'lastStreakDate', 'lastXpDate'];
-  const BADGE_KEYS       = ['badges', 'unlockedBadges', 'achievements'];
   const ACTIVITY_KEYS    = ['recentActivity'];
 
   async function award({ uid, xp = 0, activity = null, candidateBadges = [] }) {
@@ -68,28 +67,24 @@
     } catch (e) { /* ledger is best-effort; xpToday still authoritative for legacy readers */ }
     if (!XP_GOAL_KEYS.some(k => data[k] !== undefined)) xpPatch.xpGoal = xpGoal;
 
-    // --- Streak ---
-    const curStreak = toNum(pick(data, STREAK_KEYS, 0), 0);
-    let newStreak;
-    if (lastSeen === today)      newStreak = curStreak || 1;
-    else if (lastSeen === yday)  newStreak = curStreak + 1;
-    else                         newStreak = 1;
-    const streakPatch = {};
+    // --- Streak (ONE authority: trio + dailyStreak mirror, max of both) ---
+    const trioStreak = toNum(pick(data, STREAK_KEYS, 0), 0);
+    const dailyStreak = (data.dailyStreak && typeof data.dailyStreak === 'object') ? data.dailyStreak : {};
+    const dailyCount = toNum(dailyStreak.count, 0);
+    const trioNext = lastSeen === today ? (trioStreak || 1) : lastSeen === yday ? trioStreak + 1 : 1;
+    const dailyNext = dailyStreak.last === today ? (dailyCount || 1) : dailyStreak.last === yday ? dailyCount + 1 : 1;
+    const newStreak = Math.max(trioNext, dailyNext);
+    const streakPatch = { dailyStreak: { last: today, count: newStreak } };
     STREAK_KEYS.forEach(k => { streakPatch[k] = newStreak; });
     LAST_ACTIVE_KEYS.forEach(k => { streakPatch[k] = today; });
 
-    // --- Badges (union, deduped) ---
-    const existing = BADGE_KEYS.reduce(
-      (acc, k) => acc || (Array.isArray(data[k]) ? data[k] : null),
-      null
-    ) || [];
-    const badgeSet = new Set(existing);
-    const newlyUnlocked = [];
-    (candidateBadges || []).forEach(id => {
-      if (id && !badgeSet.has(id)) { badgeSet.add(id); newlyUnlocked.push(id); }
-    });
+    // --- Badges: users/{uid}.badges is a MAP {id: timestamp} owned by
+    // CDBadges.award. NEVER write it here — treating it as an array and
+    // patching [] erased every earned badge on each XP award. Candidates
+    // go through CDBadges (map-merge, once-only) after the XP write. ---
+    const existingBadges = (data.badges && typeof data.badges === 'object' && !Array.isArray(data.badges)) ? data.badges : {};
+    const newlyUnlocked = (candidateBadges || []).filter(id => id && !existingBadges[id]);
     const badgePatch = {};
-    BADGE_KEYS.forEach(k => { badgePatch[k] = Array.from(badgeSet); });
 
     // --- Activity feed (capped) ---
     let activityPatch = {};
@@ -110,6 +105,9 @@
       { ...xpPatch, ...streakPatch, ...badgePatch, ...activityPatch },
       { merge: true }
     );
+    if (newlyUnlocked.length && window.CDBadges && typeof window.CDBadges.award === 'function') {
+      newlyUnlocked.forEach(id => { try { window.CDBadges.award(uid, id); } catch (e) {} });
+    }
 
     /* feed: milestone announcements (best-effort, never blocks) */
     try {

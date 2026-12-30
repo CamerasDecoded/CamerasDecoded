@@ -32,7 +32,7 @@
   <script defer src="/scripts/haptics.js?v=20261006a"></script>
   <script defer src="/scripts/gear-awards.js?v=20261001a"></script>
   <script defer src="/scripts/gear-share.js?v=20261014a"></script>
-  <script defer src="/scripts/social.js?v=20261226b"></script>
+  <script defer src="/scripts/social.js?v=20261229c"></script>
   <script defer src="/scripts/duel-themes.js?v=20261203a"></script>
   <script defer src="/scripts/group-rivalry.js?v=20261217b"></script>
 
@@ -3353,9 +3353,25 @@
     // Badge copy (names, descriptions) comes ONLY from window.CDBadges.defs(),
     // the shared award script. Nothing is hardcoded here and nothing is written.
     // ================================================================
+    // ONE streak authority (2026-12-29): same gap-aware trio the header
+    // and dashboard read. dailyStreak.count is a mirror, never the source
+    // — reading it here showed streak 1 while the header showed 2.
+    function cdEffectiveStreak(d) {
+      d = d || {};
+      function dk(dt) { return dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0'); }
+      var lastSeen = d.lastActivityDate || d.lastActiveDate || d.lastStreakDate || d.lastXpDate;
+      if (lastSeen !== dk(new Date()) && lastSeen !== dk(new Date(Date.now() - 864e5))) return 0;
+      return Number(d.dailyChallengeStreak || d.streakDays || d.streak || 0) || 0;
+    }
+    function cdEarnedBadgeCount(d) {
+      var badges = (d && d.badges && typeof d.badges === 'object' && !Array.isArray(d.badges)) ? d.badges : {};
+      var defs = (window.CDBadges && typeof window.CDBadges.defs === 'function') ? window.CDBadges.defs() : null;
+      return Object.keys(badges).filter(function (id) { return !defs || !!defs[id]; }).length;
+    }
+    var _cdMilestoneBackfillDone = false;
     var BADGE_PROGRESS = {
       'quiz-10':  { target: 10, unit: 'quizzes', getCount: function (d) { return d.quizTotal || 0; } },
-      'streak-7':  { target: 7,  unit: 'days',    getCount: function (d) { return (d.dailyStreak && d.dailyStreak.count) || 0; } },
+      'streak-7':  { target: 7,  unit: 'days',    getCount: function (d) { return cdEffectiveStreak(d); } },
       'gear-overdrive': { target: 5, unit: 'arcade plays', getCount: function (d) { return ((d.gearProgress || {}).arcadePlays) || 0; } },
       'gear-arsenal':   { target: 5, unit: 'games',        getCount: function (d) { return (((d.gearProgress || {}).arcadeSlots) || []).length; } },
       'gear-relic':     { target: 9, unit: 'free lessons', getCount: function (d) { return ((d.gearProgress || {}).freeLessons) || 0; } },
@@ -3837,9 +3853,9 @@
       var trXP = document.getElementById('trXP');
       if (trXP) trXP.textContent = data.totalPoints || 0;
       var trBadges = document.getElementById('trBadges');
-      if (trBadges) trBadges.textContent = Object.keys(data.badges || {}).length;
+      if (trBadges) trBadges.textContent = cdEarnedBadgeCount(data);
       var trStreak = document.getElementById('trStreak');
-      if (trStreak) trStreak.textContent = (data.dailyStreak && data.dailyStreak.count) || data.streak || 0;
+      if (trStreak) trStreak.textContent = cdEffectiveStreak(data);
       var trArenaWins = document.getElementById('trArenaWins');
       if (trArenaWins) trArenaWins.textContent = data.arenaWins || 0;
       ppRenderTrophyDuels();
@@ -3859,10 +3875,18 @@
       document.getElementById('journeyNodes').textContent = data.journeyNodes || 0;
       document.getElementById('snapshotCount').textContent = data.snapshots || 0;
       document.getElementById('pointsDisplay').textContent = data.totalPoints || 0;
-      document.getElementById('streakDisplay').textContent = data.streak || 0;
+      document.getElementById('streakDisplay').textContent = cdEffectiveStreak(data);
 
       // Badge case (read-only: earned badges + live progress toward next unlocks)
       renderBadgeCase(data);
+      // Milestone backfill once per load: restores XP/progress-threshold
+      // badges erased by the old reward-engine badge wipe. Once-only
+      // awards via CDBadges; badges with no reconstructable progress
+      // cannot be restored.
+      if (!_cdMilestoneBackfillDone && currentUser && window.CDGear && typeof window.CDGear.checkMilestones === 'function') {
+        _cdMilestoneBackfillDone = true;
+        try { window.CDGear.checkMilestones(window.db, currentUser.uid, data); } catch (e) {}
+      }
       if (currentUser) ppRenderArenaRecord(currentUser.uid, 'ppArenaRecordOwn');
 
       // Badge deep link (?badge=<id>): replay that badge's sting once.
@@ -9227,8 +9251,8 @@ var _pfProCache = null;
                 uid: user.uid,
                 displayName: data.displayName || data.name,
                 username: data.username,
-                badgeCount: Object.keys(badges).length,
-                streakDays: (data.dailyStreak && data.dailyStreak.count) || data.streak || 0
+                badgeCount: cdEarnedBadgeCount(data),
+                streakDays: cdEffectiveStreak(data)
               });
             };
           }
