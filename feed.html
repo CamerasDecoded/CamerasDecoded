@@ -2856,8 +2856,9 @@ async function loadFeed() {
          FILTER_TYPES keeps it out of Arena/Duels/Photos/Clubs, and the
          mentor actorUid is not a followable operator, so Following never
          carries it either. Portrait/name open the mentor's EXISTING
-         instructor profile; no new profile system. Voice is a door only:
-         no audio until a transmission earns a locked-voice clip. */
+         instructor profile; no new profile system. The voice player
+         renders only when the transmission carries a real audioUrl —
+         no placeholder card promising a clip that does not exist. */
       if(d.type === 'mentor_post'){
         el.className = 'feed-card mentor';
         var mAccent = /^#[0-9a-fA-F]{6}$/.test(d.mentorAccent || '') ? d.mentorAccent : '';
@@ -2878,11 +2879,13 @@ async function loadFeed() {
             `<div class="feed-type mentor">AI mentor transmission</div>` +
           `</div>` +
           (d.text ? `<div class="feed-text">${esc(d.text)}</div>` : '') +
-          `<button type="button" class="mentor-voice" data-mentor-voice="1">` +
-            `<span class="mv-play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 4l14 8-14 8z"/></svg></span>` +
-            `<span><span class="mv-t">Hear it in ${mFirst}\u2019s voice</span>` +
-            `<span class="mv-d">Optional locked-voice clip. Added only when a transmission earns one \u2014 never a substitute voice.</span></span>` +
-          `</button>` +
+          ((typeof d.audioUrl === 'string' && /^(https:\/\/|\/)/.test(d.audioUrl))
+            ? `<button type="button" class="mentor-voice" data-mentor-voice="1" data-audio-url="${esc(d.audioUrl)}" aria-label="Play ${mFirst}\u2019s voice clip">` +
+              `<span class="mv-play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 4l14 8-14 8z"/></svg></span>` +
+              `<span><span class="mv-t">Hear it in ${mFirst}\u2019s voice</span>` +
+              `<span class="mv-d">Locked-voice clip \u2014 tap to play.</span></span>` +
+              `</button>`
+            : '') +
           `<div class="mentor-links">` +
             (d.actionUrl ? `<a class="feed-action" href="${esc(d.actionUrl)}">${esc(d.actionLabel||'Enter tonight')}</a>` : '') +
             (mProfile ? `<a class="mentor-profile-link" href="${esc(mProfile)}">${mFirst}\u2019s profile</a>` : '') +
@@ -3393,16 +3396,43 @@ loadFeed();
     <button class="del-toast-undo" id="delToastUndo" type="button">Undo</button>
   </div>
 <script>
-  // MENTOR TRANSMISSIONS (pilot 2026-12-25): voice door is a label, not
-  // audio — tapping it says so plainly. The approval-queue entry renders
+  // MENTOR TRANSMISSIONS: the voice card exists only when a real
+  // audioUrl rides the post; tapping plays/pauses that clip. The
+  // approval-queue entry renders
   // only for the admin account (display gate only; mentorDrafts rules are
   // admin-only and the admin page re-checks the role server-side data).
   (function () {
     document.addEventListener('click', function (e) {
       var btn = e.target && e.target.closest ? e.target.closest('[data-mentor-voice]') : null;
       if (!btn) return;
+      var url = btn.getAttribute('data-audio-url');
+      if (!url) return;
       var note = btn.querySelector('.mv-d');
-      if (note) note.textContent = 'No clip yet \u2014 a locked-voice clip is added only if this transmission earns one.';
+      var icon = btn.querySelector('.mv-play svg path');
+      function setState(playing, label) {
+        if (icon) icon.setAttribute('d', playing ? 'M6 4h4v16H6zM14 4h4v16h-4z' : 'M6 4l14 8-14 8z');
+        if (note) note.textContent = label;
+      }
+      if (!btn._mentorAudio) {
+        btn._mentorAudio = new Audio(url);
+        btn._mentorAudio.addEventListener('ended', function () { setState(false, 'Locked-voice clip \u2014 tap to play.'); });
+        btn._mentorAudio.addEventListener('error', function () { setState(false, 'Clip could not load \u2014 tap to retry.'); btn._mentorAudio = null; });
+      }
+      var audio = btn._mentorAudio;
+      if (audio.paused) {
+        document.querySelectorAll('[data-mentor-voice]').forEach(function (other) {
+          if (other !== btn && other._mentorAudio && !other._mentorAudio.paused) {
+            other._mentorAudio.pause();
+            var on = other.querySelector('.mv-d'); if (on) on.textContent = 'Locked-voice clip \u2014 tap to play.';
+            var oi = other.querySelector('.mv-play svg path'); if (oi) oi.setAttribute('d', 'M6 4l14 8-14 8z');
+          }
+        });
+        audio.play().then(function () { setState(true, 'Playing \u2014 tap to pause.'); })
+          .catch(function () { setState(false, 'Clip could not load \u2014 tap to retry.'); });
+      } else {
+        audio.pause();
+        setState(false, 'Paused \u2014 tap to resume.');
+      }
     });
     var tries = 0;
     var iv = setInterval(function () {

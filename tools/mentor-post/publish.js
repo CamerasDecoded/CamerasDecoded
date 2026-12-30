@@ -76,6 +76,8 @@ async function main() {
           mentorLane: cur.mentorLane || "",
           mentorAccent: cur.mentorAccent || "",
           text: cur.text,
+          ...(typeof cur.audioUrl === "string" && /^(https:\/\/|\/)/.test(cur.audioUrl)
+            ? { audioUrl: cur.audioUrl } : {}),
           actionUrl: cur.actionUrl || "/missions.html",
           actionLabel: cur.actionLabel || "Enter tonight",
           targetType: "instructor",
