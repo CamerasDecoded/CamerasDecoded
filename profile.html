@@ -4161,7 +4161,15 @@
       if (photoRemove) photoRemove.addEventListener('click', async function () {
         ppClosePhotoSheet();
         if (!confirm('Remove your profile photo?')) return;
-        await userDocRef.update({ photoURL: null });
+        /* Batch the public mirror (avatarUrl) with the private
+           record — the snapshot sync heals it eventually, but an
+           immediate View-as-public raced it (owner audit 2026-12-29). */
+        var _rmBatch = db.batch();
+        _rmBatch.update(userDocRef, { photoURL: null });
+        if (currentUser) _rmBatch.set(db.collection('publicProfiles').doc(currentUser.uid),
+          { avatarUrl: '', updatedAt: firebase.firestore.FieldValue.serverTimestamp() },
+          { merge: true });
+        await _rmBatch.commit();
         var apRemove = document.getElementById('avatarPreview');
         delete apRemove.dataset.photoUrl;
         apRemove.innerHTML = '<i class="fas fa-user" style="font-size:32px;color:#555;"></i>';
@@ -4188,7 +4196,12 @@
           const up = await window.CDUpload.upload(file);
           if (up && up.url) {
             const url = up.url;
-            await userDocRef.update({ photoURL: url });
+            var _upBatch = db.batch();
+            _upBatch.update(userDocRef, { photoURL: url });
+            if (currentUser) _upBatch.set(db.collection('publicProfiles').doc(currentUser.uid),
+              { avatarUrl: url, updatedAt: firebase.firestore.FieldValue.serverTimestamp() },
+              { merge: true });
+            await _upBatch.commit();
             var apUpload = document.getElementById('avatarPreview');
             apUpload.dataset.photoUrl = url;
             apUpload.innerHTML =
@@ -4866,7 +4879,18 @@ var _pfProCache = null;
     async function ppSaveBackgrounds(lib, active, pos) {
       var payload = { coverBackgrounds: lib, coverPhoto: active };
       if (pos) payload.coverPos = ppNormCoverPos(pos);
-      await userDocRef.update(payload);
+      /* Mirror coverPhoto/coverPos to the public card in the same
+         batch (coverBackgrounds library stays private). */
+      var _bgBatch = db.batch();
+      _bgBatch.update(userDocRef, payload);
+      if (currentUser) {
+        var _bgPub = { coverPhoto: active || '',
+          updatedAt: firebase.firestore.FieldValue.serverTimestamp() };
+        if (pos) _bgPub.coverPos = ppNormCoverPos(pos);
+        _bgBatch.set(db.collection('publicProfiles').doc(currentUser.uid),
+          _bgPub, { merge: true });
+      }
+      await _bgBatch.commit();
       _ppCoverBgs = lib.slice();
       _ppCoverActive = active;
       if (pos) _ppCoverPos = ppNormCoverPos(pos);
@@ -5011,7 +5035,13 @@ var _pfProCache = null;
             lib.unshift(up.url);
             await ppSaveBackgrounds(lib.slice(0, 3), up.url, upPos);
           } else {
-            await userDocRef.update({ coverPhoto: up.url, coverPos: upPos });
+            var _cvBatch = db.batch();
+            _cvBatch.update(userDocRef, { coverPhoto: up.url, coverPos: upPos });
+            if (currentUser) _cvBatch.set(db.collection('publicProfiles').doc(currentUser.uid),
+              { coverPhoto: up.url, coverPos: upPos,
+                updatedAt: firebase.firestore.FieldValue.serverTimestamp() },
+              { merge: true });
+            await _cvBatch.commit();
             _ppCoverActive = up.url;
             _ppCoverPos = upPos;
             _ppBgPreview = null;
@@ -9197,6 +9227,17 @@ var _pfProCache = null;
       // it even for your own uid (the View-as-public preview).
       if (publicUid && (previewPublic || !viewerUid || publicUid !== viewerUid)) {
         try {
+          /* Owner previewing their own public view: heal the mirror
+             from the private record first, so a change made in
+             Settings (or any surface without a sync) never previews
+             stale (owner report 2026-12-29). Visitors skip this —
+             they cannot read the private record. */
+          if (viewerUid && viewerUid === publicUid && window.CDSocial) {
+            try {
+              var _ownSnap = await db.collection('users').doc(viewerUid).get();
+              if (_ownSnap.exists) await window.CDSocial.syncPublicProfile(_ownSnap.data());
+            } catch (e) { /* preview still renders from the mirror */ }
+          }
           var info = window.CDSocial ? await window.CDSocial.getPublicProfile(publicUid) : null;
           if (!info || !ppHasIdentity(info)) {
             document.getElementById('loadingState').innerHTML = '<p>This operator is still setting up.</p>';
