@@ -368,6 +368,17 @@
     document.body.appendChild(script);
   }
 
+  // Hire Matching reminder: second-login bottom sheet naming missing
+  // location / categories / services. Adults only, snoozes 7 days.
+  // Loader-owned like guest-pass.
+  function loadHireMatching() {
+    if (document.querySelector('script[src*="hire-matching.js"]')) return;
+    if (window.CDHireMatching) return;
+    const script = document.createElement('script');
+    script.src = '/scripts/hire-matching.js?v=20261229a';
+    document.body.appendChild(script);
+  }
+
   // UTM tracking: first-touch capture + account stamp + funnel counters.
   function loadUtm() {
     if (document.querySelector('script[src*="utm-capture.js"]')) return;
@@ -514,6 +525,7 @@
     loadUserState();
     loadAgeGate();
     loadGuestPass();
+    loadHireMatching();
     loadUtm();
     loadPresence();
     loadPartnerSeats();
