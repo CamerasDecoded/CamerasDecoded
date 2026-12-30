@@ -300,7 +300,14 @@
     var hasIdentity = !!((data.username && String(data.username).trim()) ||
                          ((data.displayName || data.name) && String(data.displayName || data.name).trim()));
     if (!hasIdentity) return Promise.resolve();
-    var badges = data.badges || {};
+    var badges = (data.badges && typeof data.badges === 'object' && !Array.isArray(data.badges)) ? data.badges : {};
+    var _defs = (window.CDBadges && typeof window.CDBadges.defs === 'function') ? window.CDBadges.defs() : null;
+    var _earnedIds = Object.keys(badges).filter(function (id) { return !_defs || !!_defs[id]; });
+    var _tk = new Date(); var _yk = new Date(Date.now() - 864e5);
+    function _dk(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+    var _lastSeen = data.lastActivityDate || data.lastActiveDate || data.lastStreakDate || data.lastXpDate;
+    var _effStreak = (_lastSeen === _dk(_tk) || _lastSeen === _dk(_yk))
+      ? (Number(data.dailyChallengeStreak || data.streakDays || data.streak || 0) || 0) : 0;
     var payload = {
       displayName: data.displayName || data.name || '',
       username: data.username || '',
@@ -324,11 +331,11 @@
       // categories field — no separate identity Focus to sync.
       role: String(data.role || 'Operator'),
       identityIntro: String(data.identityIntro || '').slice(0, 140),
-      badgeCount: Object.keys(badges).length,
+      badgeCount: _earnedIds.length,
       // Earned badge ids, so the public Awards tab can name them
       // (badgeCount alone cannot). Ids only — no dates, no progress.
-      earnedBadges: Object.keys(badges).slice(0, 200),
-      streakDays: (data.dailyStreak && data.dailyStreak.count) || data.streak || 0,
+      earnedBadges: _earnedIds.slice(0, 200),
+      streakDays: _effStreak,
       // Trophy stats the public view renders. xp/arenaWins were read by
       // the public trophy but never written here, so visitors always saw
       // them missing/zero (owner audit 2026-12-17).
@@ -1239,7 +1246,10 @@
       var username = me.username || '';
       var challenge = (tonight && tonight.challenge) || 'Tonight’s Challenge';
       var xp = typeof me.totalPoints === 'number' ? me.totalPoints : 0;
-      var streak = (me.dailyStreak && me.dailyStreak.count) || me.streak || me.dailyChallengeStreak || 0;
+      var _ls = me.lastActivityDate || me.lastActiveDate || me.lastStreakDate || me.lastXpDate;
+      var _dk2 = function (d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+      var streak = (_ls === _dk2(new Date()) || _ls === _dk2(new Date(Date.now() - 864e5)))
+        ? (Number(me.dailyChallengeStreak || me.streakDays || me.streak || 0) || 0) : 0;
       var defaultMsg = 'Shoot ' + challenge + ' with me tonight on Cameras Decoded. One photo, judged blind, no names attached. Join with my link and we both earn +100 XP after your first week and first Arena entry.';
 
       function shareBtn(act, label) {

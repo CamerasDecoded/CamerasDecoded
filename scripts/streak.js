@@ -32,10 +32,22 @@
       var snap = await ref.get();
       var data = snap.exists ? snap.data() : null;
       var s = (data && data.dailyStreak) || { last: null, count: 0 };
-      if (s.last === today) return { count: s.count || 0, secured: false };
-      var lapsed = s.last && s.last !== yest;
-      var count = (s.last === yest) ? (s.count || 0) + 1 : 1;
-      await ref.set({ dailyStreak: { last: today, count: count } }, { merge: true });
+      // ONE streak authority: dailyStreak mirrors the dashboard trio
+      // (dailyChallengeStreak/streakDays/streak + last-activity keys).
+      // Count is the max next-value of both counters so neither surface
+      // can regress the other (header 2 vs profile 1 split, 2026-12-29).
+      var lastSeen = data && (data.lastActivityDate || data.lastActiveDate || data.lastStreakDate || data.lastXpDate);
+      var trio = Number((data && (data.dailyChallengeStreak || data.streakDays || data.streak)) || 0) || 0;
+      var trioNext = lastSeen === today ? (trio || 1) : lastSeen === yest ? trio + 1 : 1;
+      var dailyNext = s.last === today ? (s.count || 1) : s.last === yest ? (s.count || 0) + 1 : 1;
+      var count = Math.max(trioNext, dailyNext);
+      if (s.last === today && lastSeen === today && trio === count) return { count: count, secured: false };
+      var lapsed = s.last && s.last !== yest && s.last !== today;
+      await ref.set({
+        dailyStreak: { last: today, count: count },
+        dailyChallengeStreak: count, streakDays: count, streak: count,
+        lastActivityDate: today, lastActiveDate: today, lastStreakDate: today, lastXpDate: today
+      }, { merge: true });
       // Feed: streak milestones land in Signal All/Following.
       if ([7, 14, 30, 60, 100, 365].indexOf(count) !== -1) {
         try {

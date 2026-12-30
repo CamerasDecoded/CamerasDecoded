@@ -31,7 +31,7 @@
 
   const vm = {
     user: { uid:'', name:'Operator', email:'', role:'Operator', tier:'free', avatar:'O' },
-    stats: { streak:0, xpToday:0, xpGoal:100, rank:'—' },
+    stats: { streak:0, xpToday:0, xpGoal:100, lifetimeXP:0, rank:'—' },
     journey: { title:'', nodes:[], completed:[], next:null, completedCount:0, total:0, pct:0 },
     activity: [],
     counts: { protocols:0, snapshots:0, posts:0 },
@@ -111,9 +111,10 @@
     const yk = cdTodayKey(yd);
     const lastSeen = pick(u, ['lastActivityDate', 'lastActiveDate', 'lastStreakDate', 'lastXpDate'], null);
     const cur = toNum(pick(u, ['dailyChallengeStreak', 'streakDays', 'streak'], 0), 0);
-    if (lastSeen === tk) return cur || 1;
-    if (lastSeen === yk) return cur + 1;
-    return 1;
+    const trioNext = lastSeen === tk ? (cur || 1) : lastSeen === yk ? cur + 1 : 1;
+    const ds = (u && u.dailyStreak && typeof u.dailyStreak === 'object') ? u.dailyStreak : {};
+    const dailyNext = ds.last === tk ? (toNum(ds.count, 0) || 1) : ds.last === yk ? toNum(ds.count, 0) + 1 : 1;
+    return Math.max(trioNext, dailyNext);
   };
   let dayRolloverFired = false;
 
@@ -191,8 +192,16 @@
       streak: effectiveStreak,
       xpToday: ledgerToday !== null ? ledgerToday : (rolledDay ? 0 : toNum(pick(u, ['xpToday','dailyXp'], 0))),
       xpGoal: toNum(pick(u, ['xpGoal','dailyXpGoal'], 100), 100),
+      lifetimeXP: toNum(u.totalPoints, 0),
       rank: pick(u, ['rank','operatorRank','level'], '—')
     };
+
+    // Milestone backfill once per load: restores XP/progress-threshold
+    // badges erased by the old reward-engine badge wipe (once-only).
+    if (!window.__cdMilestoneBackfillDone && window.CDGear && typeof window.CDGear.checkMilestones === 'function') {
+      window.__cdMilestoneBackfillDone = true;
+      try { window.CDGear.checkMilestones(window.db, uid, u); } catch (e) {}
+    }
 
     vm.counts = {
       protocols: (u.savedProtocols || []).length,
@@ -678,9 +687,10 @@
   }
 
   function renderStats() {
-    const { streak, xpToday, xpGoal, rank } = vm.stats;
+    const { streak, xpToday, xpGoal, lifetimeXP, rank } = vm.stats;
     const set = (id, v) => { const el = $(id); if (el) el.textContent = v; };
     set('statStreak', streak + (streak === 1 ? ' day' : ' days'));
+    set('statLifetimeXp', (lifetimeXP || 0).toLocaleString());
     set('statXpToday', `${xpToday} / ${xpGoal}`);
     set('statRank', rank || '—');
 
@@ -1391,8 +1401,7 @@
       if (Array.isArray(log) && log.includes(todayKey)) { closeModal($('challengeModal')); return; }
       const yd = new Date(); yd.setDate(yd.getDate() - 1);
       const yKey = cdTodayKey(yd);
-      const prevStreak = toNum(pick(u, ['dailyChallengeStreak', 'streakDays', 'streak'], 0));
-      const newStreak = (Array.isArray(log) && log.includes(yKey)) ? prevStreak + 1 : 1;
+      const newStreak = advanceStreak(u);
       const btn = $('challengeCompleteBtn');
       if (btn) btn.disabled = true;
       // Day-aware: freshDay means the stored total already belongs to today
@@ -1405,7 +1414,8 @@
       try {
         await window.db.collection('users').doc(uid).update({
           challengeLog: firebase.firestore.FieldValue.arrayUnion(todayKey),
-          dailyChallengeStreak: newStreak,
+          dailyChallengeStreak: newStreak, streakDays: newStreak, streak: newStreak,
+          dailyStreak: { last: todayKey, count: newStreak },
           ...(freshDay
             ? { xpToday: firebase.firestore.FieldValue.increment(10) }
             : { xpToday: 10, dailyXp: 10, xpTodayDate: todayKey }),
@@ -1484,7 +1494,7 @@
           totalPoints: firebase.firestore.FieldValue.increment(10),
           ['xpByDay.' + tk]: firebase.firestore.FieldValue.increment(10),
           quickDrillDays: firebase.firestore.FieldValue.arrayUnion(tk),
-          ...(drillStreak ? { dailyChallengeStreak: drillStreak, streakDays: drillStreak, streak: drillStreak } : {}),
+          ...(drillStreak ? { dailyChallengeStreak: drillStreak, streakDays: drillStreak, streak: drillStreak, dailyStreak: { last: tk, count: drillStreak } } : {}),
           lastActivityDate: tk,
           lastActiveDate: tk,
           lastStreakDate: tk,
@@ -1539,7 +1549,7 @@
           totalPoints: firebase.firestore.FieldValue.increment(20),
           ['xpByDay.' + tk]: firebase.firestore.FieldValue.increment(20),
           lessonPreviewBanked: true,
-          ...(lessonStreak ? { dailyChallengeStreak: lessonStreak, streakDays: lessonStreak, streak: lessonStreak } : {}),
+          ...(lessonStreak ? { dailyChallengeStreak: lessonStreak, streakDays: lessonStreak, streak: lessonStreak, dailyStreak: { last: tk, count: lessonStreak } } : {}),
           lastActivityDate: tk,
           lastActiveDate: tk,
           lastStreakDate: tk,
