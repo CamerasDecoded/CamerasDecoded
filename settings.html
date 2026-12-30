@@ -1885,7 +1885,18 @@ async function saveUsername() {
   var status = acctEl('usernameStatus');
   var raw = acctEl('usernameInput').value.trim().toLowerCase();
   var current = acctDocData.username || '';
-  if (raw === current) { status.textContent = 'That is already your username.'; return; }
+  if (raw === current) {
+    /* Console-set protected handle: private record carries it
+       but no claim/mirror approval stands behind it. Offer the
+       request so Admin approval legitimizes all three records. */
+    if (window.CDNamePolicy && CDNamePolicy.nameProblem(raw) === 'protected' &&
+        acctDocData.role !== 'admin') {
+      acctEl('requestHandleBtn').hidden = false;
+      status.textContent = 'That protected handle is on your account record but not approved yet. Request it so Cameras Decoded can approve the claim and public profile.';
+      return;
+    }
+    status.textContent = 'That is already your username.'; return;
+  }
   var prob = usernameProblem(raw, { current: current, role: acctDocData.role });
   if (prob === 'protected' || prob === 'reserved') {
     /* Protected identity handle: not self-serve. The operator
@@ -1959,7 +1970,9 @@ async function requestProtectedHandle() {
   var raw = acctEl('usernameInput').value.trim().toLowerCase();
   var current = acctDocData.username || '';
   var prob = usernameProblem(raw, { current: current, role: acctDocData.role });
-  if (prob !== 'protected' && prob !== 'reserved') {
+  var legitimize = raw === current && window.CDNamePolicy &&
+    CDNamePolicy.nameProblem(raw) === 'protected' && acctDocData.role !== 'admin';
+  if (!legitimize && prob !== 'protected' && prob !== 'reserved') {
     status.textContent = 'That handle does not need a request — use Save.';
     return;
   }
@@ -1995,7 +2008,9 @@ async function requestProtectedHandle() {
       status: 'open',
       createdAt: firebase.firestore.FieldValue.serverTimestamp()
     });
-    status.textContent = 'Request sent for @' + raw + '. Your current username stays @' + current + ' until the request is approved.';
+    status.textContent = legitimize
+      ? 'Request sent for @' + raw + '. Approval will write the claim and public profile to match.'
+      : 'Request sent for @' + raw + '. Your current username stays @' + current + ' until the request is approved.';
     cdToast('Handle request sent');
   } catch (e) {
     status.textContent = 'Could not send the request \u2014 check your connection and try again.';
