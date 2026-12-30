@@ -305,9 +305,41 @@
   }
   function fmtNum(n) { return Number(n).toLocaleString('en-US'); }
 
+  // Earned badge count: known defs only, same rule as profile.html's
+  // cdEarnedBadgeCount and the badge case. Raw Object.keys counted
+  // unknown ids and array indices, so More could drift from profile.
+  function earnedBadgeCount(data) {
+    var badges = (data && data.badges && typeof data.badges === 'object'
+      && !Array.isArray(data.badges)) ? data.badges : {};
+    var defs = (window.CDBadges && typeof window.CDBadges.defs === 'function')
+      ? window.CDBadges.defs() : null;
+    return Object.keys(badges).filter(function (id) {
+      return !!badges[id] && (!defs || !!defs[id]);
+    }).length;
+  }
+  // badges.js (the defs) is only tagged on some pages; load it lazily
+  // the first time the More row needs a count, then compute. On load
+  // failure compute anyway (earnedBadgeCount falls back like profile).
+  var badgeDefsLoading = false;
+  var badgeDefsWaiters = [];
+  function ensureBadgeDefs(done) {
+    if (window.CDBadges && typeof window.CDBadges.defs === 'function') { done(); return; }
+    badgeDefsWaiters.push(done);
+    if (badgeDefsLoading) return;
+    badgeDefsLoading = true;
+    var sc = document.createElement('script');
+    sc.src = '/scripts/badges.js?v=20261229d';
+    sc.onload = sc.onerror = function () {
+      badgeDefsLoading = false;
+      var w = badgeDefsWaiters; badgeDefsWaiters = [];
+      w.forEach(function (fn) { try { fn(); } catch (e) {} });
+    };
+    document.head.appendChild(sc);
+  }
+
   function computeProfileRow(data, user) {
     var xp = toNum(data.totalPoints, 0);
-    var badges = data.badges ? Object.keys(data.badges).length : 0;
+    var badges = earnedBadgeCount(data);
     var tk = cdDayKey();
     var yd = new Date(); yd.setDate(yd.getDate() - 1);
     var lastSeen = pick(data, ['lastActivityDate', 'lastActiveDate', 'lastStreakDate', 'lastXpDate'], null);
@@ -432,18 +464,21 @@
     if (typeof firebase === 'undefined' || !firebase.firestore) return;
     profileRowLoading = true;
     firebase.firestore().collection('users').doc(user.uid).get().then(function (doc) {
-      profileRowLoading = false;
-      if (!doc || !doc.exists) return;
-      profileRowData = computeProfileRow(doc.data() || {}, user);
-      profileRowLoadedAt = Date.now();
-      profileRowReadyUid = user.uid;
-      try {
-        sessionStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify({
-          uid: user.uid, at: profileRowLoadedAt, stats: profileRowData.stats,
-          unread: profileRowData.unread, nudge: profileRowData.nudge,
-          pct: profileRowData.pct }));
-      } catch (e) {}
-      renderProfileRow();
+      if (!doc || !doc.exists) { profileRowLoading = false; return; }
+      var data = doc.data() || {};
+      ensureBadgeDefs(function () {
+        profileRowLoading = false;
+        profileRowData = computeProfileRow(data, user);
+        profileRowLoadedAt = Date.now();
+        profileRowReadyUid = user.uid;
+        try {
+          sessionStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify({
+            uid: user.uid, at: profileRowLoadedAt, stats: profileRowData.stats,
+            unread: profileRowData.unread, nudge: profileRowData.nudge,
+            pct: profileRowData.pct }));
+        } catch (e) {}
+        renderProfileRow();
+      });
     }).catch(function () { profileRowLoading = false; });
   }
 
@@ -791,6 +826,16 @@
       // no close/reopen needed after a login or account switch.
       var moreOpen = document.querySelector('.cd-bn-scrim[data-cd-sheet-scrim="more"].cd-open');
       if (moreOpen && uid) loadProfileRowData();
+    });
+
+    // Writers (reward-engine, badges, streak) clear the row cache and
+    // fire cdStatsChanged on XP/badge/streak writes, so the More row
+    // never sits on stale numbers for the 5-minute cache window.
+    window.addEventListener('cdStatsChanged', function () {
+      profileRowLoadedAt = 0;
+      try { sessionStorage.removeItem(PROFILE_CACHE_KEY); } catch (e) {}
+      var moreOpen = document.querySelector('.cd-bn-scrim[data-cd-sheet-scrim="more"].cd-open');
+      if (moreOpen) loadProfileRowData();
     });
 
     var nav = buildNav();

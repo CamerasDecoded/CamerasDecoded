@@ -48,6 +48,8 @@
         dailyChallengeStreak: count, streakDays: count, streak: count,
         lastActivityDate: today, lastActiveDate: today, lastStreakDate: today, lastXpDate: today
       }, { merge: true });
+      // Bust the More-sheet profile-row cache (bottom-nav.js).
+      try { sessionStorage.removeItem('cd_profile_row'); window.dispatchEvent(new CustomEvent('cdStatsChanged')); } catch (e) {}
       // Feed: streak milestones land in Signal All/Following.
       if ([7, 14, 30, 60, 100, 365].indexOf(count) !== -1) {
         try {
