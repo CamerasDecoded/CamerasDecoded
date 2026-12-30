@@ -2013,7 +2013,17 @@ async function requestProtectedHandle() {
       : 'Request sent for @' + raw + '. Your current username stays @' + current + ' until the request is approved.';
     cdToast('Handle request sent');
   } catch (e) {
-    status.textContent = 'Could not send the request \u2014 check your connection and try again.';
+    /* Name the real failure: a rules refusal is not a connection
+       problem, and blaming the connection sent the owner chasing
+       the wrong thing (2026-12-30 first-request null-read deny). */
+    var code = (e && e.code) || '';
+    if (code.indexOf('permission-denied') !== -1) {
+      status.textContent = 'The site\u2019s name-protection rules refused this request \u2014 nothing was sent, and it is not your connection. The rules need updating before this can go through.';
+    } else if (code.indexOf('unavailable') !== -1 || code.indexOf('deadline-exceeded') !== -1 || code.indexOf('network') !== -1) {
+      status.textContent = 'Could not reach the site to send the request \u2014 check your connection and try again.';
+    } else {
+      status.textContent = 'Could not send the request' + (code ? ' (' + code + ')' : '') + ' \u2014 try again in a moment.';
+    }
   }
   btn.disabled = false;
 }
