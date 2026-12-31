@@ -104,6 +104,7 @@
       if (cam) v.camera = cam;   // stamp the user's own body
     } catch (e) {}
     v.slug = (location.pathname.split('/').pop() || 'card').replace(/\.html$/, '');
+    v.preset = true;   // a library card: rendering it saves it to the collection
     return v;
   }
 
@@ -117,7 +118,8 @@
       mode: setting('mode'), shutter: setting('shutter'), aperture: setting('aperture'),
       iso: setting('iso'), focus: setting('focus'), drive: setting('drive'), wb: setting('wb'),
       key_note: s('key_note'), inner_note: s('inner_note'),
-      slug: s('slug') || 'custom'
+      slug: s('slug') || 'custom',
+      preset: false    // builder card: no library entry to save to
     };
   }
 
@@ -296,6 +298,52 @@
   styleTag.textContent = css;
   document.head.appendChild(styleTag);
 
+  /* ---------------- save to collection ----------------
+   * Rendering a library card puts it in the operator's saved collection
+   * (users/{uid}.savedCards — the shelf the Snapshot Library page reads).
+   * Before this, SAVE CARD only downloaded a PNG and toasted "Card saved.",
+   * so a just-rendered card never appeared under saved snapshots.
+   * Auth: on camerasdecoded.com Firebase Auth is authoritative (a stale
+   * localStorage bridge UID must never save for someone else); the bridge
+   * UID is only for the settings subdomain where Auth cannot sync — same
+   * rule the card pages' own Save to Collection button follows. */
+  function resolveUid() {
+    return new Promise(function (resolve) {
+      var host = '';
+      try { host = (window.location.hostname || '').toLowerCase(); } catch (e) {}
+      if (host !== 'camerasdecoded.com' || !window.firebase || !firebase.auth) {
+        var uid = null;
+        try { uid = localStorage.getItem('cameras_decoded_uid'); } catch (e) {}
+        resolve(uid);
+        return;
+      }
+      var done = false, unsub = null;
+      function finish(u) {
+        if (done) return;
+        done = true;
+        try { if (unsub) unsub(); } catch (e) {}
+        resolve(u ? u.uid : null);
+      }
+      try { unsub = firebase.auth().onAuthStateChanged(finish); }
+      catch (e) { finish(firebase.auth().currentUser); return; }
+      setTimeout(function () {
+        try { finish(firebase.auth().currentUser); } catch (e) { finish(null); }
+      }, 4000);
+    });
+  }
+
+  // Resolves 'saved' | 'signed-out' | 'error' | 'skip' (builder card).
+  function saveToCollection(v) {
+    if (!v.preset || !v.slug) return Promise.resolve('skip');
+    if (!window.firebase || !firebase.firestore) return Promise.resolve('error');
+    return resolveUid().then(function (uid) {
+      if (!uid) return 'signed-out';
+      return firebase.firestore().collection('users').doc(uid).set({
+        savedCards: firebase.firestore.FieldValue.arrayUnion(v.slug)
+      }, { merge: true }).then(function () { return 'saved'; });
+    }).catch(function () { return 'error'; });
+  }
+
   /* ---------------- overlay + animation ---------------- */
   var GLYPHS = '\u2588\u2593\u2592\u2591<>\\/\\|01';
   var DUR = 3.0;
@@ -332,6 +380,7 @@
     var S = 603 / FW, W = 603, H = 1072;
     var finalCv = null, rects = null;
     var shown = [], done = false, raf = null, t0 = 0;
+    var collectionState = null;   // null = not attempted yet this overlay
     var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     function addLog(txt, cls) {
@@ -350,6 +399,12 @@
       ctx.drawImage(finalCv, 0, 0, W, H);
       LOG.forEach(function (l, i) { if (!shown[i]) { shown[i] = true; addLog(l[1], l[2]); } });
       done = true;
+      // A finished render of a library card lands in the saved collection,
+      // so it is there when the operator checks saved snapshots.
+      if (collectionState === null) {
+        collectionState = 'pending';
+        saveToCollection(v).then(function (state) { collectionState = state; });
+      }
       stage.classList.remove('snr-pulse');
       void stage.offsetWidth;                 // restart the pulse each run
       stage.classList.add('snr-pulse');
@@ -451,7 +506,22 @@
         a.download = 'snapshot-card-' + v.slug + '.png';
         a.href = big.toDataURL('image/png');
         document.body.appendChild(a); a.click(); a.remove();
-        if (window.cdToast) window.cdToast('Card saved.');
+        if (!v.preset) {
+          if (window.cdToast) window.cdToast('Card downloaded.');
+          return;
+        }
+        // Download is done; make sure the collection write landed too and
+        // say plainly which state the card is in.
+        var ensure = collectionState === 'saved'
+          ? Promise.resolve('saved')
+          : saveToCollection(v);
+        ensure.then(function (state) {
+          collectionState = state;
+          if (!window.cdToast) return;
+          if (state === 'saved') window.cdToast('Card saved to your collection.');
+          else if (state === 'signed-out') window.cdToast('Card downloaded. Sign in to add it to your collection.');
+          else window.cdToast('Card downloaded, but it could not be added to your collection. Check your connection and tap Save to Collection on the card page.', 'error');
+        });
       };
       img.onerror = function () { if (window.cdToast) window.cdToast('Export failed.', 'error'); };
       img.src = TEMPLATE_URL;
