@@ -1109,6 +1109,10 @@
     .sess-row-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
     .sess-name { font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
     .sess-meta { font-family: var(--mono); font-size: 12px; color: var(--green); white-space: nowrap; }
+    .sess-details { margin-top: 8px; display: grid; gap: 4px; }
+    .sess-detail { display: flex; gap: 8px; font-size: 13px; line-height: 1.45; }
+    .sess-detail b { font-family: var(--mono); font-size: 10px; letter-spacing: 1.5px; text-transform: uppercase; color: var(--text-faint); flex: 0 0 92px; padding-top: 2px; }
+    .sess-detail span { color: var(--text-muted); overflow-wrap: anywhere; }
     .sess-desc { font-size: 13px; color: var(--text-muted); margin: 4px 0 0; line-height: 1.5; overflow-wrap: anywhere; }
     .sess-actions { display: flex; gap: 6px; flex-shrink: 0; }
     .sess-form-label { display: block; font-family: var(--mono); font-size: 11px; letter-spacing: 2px; text-transform: uppercase; color: var(--text-muted); margin-top: 12px; }
@@ -2569,7 +2573,7 @@
         <!-- Sessions: the operator's priced packages (filled by
              ppRenderSessions when packages exist). -->
         <div class="pp-card" id="ppSessionsCard" style="display:none;margin-top:12px;">
-          <h3 style="font-family:var(--mono);font-size:11px;letter-spacing:2px;color:var(--text-faint);text-transform:uppercase;margin:0 0 8px;">Sessions</h3>
+          <h3 style="font-family:var(--mono);font-size:11px;letter-spacing:2px;color:var(--text-faint);text-transform:uppercase;margin:0 0 8px;">Services</h3>
           <div id="ppSessionsBody"></div>
         </div>
       </div>
@@ -2860,7 +2864,7 @@
           </div>
           <span class="pf-count" id="sessCount">0 / 6</span>
         </div>
-        <p class="biz-note">Your priced packages — these count as your services for Hire Matching. Each one shows on your public profile with its price and your booking link.</p>
+        <p class="biz-note">Your services — priced packages clients can buy. These count for Hire Matching and show on your public profile with pricing and your booking link. Showing a price is optional, but services with prices get more inquiries.</p>
         <p class="biz-note" id="sessLoading">Loading your sessions…</p>
         <div id="sessLoadFail" style="display:none;">
           <p class="biz-note">Your sessions couldn't be loaded. Nothing here can be changed until they load — your saved packages are untouched.</p>
@@ -2870,7 +2874,7 @@
         </div>
         <div id="sessRows" style="display:none;"></div>
         <div class="sess-add-wrap" id="sessAddWrap" style="display:none;">
-          <button type="button" class="biz-ghost-btn" id="sessAddBtn">Add package</button>
+          <button type="button" class="biz-ghost-btn" id="sessAddBtn">Add service</button>
         </div>
       </div>
       </div>
@@ -6728,7 +6732,17 @@ var _pfProCache = null;
             date: /^\d{4}-\d{2}-\d{2}$/.test(String(p.date || '')) ? String(p.date) : '',
             slotCount: Math.max(0, Math.min(50, Math.round(Number(p.slotCount) || 0))),
             filledCount: Math.max(0, Math.min(50, Math.round(Number(p.filledCount) || 0))),
-            waitlist: p.waitlist === true
+            waitlist: p.waitlist === true,
+            pricingModel: ['fixed','rate','starting','quote'].indexOf(p.pricingModel) !== -1 ? p.pricingModel : 'fixed',
+            priceUnit: p.priceUnit === 'halfday' ? 'halfday' : 'hour',
+            deliverables: String(p.deliverables || '').trim().slice(0, 240),
+            serviceLocation: String(p.serviceLocation || '').trim().slice(0, 120),
+            addOns: String(p.addOns || '').trim().slice(0, 240),
+            travel: String(p.travel || '').trim().slice(0, 160),
+            licensing: String(p.licensing || '').trim().slice(0, 160),
+            deposit: String(p.deposit || '').trim().slice(0, 160),
+            format: String(p.format || '').trim().slice(0, 160),
+            rush: String(p.rush || '').trim().slice(0, 160)
           };
         });
     }
@@ -6751,6 +6765,29 @@ var _pfProCache = null;
       var n = Number(p);
       if (!isFinite(n) || n <= 0) return '';
       return '$' + (Math.round(n) === n ? String(Math.round(n)) : n.toFixed(2).replace(/0+$/, '').replace(/\.$/, ''));
+    }
+    /* Four pricing models: fixed package, hourly/half-day rate,
+       starting-at, quote-based. Price display is optional — a quote
+       service (or a blank price) never invents a number. */
+    function ppSessPriceLabel(pkg) {
+      if (!pkg || pkg.pricingModel === 'quote') return 'Quote on request';
+      var price = ppSessPrice(pkg.price);
+      if (!price) return '';
+      if (pkg.pricingModel === 'starting') return 'From ' + price;
+      if (pkg.pricingModel === 'rate') return price + (pkg.priceUnit === 'halfday' ? ' / half day' : ' / hr');
+      return price;
+    }
+    function ppSessDetailsHtml(pkg) {
+      var rows = [
+        ['Deliverables', pkg.deliverables], ['Location', pkg.serviceLocation],
+        ['Add-ons', pkg.addOns], ['Travel', pkg.travel],
+        ['Licensing', pkg.licensing], ['Deposit', pkg.deposit],
+        ['Print / digital', pkg.format], ['Rush', pkg.rush]
+      ].filter(function (r) { return r[1]; });
+      if (!rows.length) return '';
+      return '<div class="sess-details">' + rows.map(function (r) {
+        return '<div class="sess-detail"><b>' + ppEsc(r[0]) + '</b><span>' + ppEsc(r[1]) + '</span></div>';
+      }).join('') + '</div>';
     }
     function ppSessAction(pkg, info) {
       var url = pkg.link ? ppNormUrl(pkg.link) : (info && info.bookingLink ? ppNormUrl(info.bookingLink) : '');
@@ -6798,15 +6835,16 @@ var _pfProCache = null;
       var html = '';
       pkgs.forEach(function (pkg) {
         var meta = [];
-        var price = ppSessPrice(pkg.price);
+        var price = ppSessPriceLabel(pkg);
         if (price) meta.push(price);
-        if (pkg.durationMinutes > 0) meta.push(pkg.durationMinutes + ' min');
+        if (pkg.durationMinutes > 0 && pkg.pricingModel !== 'rate') meta.push(pkg.durationMinutes + ' min');
         var isMini = pkg.type === 'mini';
         var title = pkg.name + (isMini && pkg.date ? ' \u2014 ' + ppMiniDateLabel(pkg) : '');
         var inner = '<div class="sess-row-head"><span class="sess-name">' + ppEsc(title) + '</span>';
         if (meta.length) inner += '<span class="sess-meta">' + ppEsc(meta.join(' \u00b7 ')) + '</span>';
         inner += '</div>';
         if (pkg.description) inner += '<p class="sess-desc">' + ppEsc(pkg.description) + '</p>';
+        inner += ppSessDetailsHtml(pkg);
         var act = ppSessAction(pkg, info);
         if (isMini) {
           var slots = Math.max(1, pkg.slotCount || 1);
@@ -6833,10 +6871,10 @@ var _pfProCache = null;
             inner += '<a class="pp-btn mini-book" href="' + ppEsc(act.url) + '" target="_blank" rel="noopener">' + ppEsc(label) + '</a>';
           }
         } else if (act && act.type === 'cal') {
-          inner += '<button class="pp-btn pp-sess-book" type="button" data-sess-cal="' + ppEsc(act.url) + '">Book</button>';
+          inner += '<button class="pp-btn pp-sess-book" type="button" data-sess-cal="' + ppEsc(act.url) + '">' + (pkg.pricingModel === 'quote' ? 'Request a quote' : 'Book') + '</button>';
           inner += '<div class="pp-calendly" hidden></div>';
         } else if (act) {
-          inner += '<a class="pp-btn pp-sess-book" href="' + ppEsc(act.url) + '" target="_blank" rel="noopener">Book</a>';
+          inner += '<a class="pp-btn pp-sess-book" href="' + ppEsc(act.url) + '" target="_blank" rel="noopener">' + (pkg.pricingModel === 'quote' ? 'Request a quote' : 'Book') + '</a>';
         }
         if (pkg.imageUrl) {
           /* Background photo under a #08080a tint. A failed load removes
@@ -7072,7 +7110,17 @@ var _pfProCache = null;
               date: str(f.date),
               slotCount: sessNum(f.slotCount),
               filledCount: sessNum(f.filledCount),
-              waitlist: (f.waitlist && f.waitlist.booleanValue) === true
+              waitlist: (f.waitlist && f.waitlist.booleanValue) === true,
+              pricingModel: str(f.pricingModel) || 'fixed',
+              priceUnit: str(f.priceUnit) || 'hour',
+              deliverables: str(f.deliverables),
+              serviceLocation: str(f.serviceLocation),
+              addOns: str(f.addOns),
+              travel: str(f.travel),
+              licensing: str(f.licensing),
+              deposit: str(f.deposit),
+              format: str(f.format),
+              rush: str(f.rush)
             };
           }).filter(function (p) { return String(p.name || '').trim(); }).slice(0, SESS_MAX);
           bizLoadFailed = false;
@@ -7401,18 +7449,43 @@ var _pfProCache = null;
       if (ctl) ctl.innerHTML = sessFormImageInnerHtml();
     }
     function sessFormHtml(pkg) {
-      var p = pkg || { name: '', price: '', durationMinutes: '', description: '', link: '', imageUrl: '', type: 'standard', date: '', slotCount: '', filledCount: 0, waitlist: false };
+      var p = pkg || { name: '', price: '', durationMinutes: '', description: '', link: '', imageUrl: '', type: 'standard', date: '', slotCount: '', filledCount: 0, waitlist: false, pricingModel: 'fixed', priceUnit: 'hour', deliverables: '', serviceLocation: '', addOns: '', travel: '', licensing: '', deposit: '', format: '', rush: '' };
       var html = '<div class="sess-form">';
       html += '<label class="sess-form-label" for="sessInType">Package type</label>';
       html += '<select class="biz-row-input" id="sessInType" data-sess-field="type"><option value="standard"' + (p.type !== 'mini' ? ' selected' : '') + '>Standard package</option><option value="mini"' + (p.type === 'mini' ? ' selected' : '') + '>Dated mini-session</option></select>';
       html += '<label class="sess-form-label" for="sessInName">Package name</label>';
       html += '<input type="text" class="biz-row-input" id="sessInName" data-sess-field="name" value="' + ppEsc(p.name) + '" placeholder="Portrait Session" autocomplete="off" />';
+      html += '<label class="sess-form-label" for="sessInModel">Pricing</label>';
+      html += '<select class="biz-row-input" id="sessInModel" data-sess-field="pricingModel">' +
+        '<option value="fixed"' + (p.pricingModel === 'fixed' || !p.pricingModel ? ' selected' : '') + '>Fixed package price</option>' +
+        '<option value="rate"' + (p.pricingModel === 'rate' ? ' selected' : '') + '>Hourly / half-day rate</option>' +
+        '<option value="starting"' + (p.pricingModel === 'starting' ? ' selected' : '') + '>Starting at</option>' +
+        '<option value="quote"' + (p.pricingModel === 'quote' ? ' selected' : '') + '>Quote on request</option></select>';
+      html += '<label class="sess-form-label" for="sessInUnit">Rate unit</label>';
+      html += '<select class="biz-row-input" id="sessInUnit" data-sess-field="priceUnit"><option value="hour"' + (p.priceUnit !== 'halfday' ? ' selected' : '') + '>Per hour</option><option value="halfday"' + (p.priceUnit === 'halfday' ? ' selected' : '') + '>Per half day</option></select>';
       html += '<label class="sess-form-label" for="sessInPrice">Price ($)</label>';
       html += '<input type="text" class="biz-row-input" id="sessInPrice" data-sess-field="price" value="' + ppEsc(p.price === '' ? '' : String(p.price)) + '" placeholder="150" inputmode="decimal" autocomplete="off" />';
       html += '<label class="sess-form-label" for="sessInDur">Duration (minutes)</label>';
       html += '<input type="text" class="biz-row-input" id="sessInDur" data-sess-field="duration" value="' + ppEsc(p.durationMinutes === '' ? '' : String(p.durationMinutes)) + '" placeholder="60" inputmode="numeric" autocomplete="off" />';
       html += '<label class="sess-form-label" for="sessInDesc">Description</label>';
       html += '<input type="text" class="biz-row-input" id="sessInDesc" data-sess-field="description" value="' + ppEsc(p.description) + '" placeholder="One hour, one location, 25 edited photos" autocomplete="off" />';
+      html += '<p class="biz-row-note">Showing a price is optional — quote-based services hide it. Services with prices get more inquiries.</p>';
+      html += '<label class="sess-form-label" for="sessInDeliverables">Deliverables</label>';
+      html += '<input type="text" class="biz-row-input" id="sessInDeliverables" data-sess-field="deliverables" maxlength="240" value="' + ppEsc(p.deliverables || '') + '" placeholder="25 edited photos, online gallery, 7-day delivery" autocomplete="off" />';
+      html += '<label class="sess-form-label" for="sessInSvcLoc">Service location</label>';
+      html += '<input type="text" class="biz-row-input" id="sessInSvcLoc" data-sess-field="serviceLocation" maxlength="120" value="' + ppEsc(p.serviceLocation || '') + '" placeholder="Your studio, on location in Minneapolis, or remote" autocomplete="off" />';
+      html += '<label class="sess-form-label" for="sessInAddOns">Add-ons</label>';
+      html += '<input type="text" class="biz-row-input" id="sessInAddOns" data-sess-field="addOns" maxlength="240" value="' + ppEsc(p.addOns || '') + '" placeholder="Extra hour $75, second shooter, prints" autocomplete="off" />';
+      html += '<label class="sess-form-label" for="sessInTravel">Travel</label>';
+      html += '<input type="text" class="biz-row-input" id="sessInTravel" data-sess-field="travel" maxlength="160" value="' + ppEsc(p.travel || '') + '" placeholder="First 25 miles included" autocomplete="off" />';
+      html += '<label class="sess-form-label" for="sessInLicensing">Licensing</label>';
+      html += '<input type="text" class="biz-row-input" id="sessInLicensing" data-sess-field="licensing" maxlength="160" value="' + ppEsc(p.licensing || '') + '" placeholder="Personal use included, commercial licensed separately" autocomplete="off" />';
+      html += '<label class="sess-form-label" for="sessInDeposit">Retainer / deposit</label>';
+      html += '<input type="text" class="biz-row-input" id="sessInDeposit" data-sess-field="deposit" maxlength="160" value="' + ppEsc(p.deposit || '') + '" placeholder="50% retainer to hold the date" autocomplete="off" />';
+      html += '<label class="sess-form-label" for="sessInFormat">Print / digital</label>';
+      html += '<input type="text" class="biz-row-input" id="sessInFormat" data-sess-field="format" maxlength="160" value="' + ppEsc(p.format || '') + '" placeholder="Digital gallery included, prints available" autocomplete="off" />';
+      html += '<label class="sess-form-label" for="sessInRush">Rush</label>';
+      html += '<input type="text" class="biz-row-input" id="sessInRush" data-sess-field="rush" maxlength="160" value="' + ppEsc(p.rush || '') + '" placeholder="48-hour rush available" autocomplete="off" />';
       html += '<label class="sess-form-label" for="sessInLink">Booking link</label>';
       html += '<input type="text" class="biz-row-input" id="sessInLink" data-sess-field="link" value="' + ppEsc(p.link) + '" placeholder="https://calendly.com/you/portrait" inputmode="url" autocomplete="off" />';
       html += '<p class="biz-row-note">Your link — a Calendly event type, your website checkout, any booking page. A Calendly link opens inline on your profile. Leave it blank to use your profile booking link.</p>';
@@ -7438,9 +7511,9 @@ var _pfProCache = null;
         html += sessFormHtml(pkg);
       } else {
         var meta = [];
-        var price = ppSessPrice(pkg.price);
+        var price = ppSessPriceLabel(pkg);
         if (price) meta.push(price);
-        if (pkg.durationMinutes > 0) meta.push(pkg.durationMinutes + ' min');
+        if (pkg.durationMinutes > 0 && pkg.pricingModel !== 'rate') meta.push(pkg.durationMinutes + ' min');
         var inner = '<div class="sess-row-head"><span class="sess-name">' + ppEsc(pkg.name) + '</span>';
         inner += '<span class="sess-actions">';
         inner += '<button type="button" class="biz-row-btn" data-act="sess-edit">Edit</button>';
@@ -7454,6 +7527,7 @@ var _pfProCache = null;
         }
         if (meta.length) inner += '<div class="sess-meta" style="margin-top:2px;">' + ppEsc(meta.join(' \u00b7 ')) + '</div>';
         if (pkg.description) inner += '<p class="sess-desc">' + ppEsc(pkg.description) + '</p>';
+        inner += ppSessDetailsHtml(pkg);
         if (pkg.link) inner += '<div class="biz-row-value">' + bizLinkFor('website', pkg.link) + '</div>';
         if (pkg.imageUrl) {
           html += `<div class="sess-row-flex"><img class="sess-thumb" src="${ppEsc(pkg.imageUrl)}" loading="lazy" decoding="async" alt="" onerror="this.style.display='none'" /><div class="sess-row-body">` + inner + '</div></div>';
@@ -7538,7 +7612,17 @@ var _pfProCache = null;
         date: date,
         slotCount: slotCount,
         filledCount: filledCount,
-        waitlist: waitlist
+        waitlist: waitlist,
+        pricingModel: ['fixed','rate','starting','quote'].indexOf(val('pricingModel')) !== -1 ? val('pricingModel') : 'fixed',
+        priceUnit: val('priceUnit') === 'halfday' ? 'halfday' : 'hour',
+        deliverables: val('deliverables').slice(0, 240),
+        serviceLocation: val('serviceLocation').slice(0, 120),
+        addOns: val('addOns').slice(0, 240),
+        travel: val('travel').slice(0, 160),
+        licensing: val('licensing').slice(0, 160),
+        deposit: val('deposit').slice(0, 160),
+        format: val('format').slice(0, 160),
+        rush: val('rush').slice(0, 160)
       };
     }
     function sessSaveList(nextList, btn, doneMsg) {
@@ -9534,6 +9618,7 @@ var _pfProCache = null;
     window.ppRenderBooking = ppRenderBooking;
     window.ppSessClean = ppSessClean;
     window.ppSessPrice = ppSessPrice;
+    window.ppSessPriceLabel = ppSessPriceLabel;
     window.ppSessAction = ppSessAction;
     window.ppToggleSessionCalendly = ppToggleSessionCalendly;
     window.ppRenderSessions = ppRenderSessions;
