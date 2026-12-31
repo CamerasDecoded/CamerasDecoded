@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<link rel="canonical" href="https://camerasdecoded.com/the-challenge.html">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>The Challenge — Cameras Decoded</title>
+  <meta name="description" content="The flagship Cameras Decoded format: Challenge, Process, Duel, Reveal. One photo, judged blind every night — building the proof that books you clients.">
+  <meta property="og:title" content="The Challenge — Cameras Decoded">
+  <meta property="og:description" content="Challenge. Process. Duel. Reveal.">
+  <meta property="og:url" content="https://camerasdecoded.com/the-challenge.html">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="https://camerasdecoded.com/cameras-decoded-logo.png">
+
+  <!-- ===== MASTER LOADER ===== -->
+  <script src="/scripts/master-loader.js?v=20261230a"></script>
+
+  <!-- ===== FIREBASE SDKs ===== -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
+
+  <!-- ===== FIREBASE INIT ===== -->
+  <script src="/scripts/firebase-init.js?v=20261007b"></script>
+
+  <!-- ===== USER STATE (auth bridge for shared header; never redirects) ===== -->
+  <script src="/scripts/user-state.js?v=20261204a"></script>
+
+  <!-- ===== SHARED COMPONENT SCRIPTS ===== -->
+  <script src="header.js?v=20261109a"></script>
+  <script src="/scripts/desktop-sidebar.js?v=20261225a"></script>
+  <!-- bottom-nav.js is loaded by master-loader – do not load it again -->
+
+  <!-- ===== FONTS & ICONS ===== -->
+  <link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Montserrat:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+  <style>
+    /* ================================================================
+       ROADMAP — Cameras Decoded
+       Shared site chrome (slim header / desktop sidebar / mobile
+       bottom nav) in the dark-neon design language. Quiet, premium,
+       mobile-first, reduced-motion safe.
+       ================================================================ */
+    :root {
+      --bg: #070708;
+      --neon: #8deb00;
+      --card: rgba(16,19,16,.88);
+      --card-solid: #101310;
+      --border: rgba(255,255,255,.09);
+      --text: #f2f4f1;
+      --muted: #a9b2a7;
+      --amber: #ffb020;
+      --ease: cubic-bezier(.22,.9,.28,1);
+      --space-sm: 12px;
+      --space-md: 24px;
+      --space-lg: 40px;
+      --space-xl: 64px;
+    }
+
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html { -webkit-text-size-adjust: 100%; }
+    body {
+      display: block !important;
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Montserrat', sans-serif;
+      line-height: 1.6;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+    /* faint signal glow up top, fading into the void */
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      background:
+        radial-gradient(720px 380px at 50% -120px, rgba(141,235,0,.07), transparent 70%),
+        radial-gradient(rgba(255,255,255,.022) 1px, transparent 1px);
+      background-size: auto, 26px 26px;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    h1, h2, h3, .mono { font-family: 'Space Mono', monospace; }
+    .green-text { color: var(--neon); }
+    .grey-text { color: var(--muted); }
+    a { text-decoration: none; color: inherit; }
+    a:focus-visible, button:focus-visible {
+      outline: 2px solid var(--neon);
+      outline-offset: 3px;
+      border-radius: 6px;
+    }
+
+    /* ---------- CONTENT WRAP (clears the floating shared header) ---------- */
+    .main-content {
+      position: relative;
+      z-index: 1;
+      max-width: 920px;
+      margin: 0 auto;
+      padding: calc(104px + env(safe-area-inset-top)) 20px 72px;
+      animation: pageIn .5s var(--ease) both;
+    }
+    @keyframes pageIn {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: none; }
+    }
+
+    /* ---------- HERO ---------- */
+    .about-hero {
+      display: flex;
+      align-items: center;
+      gap: clamp(24px, 5vw, 48px);
+      margin-bottom: 44px;
+      flex-wrap: wrap;
+    }
+    .about-globe-container { flex: 0 1 230px; max-width: 230px; margin: 0 auto; }
+    .about-globe-container img {
+      width: 100%;
+      height: auto;
+      border-radius: 50%;
+      border: 1px solid var(--border);
+      box-shadow: 0 0 70px rgba(141,235,0,.10);
+      display: block;
+      object-fit: cover;
+    }
+    .about-text-container { flex: 1 1 300px; min-width: 260px; }
+    .about-text-container .mono {
+      font-size: 12px;
+      letter-spacing: 4px;
+      color: var(--neon);
+      margin-bottom: 10px;
+      text-transform: uppercase;
+    }
+    .about-text-container h1 {
+      font-family: 'Montserrat', sans-serif;
+      font-weight: 800;
+      font-size: clamp(42px, 7vw, 64px);
+      line-height: 1;
+      letter-spacing: -1.5px;
+      margin-bottom: 14px;
+      color: var(--text);
+    }
+    .about-signature {
+      color: var(--muted);
+      font-size: 13px;
+      font-family: 'Space Mono', monospace;
+      line-height: 1.7;
+    }
+
+    .rm-rule { border: 0; border-top: 1px solid var(--border); margin: 40px 0; }
+
+    /* ---------- CONTENT CARDS ---------- */
+    .about-content-block {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: clamp(22px, 4vw, 34px);
+      max-width: 800px;
+      margin: 0 auto 18px;
+      text-align: center;
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+    }
+    .about-content-block h3 {
+      font-size: 12px;
+      letter-spacing: 3px;
+      text-transform: uppercase;
+      color: var(--text);
+      font-weight: 700;
+      margin-bottom: 18px;
+    }
+    /* status dot: live = neon, in progress = amber, coming soon = grey */
+    .about-content-block h3::before {
+      content: "";
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--neon);
+      margin-right: 10px;
+      vertical-align: 1px;
+      box-shadow: 0 0 12px rgba(141,235,0,.7);
+    }
+    .about-content-block:nth-of-type(4) h3::before {
+      background: var(--amber);
+      box-shadow: 0 0 12px rgba(255,176,32,.55);
+    }
+    .about-content-block:nth-of-type(5) h3::before {
+      background: #7d847b;
+      box-shadow: none;
+    }
+    .about-content-block p {
+      color: var(--muted);
+      font-size: 15px;
+      margin-bottom: 14px;
+      line-height: 1.75;
+    }
+    .about-content-block p:last-child { margin-bottom: 0; }
+    .about-content-block ul {
+      list-style: none;
+      text-align: left;
+      display: inline-block;
+      margin: 6px auto 0;
+      padding: 0;
+      max-width: 600px;
+    }
+    .about-content-block ul li {
+      margin-bottom: 12px;
+      font-size: 15px;
+      color: var(--muted);
+      padding-left: 26px;
+      position: relative;
+      line-height: 1.55;
+    }
+    .about-content-block ul li:last-child { margin-bottom: 0; }
+    .about-content-block ul li::before {
+      content: "→";
+      color: var(--neon);
+      position: absolute;
+      left: 0;
+      font-family: 'Space Mono', monospace;
+    }
+
+    /* ---------- THE ONE LOUD CTA ---------- */
+    .btn-neon-block {
+      display: inline-block;
+      padding: 14px 30px;
+      background: var(--neon);
+      color: #0b0d0b;
+      border: none;
+      border-radius: 12px;
+      font-family: 'Space Mono', monospace;
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: .5px;
+      box-shadow: 0 0 28px rgba(141,235,0,.28);
+      transition: transform .2s var(--ease), box-shadow .2s var(--ease);
+    }
+    .btn-neon-block:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 0 44px rgba(141,235,0,.42);
+      color: #0b0d0b;
+    }
+
+    /* ---------- FOOTER ---------- */
+    .footer {
+      border-top: 1px solid var(--border);
+      padding-top: 30px;
+      margin-top: var(--space-xl);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      font-size: 12px;
+      color: var(--muted);
+      text-align: center;
+      font-family: 'Space Mono', monospace;
+    }
+    .footer .socials {
+      display: flex;
+      justify-content: center;
+      gap: 22px;
+    }
+    .footer .socials a {
+      color: var(--muted);
+      font-size: 18px;
+      transition: color .2s;
+    }
+    .footer .socials a:hover { color: var(--neon); }
+    .footer .footer-links {
+      display: flex;
+      justify-content: center;
+      gap: 8px 20px;
+      flex-wrap: wrap;
+    }
+    .footer .footer-links a { color: var(--muted); transition: color .2s; }
+    .footer .footer-links a:hover { color: var(--neon); }
+    .footer .footer-links a.footer-active { color: var(--neon); }
+
+    /* ---------- SCROLL TO TOP ---------- */
+    #scrollTopBtn {
+      position: fixed;
+      bottom: calc(28px + env(safe-area-inset-bottom));
+      right: 24px;
+      visibility: hidden;
+      opacity: 0;
+      width: 46px;
+      height: 46px;
+      border-radius: 50%;
+      border: 1px solid rgba(141,235,0,.4);
+      background: rgba(10,12,10,.9);
+      color: var(--neon);
+      cursor: pointer;
+      font-size: 18px;
+      z-index: 60;
+      font-family: 'Space Mono', monospace;
+      transition: opacity .3s, visibility .3s, transform .2s var(--ease), background .2s;
+      box-shadow: 0 4px 18px rgba(0,0,0,.5);
+    }
+    #scrollTopBtn.show { visibility: visible; opacity: 1; }
+    #scrollTopBtn:hover {
+      background: var(--neon);
+      color: #0b0d0b;
+      transform: translateY(-2px);
+    }
+
+    /* ---------- MOBILE ---------- */
+    @media (max-width: 768px) {
+      .main-content {
+        padding: calc(92px + env(safe-area-inset-top)) 16px calc(128px + env(safe-area-inset-bottom));
+      }
+      .about-hero { flex-direction: column; text-align: center; margin-bottom: 36px; }
+      .about-text-container { text-align: center; }
+      .about-globe-container { max-width: 180px; }
+      #scrollTopBtn {
+        bottom: calc(96px + env(safe-area-inset-bottom));
+        right: 16px;
+      }
+    }
+
+    /* ---------- REDUCED MOTION ---------- */
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+      .main-content { animation: none; }
+    }
+
+    .code-lead{font-family:'Space Mono',monospace;font-size:clamp(20px,5vw,30px);line-height:1.35;color:#fff;margin:8px 0 16px}
+    .code-lead span{color:var(--neon)}
+    .code-title-img{max-width:min(420px,100%);min-width:0;height:auto;display:block}
+    .about-content-block ul{list-style:none}
+    .about-content-block li{padding:10px 0;border-bottom:1px solid rgba(255,255,255,.06)}
+    .about-content-block li:last-child{border-bottom:none}
+    .code-close{font-family:'Space Mono',monospace;color:var(--neon);font-size:18px;text-align:center;margin:40px 0 8px}
+
+    .story-lead{font-family:'Space Mono',monospace;font-size:clamp(20px,5vw,30px);line-height:1.35;color:#fff;margin:8px 0 16px}
+    .story-lead span{color:var(--neon)}
+    .story-title-img{max-width:min(420px,100%);min-width:0;height:auto;display:block}
+    .story-quote{font-size:17px;color:#fff;line-height:1.7;font-style:italic}
+    .story-cta{display:flex;flex-direction:column;gap:12px;align-items:center;margin:36px 0 8px}
+    .story-cta .btn-neon-block{width:min(420px,100%);text-align:center;min-height:52px}
+    .story-ghost{display:inline-block;width:min(420px,100%);text-align:center;padding:14px 30px;border:1px solid var(--border);border-radius:12px;font-family:'Space Mono',monospace;font-size:14px;color:var(--text);background:rgba(255,255,255,.03)}
+    .story-ghost:hover{color:var(--neon);border-color:rgba(141,235,0,.4)}
+    .story-signoff{text-align:center;color:var(--muted);font-family:'Space Mono',monospace;font-size:13px;margin-top:28px;line-height:1.8}
+    .story-signoff strong{color:#fff;letter-spacing:2px}
+    @media (max-width:640px){
+      .about-content-block{background:transparent;border:0;border-radius:0;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;padding:22px 4px;margin-bottom:0;border-bottom:1px solid var(--border)}
+      .story-title-img{margin:0 auto}
+    }
+
+    .chk-progress{max-width:800px;margin:0 auto 18px;text-align:center;font-family:'Space Mono',monospace;color:var(--muted);font-size:13px}
+    .chk-bar{height:8px;border:1px solid var(--border);border-radius:99px;overflow:hidden;margin:10px 0;background:rgba(255,255,255,.04)}
+    .chk-fill{height:100%;width:0;background:var(--neon);transition:width .35s var(--ease)}
+    .chk-item{display:flex;gap:14px;align-items:flex-start;text-align:left;padding:14px 0;border-bottom:1px solid rgba(255,255,255,.06)}
+    .chk-item:last-child{border-bottom:none}
+    .chk-box{flex:0 0 26px;width:26px;height:26px;margin-top:2px;border:1px solid rgba(141,235,0,.5);border-radius:7px;background:rgba(141,235,0,.05);cursor:pointer;position:relative}
+    .chk-item.done .chk-box{background:var(--neon)}
+    .chk-item.done .chk-box::after{content:"";position:absolute;left:8px;top:4px;width:7px;height:13px;border:solid #0b0d0b;border-width:0 3px 3px 0;transform:rotate(42deg)}
+    .chk-item h4{font-size:16px;color:#fff;margin-bottom:3px}
+    .chk-item h4 a{color:#fff}.chk-item h4 a:hover{color:var(--neon)}
+    .chk-item p{font-size:14px;margin:0}
+    .chk-live{font-family:'Space Mono',monospace;font-size:11px;letter-spacing:2px;color:var(--neon)}
+  
+    .ep{text-align:left;padding:18px 0;border-bottom:1px solid rgba(255,255,255,.06)}
+    .ep:last-child{border-bottom:none}
+    .ep-num{font-family:'Space Mono',monospace;font-size:11px;letter-spacing:2px;color:var(--neon)}
+    .ep h4{font-size:19px;color:#fff;margin:4px 0 8px;line-height:1.3}
+    .ep p{font-size:14px;margin:0 0 10px}
+    .ep ol{margin:0 0 12px 20px;color:var(--muted);font-size:14px;line-height:1.7}
+    .ep .try{color:#fff;font-size:14px}
+    .ep .try span{color:var(--neon);font-family:'Space Mono',monospace;font-size:11px;letter-spacing:2px}
+    .ep-foot{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:12px}
+    .ep-door{font-family:'Space Mono',monospace;font-size:13px;color:var(--neon)}
+    .ep-done{margin-left:auto;display:flex;gap:8px;align-items:center;background:none;border:0;color:var(--muted);font-family:'Space Mono',monospace;font-size:12px;cursor:pointer}
+    .ep.done h4{color:var(--muted)}
+  </style>
+</head>
+<body>
+  <main class="main-content" id="mainContent">
+    <div class="about-hero"><div class="about-text-container">
+        <div class="mono green-text">THE FLAGSHIP FORMAT</div>
+        <h1><img class="story-title-img" src="/custom-site-titles/the-challenge.png?v=20261231a" alt="THE CHALLENGE" onerror="this.style.display='none';document.getElementById('tcTitleFallback').hidden=false"></h1>
+        <span id="tcTitleFallback" hidden style="font-family:'Space Mono',monospace;font-size:34px;font-weight:700">THE CHALLENGE</span>
+        <div class="story-lead">Challenge. Process. Duel. <span>Reveal.</span></div>
+        <p>Your photos, judged blind every night — building the proof that books you clients. This is how one night becomes a story: a prompt in the morning, the thinking behind the frame, a blind vote with names off, and a winner whose process and proof connect in public.</p>
+    </div></div>
+    <hr class="rm-rule">
+    <div class="about-content-block"><h3>The four stages</h3>
+      <div class="ep" style="display:block"><span class="ep-num">STAGE 01 — MORNING</span><h4>The Challenge</h4><p>One prompt, plain enough to shoot today with the camera already in your hands. One window. One leading line. Small lights. The constraint is the teacher — it removes excuses and makes every entry answer the same question.</p><p class="try"><span>YOUR MOVE</span><br>Shoot one honest frame before entries close at 7 PM CST.</p><div class="ep-foot"><a class="ep-door" href="/missions.html?utm_source=the-challenge&utm_medium=page&utm_campaign=flagship-challenge">See tonight's challenge →</a></div></div>
+      <div class="ep" style="display:block"><span class="ep-num">STAGE 02 — BEFORE THE VOTE</span><h4>The Process</h4><p>Post the decision behind the frame in the Signal: where you stood, what light you chose, what you rejected. Process is where photographers learn from each other — and where clients see how you think, not just what you shot.</p><p class="try"><span>YOUR MOVE</span><br>Name one decision. “I exposed for the bright side and let the shadow fall.”</p><div class="ep-foot"><a class="ep-door" href="/feed.html?utm_source=the-challenge&utm_medium=page&utm_campaign=flagship-process">Open the Signal →</a></div></div>
+      <div class="ep" style="display:block"><span class="ep-num">STAGE 03 — 7 TO 11 PM CST</span><h4>The Duel</h4><p>Entries go to the Arena wall with names off. No followers, no reputation, no story — the work stands alone and photographers vote on the frame in front of them. Blind is not a gimmick. It is the only honest scoreboard.</p><p class="try"><span>YOUR MOVE</span><br>Vote on the work. Your eye gets sharper every night you judge.</p><div class="ep-foot"><a class="ep-door" href="/missions.html?utm_source=the-challenge&utm_medium=page&utm_campaign=flagship-duel">Enter the Arena →</a></div></div>
+      <div class="ep" style="display:block"><span class="ep-num">STAGE 04 — 11 PM CST</span><h4>The Reveal</h4><p>The winner is named, the name comes back to the frame, and the result lands on the operator profile as evidence. Process, proof, and person connect — the record clients can actually evaluate.</p><p class="try"><span>YOUR MOVE</span><br>Win or learn. Either way, tomorrow's prompt is already coming.</p><div class="ep-foot"><a class="ep-door" href="/hire.html?utm_source=the-challenge&utm_medium=page&utm_campaign=flagship-reveal">See proof become opportunity →</a></div></div>
+    </div>
+    <div class="about-content-block"><h3>Named formats around the flagship</h3>
+      <div class="ep" style="display:block"><span class="ep-num">A CLOSER LOOK</span><h4>One frame, taken apart</h4><p>A single photograph examined decision by decision — light, position, timing, edit. What made it work, stated plainly enough to steal.</p></div>
+      <div class="ep" style="display:block"><span class="ep-num">BEHIND THE IMAGE</span><h4>The shoot behind the shot</h4><p>The setup, the failures, the frame before the frame. Process as story, from real Arena nights.</p></div>
+      <div class="ep" style="display:block"><span class="ep-num">THE PHOTOGRAPHER'S EYE</span><h4>How operators see</h4><p>One operator, one way of seeing. What they notice first, what they walk past, what they refuse to shoot.</p></div>
+      <div class="ep" style="display:block"><span class="ep-num">PHOTOGRAPHER PROFILES</span><h4>Work first, title last</h4><p>Operators presented by their record: entries, wins, services, and the proof behind the name.</p><div class="ep-foot"><a class="ep-door" href="/hire.html?utm_source=the-challenge&utm_medium=page&utm_campaign=flagship-profiles">Meet the operators →</a></div></div>
+      <div class="ep" style="display:block"><span class="ep-num">BEYOND THE PHOTOGRAPH</span><h4>What the work opens</h4><p>Gigs, clients, and careers built on evidence. The business side of proof, without the hype.</p><div class="ep-foot"><a class="ep-door" href="/gigs.html?utm_source=the-challenge&utm_medium=page&utm_campaign=flagship-beyond">See the gig board →</a></div></div>
+      <div class="ep" style="display:block"><span class="ep-num">DECODE THIS</span><h4>One problem per episode</h4><p>The education series: a real camera problem, the fix in plain steps, one frame to shoot tonight.</p><div class="ep-foot"><a class="ep-door" href="/decode-this.html?utm_source=the-challenge&utm_medium=page&utm_campaign=flagship-decode">Watch the decode →</a></div></div>
+    </div>
+    <div class="about-content-block"><h3>Evidence, kept separate</h3>
+      <p>Community voting and expert judgment are different kinds of evidence, and Cameras Decoded never blends them into one score. A blind Arena win says photographers chose the work without knowing the name. That is exactly what it proves — no more, no less.</p>
+    </div>
+    <div class="story-cta">
+      <a class="btn-neon-block" href="/missions.html?utm_source=the-challenge&utm_medium=page&utm_campaign=flagship">Enter tonight's challenge free</a>
+      <a class="story-ghost" href="/learn.html?utm_source=the-challenge&utm_medium=page&utm_campaign=flagship">Start learning your camera</a>
+      <button class="story-ghost" id="chkShare" type="button">Share The Challenge</button>
+    </div>
+    <div class="code-close">Judged blind. Proven nightly.</div>
+<!-- FOOTER (Roadmap link glowing) -->
+    <footer class="footer">
+      <div>© 2026 Cameras Decoded. All rights reserved.</div>
+      <div class="socials">
+        <a href="https://www.youtube.com/@CamerasDecoded"><i class="fab fa-youtube"></i></a>
+        <a href="https://www.tiktok.com/@cameras.decoded"><i class="fab fa-tiktok"></i></a>
+        <a href="https://www.instagram.com/camerasdecoded/reels/"><i class="fab fa-instagram"></i></a>
+        <a href="https://www.facebook.com/profile.php?id=61553594660326"><i class="fab fa-facebook-f"></i></a>
+        <a href="https://camerasdecoded.substack.com"><i class="fas fa-bookmark"></i></a>
+        <a href="/podcast.html" aria-label="Podcast"><i class="fas fa-podcast"></i></a>
+      </div>
+      <div>© Cameras Decoded — The Entity transmits. The Signal Keeper builds. You decode.</div>
+      <div class="footer-links" style="margin-bottom: 10px;">
+        <a href="roadmap.html">Roadmap</a> ·
+        <a href="story.html">Our Story</a> ·
+        <a href="checklist.html">Checklist</a> ·
+        <a href="decode-this.html">Decode This</a> ·
+        <a href="the-challenge.html" class="footer-active">The Challenge</a> ·
+        <a href="operator-code.html">The Operator Code</a> ·
+        <a href="blog-updates.html">Blog/Updates</a> ·
+        <a href="faq.html">FAQ</a> ·
+        <a href="contact.html">Contact</a> ·
+        <a href="podcast.html">Podcast</a> ·
+        <a href="partners.html">Partners</a> ·
+        <a href="agents.html">For AI Assistants</a>
+      </div>
+      <div class="footer-links">
+        <a href="terms.html">Privacy/Terms</a>
+        <a href="mailto:signal@camerasdecoded.com">signal@camerasdecoded.com</a>
+      </div>
+    </footer>
+  </main>
+
+  <script>
+  (function(){
+    document.getElementById('chkShare').addEventListener('click',function(){
+      var url='https://camerasdecoded.com/the-challenge.html?utm_source=share&utm_medium=the-challenge&utm_campaign=flagship';
+      var text='The Challenge \u2014 Challenge, Process, Duel, Reveal. Judged blind, proven nightly.';
+      if(navigator.share){navigator.share({title:'The Challenge',text:text,url:url}).catch(function(){});}
+      else if(navigator.clipboard){navigator.clipboard.writeText(text+' '+url);this.textContent='Link copied';}
+    });
+  })();
+  </script>
+  <script src="/scripts/ptr.js?v=20261229a"></script>
+</body>
+</html>
