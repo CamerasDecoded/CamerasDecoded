@@ -16,10 +16,44 @@ const firebaseConfig = {
 // is undefined and the old bare `firebase.apps.length` threw, killing every
 // page that loads this script. Pages degrade gracefully through their own
 // null guards (window.auth / window.db stay null).
+// APP CHECK (2026-12-31, audit SEC-023): site-wide initialization,
+// enforcement OFF. Activating here — before Auth/Firestore are
+// touched — makes every request from these pages carry an App
+// Check token (reCAPTCHA Enterprise, same site key Ask CD already
+// used; the key is a public identifier, not a secret). Nothing is
+// blocked by this code: Firestore/Auth enforcement is a separate
+// Firebase console switch the owner flips only after the App
+// Check metrics show verified traffic dominating. Enforcing
+// before that would lock out pages that do not initialize App
+// Check yet (index/login/signup and the snapshot library inline-
+// init Firebase) and any client the token exchange fails for.
+// Pages load firebase-app-check-compat.js right before this file;
+// if it is missing or blocked, activation is skipped silently and
+// the page works exactly as before.
+const CD_APPCHECK_SITE_KEY = "6LceZgsuAAAAAEr58SvWK_xMykG2AUgJkqvWPVN9";
+window.CD_FIREBASE_CONFIG = firebaseConfig;
+window.CD_APPCHECK_SITE_KEY = CD_APPCHECK_SITE_KEY;
+
+function cdActivateAppCheck() {
+  if (window.__cdAppCheckStarted) return;
+  try {
+    if (typeof firebase === 'undefined' || !firebase.apps || !firebase.apps.length) return;
+    if (typeof firebase.appCheck !== 'function') return;
+    window.__cdAppCheckStarted = true;
+    firebase.appCheck().activate(
+      new firebase.appCheck.ReCaptchaEnterpriseProvider(CD_APPCHECK_SITE_KEY),
+      true /* isTokenAutoRefreshEnabled */
+    );
+  } catch (e) {
+    console.warn('App Check activation skipped:', e && e.message);
+  }
+}
+
 if (typeof firebase !== 'undefined' && firebase.apps) {
   if (!firebase.apps.length) {
     firebase.initializeApp(firebaseConfig);
   }
+  cdActivateAppCheck();
 
   // Auto-detect long-polling: use the fast WebChannel transport when it works,
   // fall back to long-polling only when the network needs it. (Forced
