@@ -3,16 +3,25 @@
    them keeps credit), counts one click per visitor per day per campaign, and
    stamps users/{uid}.utm at signup. Entries/Pro/guide/founding increment the
    same campaign counter doc. Every write fails soft: until the utmCampaigns
-   rules are pasted, counters silently no-op and nothing blocks the page. */
+   rules are pasted, counters silently no-op and nothing blocks the page.
+   2026-12-30: loaded on landing, blog articles, snapshot cards, signup/login
+   too — surfaces without Firebase (blog) queue counter bumps in localStorage
+   and flush them on the next page that has Firebase; a short poll covers
+   script order (this file before firebase-init) on the pages that do. */
 (function () {
   'use strict';
-  var KEY = 'cd_utm', CLICK_KEY = 'cd_utm_clicks';
+  var KEY = 'cd_utm', CLICK_KEY = 'cd_utm_clicks', PENDING_KEY = 'cd_utm_pending';
   function clean(v) { return String(v || '').toLowerCase().replace(/[^a-z0-9._-]/g, '-').slice(0, 64); }
   function read() { try { return JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { return null; } }
-  function db() { try { return (window.db) || (window.firebase && firebase.firestore()); } catch (e) { return null; } }
+  function db() {
+    try {
+      if (window.db) return window.db;
+      if (window.firebase && firebase.apps && firebase.apps.length && firebase.firestore) return firebase.firestore();
+    } catch (e) {}
+    return null;
+  }
   function docId(u) { return [u.source, u.medium, u.campaign, u.content || '-'].join('|'); }
-  function bump(u, field, by) {
-    var d = db(); if (!d || !u || !u.campaign) return;
+  function writeBump(d, u, field, by) {
     try {
       var inc = firebase.firestore.FieldValue.increment(by || 1);
       var patch = { source: u.source, medium: u.medium, campaign: u.campaign, content: u.content || '', term: u.term || '',
@@ -20,6 +29,27 @@
       patch[field] = inc;
       d.collection('utmCampaigns').doc(docId(u)).set(patch, { merge: true }).catch(function () {});
     } catch (e) {}
+  }
+  function bump(u, field, by) {
+    if (!u || !u.campaign) return;
+    var d = db();
+    if (d) { writeBump(d, u, field, by); return; }
+    // No Firebase on this surface (blog articles): queue for the next page that has it.
+    try {
+      var pending = JSON.parse(localStorage.getItem(PENDING_KEY) || '[]');
+      if (pending.length < 50) { pending.push({ u: u, field: field, by: by || 1 }); localStorage.setItem(PENDING_KEY, JSON.stringify(pending)); }
+    } catch (e) {}
+  }
+  function flushPending() {
+    var d = db(); if (!d) return false;
+    try {
+      var pending = JSON.parse(localStorage.getItem(PENDING_KEY) || '[]');
+      if (pending.length) {
+        localStorage.removeItem(PENDING_KEY);
+        pending.forEach(function (p) { if (p && p.u && p.field) writeBump(d, p.u, p.field, p.by); });
+      }
+    } catch (e) {}
+    return true;
   }
   // Capture on landing.
   try {
@@ -47,9 +77,24 @@
       return d.collection('users').doc(user.uid).set({ utm: u }, { merge: true }).then(function () { bump(u, 'signups'); });
     }).catch(function () {});
   }
-  try {
-    if (window.firebase && firebase.auth) firebase.auth().onAuthStateChanged(function (user) { if (user) stamp(user); });
-  } catch (e) {}
+  var authBound = false;
+  function bindAuth() {
+    if (authBound) return true;
+    try {
+      if (window.firebase && firebase.apps && firebase.apps.length && firebase.auth) {
+        firebase.auth().onAuthStateChanged(function (user) { if (user) stamp(user); });
+        authBound = true;
+      }
+    } catch (e) {}
+    return authBound;
+  }
+  // Firebase may init after this script (or never, on blog): poll briefly.
+  var tries = 0;
+  (function poll() {
+    var flushed = flushPending(), bound = bindAuth();
+    if ((flushed && bound) || ++tries > 20) return;
+    setTimeout(poll, 500);
+  })();
   window.CDUTM = {
     tag: read,
     event: function (name, by) { bump(read(), name, by); },
