@@ -11,6 +11,15 @@
 (function () {
   "use strict";
 
+  // UTM first-touch capture: articles are a search/Facebook landing surface
+  // with no master-loader. No Firebase here, so counters queue in
+  // localStorage and flush on the next app page; the tag itself stamps signup.
+  if (!window.CDUTM && !document.querySelector('script[src*="utm-capture.js"]')) {
+    var utmScript = document.createElement("script");
+    utmScript.src = "/scripts/utm-capture.js?v=20261230a";
+    document.head.appendChild(utmScript);
+  }
+
   var MIN_WIDTH = 1100;
   var INDEX_URL = "/blog/search-index.json";
 

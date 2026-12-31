@@ -384,7 +384,7 @@
     if (document.querySelector('script[src*="utm-capture.js"]')) return;
     if (window.CDUTM) return;
     const script = document.createElement('script');
-    script.src = '/scripts/utm-capture.js?v=20261228a';
+    script.src = '/scripts/utm-capture.js?v=20261230a';
     document.body.appendChild(script);
   }
 
