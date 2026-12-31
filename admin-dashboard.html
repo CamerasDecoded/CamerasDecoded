@@ -1001,6 +1001,18 @@
       </div>
     </div>
 
+        <!-- GIG APPLICATIONS (client notify queue) -->
+    <div class="notif-panel" id="gigApplicationsPanel">
+      <div class="panel-header">
+        <h3><i class="fas fa-briefcase"></i> Gig Applications <span id="gaCount" class="pro-req-count" hidden></span></h3>
+        <span style="font-size:12px; color:var(--text-muted);">Pass each application to the client</span>
+      </div>
+      <p class="mentor-queue-note">Operators who applied from the public Gig Board cannot see client contact. Each row joins the application to the private gig: tap Email client to send the introduction with the operator profile link. Matched operators already reach the client direct.</p>
+      <div id="gaList" class="bc-list" aria-live="polite">
+        <p class="bc-empty">Loading gig applications…</p>
+      </div>
+    </div>
+
     <!-- EXAM CERTIFICATES (verification queue) -->
     <div class="notif-panel" id="certPanel">
       <div class="panel-header">
@@ -3619,7 +3631,7 @@
   var MAP = {
     tonight: ['scPlatform','scNeeds',null,'guestPassPanel',null,'admJumpLinks'],
     queues: ['proRequestsPanel','wallClaimsPanel','impersonationPanel','protectedHandlePanel','mentorQueue',
-             'instructorApplicationsPanel','partnerApplicationsPanel','partnerSeatRequestsPanel',
+             'gigApplicationsPanel','instructorApplicationsPanel','partnerApplicationsPanel','partnerSeatRequestsPanel',
              'retakeRequestsPanel','certPanel','reviewsPanel'],
     campaigns: ['admCampaignsPanel'],
     people: [null,'partnerTenantsPanel'],
@@ -3722,6 +3734,65 @@
     } catch (e) {}
   }
   loadResults();
+})();
+</script>
+<script>
+/* Gig applications notify queue: collectionGroup read is admin-only in
+   rules. Joins each application to its private hireGigs doc for the
+   client email; introduction is a mailto the owner sends, so no client
+   contact ever reaches unmatched applicants. */
+(function () {
+  var tries = 0;
+  var iv = setInterval(function () {
+    tries++;
+    var ready = typeof firebase !== 'undefined' && firebase.apps && firebase.apps.length;
+    if (!ready && tries <= 60) return;
+    clearInterval(iv);
+    if (!ready) return;
+    var db = firebase.firestore();
+    firebase.auth().onAuthStateChanged(function (u) {
+      var list = document.getElementById('gaList');
+      if (!list) return;
+      if (!u) { list.innerHTML = '<p class="bc-empty">Sign in as Admin to see gig applications.</p>'; return; }
+      db.collectionGroup('applications').orderBy('createdAt', 'desc').limit(50).get()
+        .then(function (snap) {
+          var apps = [];
+          snap.forEach(function (doc) { apps.push({ ref: doc.ref, d: doc.data() || {} }); });
+          return Promise.all(apps.map(function (a) {
+            return a.ref.parent.parent.get().then(function (g) {
+              a.gig = g.exists ? (g.data() || {}) : {};
+            }).catch(function () { a.gig = {}; });
+          })).then(function () { return apps; });
+        })
+        .then(function (apps) {
+          var count = document.getElementById('gaCount');
+          if (count) { count.hidden = !apps.length; count.textContent = String(apps.length); }
+          if (!apps.length) { list.innerHTML = '<p class="bc-empty">No gig applications yet.</p>'; return; }
+          list.innerHTML = '';
+          apps.forEach(function (a) {
+            var esc = function (x) { return String(x == null ? '' : x).replace(/[&<>"]/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); };
+            var profile = 'https://camerasdecoded.com/profile.html?u=' + encodeURIComponent(a.d.uid || '');
+            var subject = encodeURIComponent('Application for your ' + (a.gig.shoot || 'photo') + ' job — Cameras Decoded');
+            var body = encodeURIComponent('Hi ' + (a.gig.clientName || 'there') + ',\n\n' +
+              (a.d.name || 'An operator') + ' applied for your ' + (a.gig.shoot || 'photo') + ' job in ' + (a.gig.city || 'your city') + ' on Cameras Decoded.' +
+              (a.d.note ? '\n\nTheir note: ' + a.d.note : '') +
+              '\n\nTheir profile and proof: ' + profile + '\n\nJudged blind. Proven nightly.\nCameras Decoded');
+            var row = document.createElement('div');
+            row.className = 'bc-row';
+            row.innerHTML = '<div><b>' + esc(a.d.name || 'Operator') + '</b> applied — ' +
+              esc([a.gig.shoot, a.gig.city].filter(Boolean).join(' · ') || 'Gig') +
+              (a.d.note ? '<br><span style="color:var(--text-muted)">' + esc(a.d.note) + '</span>' : '') +
+              '<br><a href="' + profile + '" target="_blank" rel="noopener">Operator profile</a>' +
+              (a.gig.clientEmail ? ' · <a href="mailto:' + esc(a.gig.clientEmail) + '?subject=' + subject + '&body=' + body + '">Email client introduction</a>' : ' · Client email unavailable') +
+              '</div>';
+            list.appendChild(row);
+          });
+        })
+        .catch(function () {
+          list.innerHTML = '<p class="bc-empty">Could not load gig applications. If the public gig mirror rules are not pasted yet, this queue stays empty until they are.</p>';
+        });
+    });
+  }, 100);
 })();
 </script>
 </body>

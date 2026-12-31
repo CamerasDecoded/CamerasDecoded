@@ -612,8 +612,7 @@ document.addEventListener('DOMContentLoaded', function () {
       return;
     }
     var matched = OPS.filter(matches).slice(0, 12).map(function (o) { return o.uid; });
-    if (!matched.length || !window.db ||
-        typeof firebase === 'undefined' || !firebase.firestore) {
+    if (!window.db || typeof firebase === 'undefined' || !firebase.firestore) {
       status.textContent = 'Could not send the gig — nothing was saved. Book a matched operator above instead.';
       return;
     }
@@ -622,27 +621,47 @@ document.addEventListener('DOMContentLoaded', function () {
     btn.disabled = true;
     btn.textContent = 'Sending…';
     status.textContent = '';
-    window.db.collection('hireGigs').add({
-      clientName: name,
-      clientEmail: email,
-      details: details,
-      shoot: answers.c || '',
-      city: answers.city || '',
-      budget: Number(answers.b) || 0,
-      timing: answers.w || 'flex',
-      matchedUids: matched,
-      status: 'open',
-      source: 'hire-intake',
+    /* Private gig + public mirror in one batch, same id. The mirror
+       (publicGigs) carries shoot/city/budget/timing/details only —
+       never client name or email — so the board can list the job
+       publicly while contact stays with matched operators and Admin.
+       If the mirror rules are not pasted yet the batch refuses; with
+       matched operators we fall back to the private gig alone so the
+       send never breaks, and say so in the confirmation. */
+    var gigRef = window.db.collection('hireGigs').doc();
+    var priv = {
+      clientName: name, clientEmail: email, details: details,
+      shoot: answers.c || '', city: answers.city || '',
+      budget: Number(answers.b) || 0, timing: answers.w || 'flex',
+      matchedUids: matched, status: 'open', source: 'hire-intake',
       createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    };
+    var pub = {
+      details: details, shoot: priv.shoot, city: priv.city,
+      budget: priv.budget, timing: priv.timing,
+      matchedCount: matched.length, status: 'open', source: 'hire-intake',
+      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    };
+    var batch = window.db.batch();
+    batch.set(gigRef, priv);
+    batch.set(window.db.collection('publicGigs').doc(gigRef.id), pub);
+    var mirrored = true;
+    batch.commit().catch(function () {
+      mirrored = false;
+      if (!matched.length) throw new Error('no-match-no-mirror');
+      return gigRef.set(priv);
     }).then(function () {
       gigSent = true;
       gigSending = false;
       document.getElementById('gigForm').classList.remove('on');
       document.getElementById('note').textContent =
-        'Gig sent. Matched operators can apply from the Gig Board — watch your email.';
+        mirrored ? 'Gig sent. It is listed on the Gig Board without your contact details — watch your email for applications.'
+                 : 'Gig sent to matched operators. Watch your email.';
       document.getElementById('sub').textContent =
-        'Gig sent to ' + matched.length + ' matched operator' +
-        (matched.length === 1 ? '' : 's') + '. They apply from Earn and reach you by email.';
+        matched.length
+          ? 'Gig sent to ' + matched.length + ' matched operator' +
+            (matched.length === 1 ? '' : 's') + (mirrored ? ' and listed publicly on the Gig Board. Applications reach you by email.' : '. They apply from Earn and reach you by email.')
+          : 'No operator matched yet, so the job is listed publicly on the Gig Board. Applications reach you by email.';
     }).catch(function () {
       gigSending = false;
       btn.disabled = false;

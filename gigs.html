@@ -94,7 +94,7 @@ h1[hidden]{display:none}.hero-line{font-size:34px;line-height:1.08;letter-spacin
   <div class="eyebrow">GIG BOARD · EARN</div>
   <img class="title-img" src="/custom-site-titles/gig-board.png?v=20261231a" alt="Gig Board" onerror="this.style.display='none';this.nextElementSibling.hidden=false"><h1 hidden>Gig Board</h1>
   <p class="hero-line">Let your next client find you.</p>
-  <p class="lede">Clients post the job on Hire. Operators matched by what they shoot, where they are, budget and timing see the gig here — and in Earn — then apply direct. Your proof does the talking: judged blind, proven nightly.</p>
+  <p class="lede">Clients post the job on Hire. Open jobs list here without client contact details. Matched operators see contact direct; any signed-in operator can apply and Cameras Decoded passes the application to the client. Your proof does the talking: judged blind, proven nightly.</p>
 
   <div class="doors">
     <a class="door primary" href="/hire.html"><b>Post a job</b><span>Clients: tell Cynetis-7 the shoot, city, budget and timing. Matched operators get the gig. No account needed.</span></a>
@@ -103,12 +103,12 @@ h1[hidden]{display:none}.hero-line{font-size:34px;line-height:1.08;letter-spacin
 
   <div class="how" aria-label="How the gig board works">
     <div><i>01</i><p><b>Client posts.</b> One short intake on Hire — shoot type, city, budget, timing, details.</p></div>
-    <div><i>02</i><p><b>Matching runs.</b> The gig goes to operators whose categories and location fit. Client contact stays private to matched operators only.</p></div>
-    <div><i>03</i><p><b>You apply.</b> Add a short note, apply from the board, then reach the client at their email. No middleman, no cut.</p></div>
+    <div><i>02</i><p><b>Matching runs.</b> The gig goes to operators whose categories and location fit, and lists publicly without client name or email. Contact stays private to matched operators and Admin.</p></div>
+    <div><i>03</i><p><b>You apply.</b> Matched operators reach the client direct. Applying from the public listing routes your note and profile to the client through Cameras Decoded. No cut.</p></div>
   </div>
 
   <div class="board-head">
-    <div><div class="label">GIGS MATCHED TO YOU</div><div class="count"><span id="count">0</span><small>OPEN GIGS</small></div></div>
+    <div><div class="label">OPEN GIGS</div><div class="count"><span id="count">0</span><small>OPEN GIGS</small></div></div>
   </div>
 
   <form class="filters" id="filters" aria-label="Filter gigs">
@@ -126,7 +126,7 @@ h1[hidden]{display:none}.hero-line{font-size:34px;line-height:1.08;letter-spacin
     </label>
   </form>
 
-  <p class="status" id="status" role="status">Loading gigs matched to you…</p>
+  <p class="status" id="status" role="status">Loading open gigs…</p>
   <div id="list"></div>
   <div class="empty" id="empty" hidden></div>
 </main>
@@ -189,10 +189,11 @@ document.addEventListener('DOMContentLoaded', function () {
     });
     countEl.textContent = String(GIGS.length);
     listEl.innerHTML = '';
-    if (!user) { emptyEl.hidden = true; return; }
+    var TEASER = 3;
+    var visible = user ? rows : rows.slice(0, TEASER);
     if (!GIGS.length) {
       emptyEl.hidden = false;
-      emptyEl.innerHTML = 'No gigs matched to you yet. Clients match on specialty and location first — ' +
+      emptyEl.innerHTML = 'No open gigs on the board yet. Clients match on specialty and location first — ' +
         '<a href="/profile.html">set what you shoot and where you are</a>, add services with prices, ' +
         'and keep entering the Arena so your proof stands beside your name. ' +
         'Clients post new jobs on <a href="/hire.html">Hire</a>.';
@@ -204,7 +205,7 @@ document.addEventListener('DOMContentLoaded', function () {
       return;
     }
     emptyEl.hidden = true;
-    rows.forEach(function (g) {
+    visible.forEach(function (g) {
       var d = g.d;
       var row = document.createElement('article');
       row.className = 'gig';
@@ -213,9 +214,13 @@ document.addEventListener('DOMContentLoaded', function () {
         '<div class="gig-top"><div class="gig-title">' + esc(title) + '</div>' +
         '<div class="gig-when">' + esc(whenText(d)) + '</div></div>' +
         '<div class="gig-sub">' + esc(budgetText(d.budget)) + ' · ' + esc(timingText(d.timing)) + '</div>';
-      if (d.details) html += '<div class="gig-details">' + esc(d.details) + '</div>';
-      html += '<div class="gig-contact">' + esc(d.clientName || 'Client') +
-        (d.clientEmail ? ' · <a href="mailto:' + esc(d.clientEmail) + '">' + esc(d.clientEmail) + '</a>' : '') + '</div>';
+      if (d.details) html += '<div class="gig-details">' + esc(user ? d.details : (d.details.length > 140 ? d.details.slice(0, 140) + '…' : d.details)) + '</div>';
+      if (g.matched && d.clientEmail) {
+        html += '<div class="gig-contact">Matched to you · ' + esc(d.clientName || 'Client') +
+          ' · <a href="mailto:' + esc(d.clientEmail) + '">' + esc(d.clientEmail) + '</a></div>';
+      } else {
+        html += '<div class="gig-contact">Client contact stays private — your application and profile are passed to the client.</div>';
+      }
       if (g.applied) html += '<span class="applied-tag">APPLIED</span>';
       row.innerHTML = html;
 
@@ -224,7 +229,7 @@ document.addEventListener('DOMContentLoaded', function () {
       note.maxLength = 500;
       note.placeholder = 'Short note to the client — why you, one or two lines (optional)';
       note.setAttribute('aria-label', 'Application note');
-      if (g.applied) note.hidden = true;
+      if (g.applied || !user) note.hidden = true;
       row.appendChild(note);
 
       var actions = document.createElement('div');
@@ -233,8 +238,14 @@ document.addEventListener('DOMContentLoaded', function () {
       msg.className = 'gig-msg';
       msg.setAttribute('role', 'status');
 
-      var appRef = db.collection('hireGigs').doc(g.id).collection('applications').doc(user.uid);
-      if (!g.applied) {
+      var appRef = user ? db.collection('hireGigs').doc(g.id).collection('applications').doc(user.uid) : null;
+      if (!user) {
+        var signBtn = document.createElement('a');
+        signBtn.className = 'apply'; signBtn.href = '/login.html';
+        signBtn.textContent = 'Sign in to apply';
+        signBtn.style.display = 'inline-flex'; signBtn.style.alignItems = 'center'; signBtn.style.textDecoration = 'none';
+        actions.appendChild(signBtn);
+      } else if (!g.applied) {
         var applyBtn = document.createElement('button');
         applyBtn.type = 'button';
         applyBtn.className = 'apply';
@@ -254,7 +265,7 @@ document.addEventListener('DOMContentLoaded', function () {
           }).catch(function () {
             applyBtn.disabled = false;
             applyBtn.textContent = 'Apply — try again';
-            msg.textContent = 'Application did not save. Nothing was sent — try again.';
+            msg.textContent = 'Application did not save. Nothing was sent — if this listing is new, its application door may still be opening. Try again shortly.';
           });
         };
         actions.appendChild(applyBtn);
@@ -281,6 +292,19 @@ document.addEventListener('DOMContentLoaded', function () {
       row.appendChild(msg);
       listEl.appendChild(row);
     });
+    if (!user && rows.length > TEASER) {
+      var more = document.createElement('div');
+      more.className = 'empty';
+      more.innerHTML = (rows.length - TEASER) + ' more open gig' + (rows.length - TEASER === 1 ? '' : 's') +
+        ' on the board. <a href="/login.html">Sign in</a> to see the full board and apply — ' +
+        'or <a href="/signup.html">create your operator profile</a> so clients can match to you direct.';
+      listEl.appendChild(more);
+    } else if (!user && rows.length) {
+      var join = document.createElement('div');
+      join.className = 'empty';
+      join.innerHTML = '<a href="/login.html">Sign in</a> to apply, or <a href="/signup.html">create your operator profile</a> so clients can match to you direct.';
+      listEl.appendChild(join);
+    }
   }
 
   ['fSearch', 'fTiming', 'fState', 'fSort'].forEach(function (id) {
@@ -300,51 +324,57 @@ document.addEventListener('DOMContentLoaded', function () {
       return;
     }
     db = firebase.firestore();
-    firebase.auth().onAuthStateChanged(function (u) {
+    function loadBoard(u) {
       user = u;
-      GIGS = [];
-      if (!u) {
-        countEl.textContent = '0';
-        setStatus('<a href="/login.html">Sign in</a> to see gigs matched to you. ' +
-          'Clients: <a href="/hire.html">post the job on Hire</a> — no account needed.');
-        render();
-        return;
-      }
-      setStatus('Loading gigs matched to you…');
-      db.collection('users').doc(u.uid).get().then(function (snap) {
-        var data = snap.exists ? (snap.data() || {}) : {};
-        operatorName = data.displayName || data.username || 'Operator';
-      }).catch(function () {});
-      db.collection('hireGigs')
-        .where('matchedUids', 'array-contains', u.uid)
-        .limit(50).get()
+      var pubP = db.collection('publicGigs').where('status', '==', 'open').limit(50).get()
         .then(function (snap) {
-          var gigs = [];
+          var out = [];
+          snap.forEach(function (doc) { out.push({ id: doc.id, d: doc.data() || {}, applied: false, matched: false }); });
+          return out;
+        }).catch(function () { return []; });
+      var matchP = u ? db.collection('hireGigs').where('matchedUids', 'array-contains', u.uid).limit(50).get()
+        .then(function (snap) {
+          var out = [];
           snap.forEach(function (doc) {
             var d = doc.data() || {};
             if (d.status && d.status !== 'open') return;
-            gigs.push({ id: doc.id, d: d, applied: false });
+            out.push({ id: doc.id, d: d, applied: false, matched: true });
           });
-          return Promise.all(gigs.map(function (g) {
-            return db.collection('hireGigs').doc(g.id)
-              .collection('applications').doc(u.uid).get()
-              .then(function (appSnap) { g.applied = appSnap.exists; })
-              .catch(function () {});
-          })).then(function () { return gigs; });
-        })
-        .then(function (gigs) {
-          GIGS = gigs;
-          var applied = gigs.filter(function (g) { return g.applied; }).length;
-          setStatus(gigs.length
-            ? gigs.length + (gigs.length === 1 ? ' gig' : ' gigs') + ' matched to you' +
-              (applied ? ' · ' + applied + ' applied' : '') + '. Client contact shows only to matched operators.'
-            : 'No gigs matched to you yet.');
-          render();
-        })
-        .catch(function () {
-          setStatus('Gigs could not load right now. Your matched gigs also stand in Earn on the dashboard.');
-          render();
-        });
+          return out;
+        }).catch(function () { return []; }) : Promise.resolve([]);
+      Promise.all([pubP, matchP]).then(function (parts) {
+        var byId = {};
+        parts[0].forEach(function (g) { byId[g.id] = g; });
+        parts[1].forEach(function (g) { byId[g.id] = g; }); /* matched private record wins: carries contact */
+        var gigs = Object.keys(byId).map(function (k) { return byId[k]; });
+        var appliedP = u ? Promise.all(gigs.map(function (g) {
+          return db.collection('hireGigs').doc(g.id).collection('applications').doc(u.uid).get()
+            .then(function (appSnap) { g.applied = appSnap.exists; }).catch(function () {});
+        })) : Promise.resolve();
+        return appliedP.then(function () { return gigs; });
+      }).then(function (gigs) {
+        GIGS = gigs;
+        var matched = gigs.filter(function (g) { return g.matched; }).length;
+        var applied = gigs.filter(function (g) { return g.applied; }).length;
+        setStatus(gigs.length
+          ? gigs.length + (gigs.length === 1 ? ' open gig' : ' open gigs') +
+            (u ? (matched ? ' · ' + matched + ' matched to you' : '') + (applied ? ' · ' + applied + ' applied' : '') + '.'
+               : '. Showing a preview — sign in for the full board.')
+          : 'No open gigs right now. Clients: <a href="/hire.html">post the job on Hire</a> — no account needed.');
+        render();
+      }).catch(function () {
+        setStatus('Gigs could not load right now. Clients can still post on <a href="/hire.html">Hire</a>.');
+        render();
+      });
+    }
+    firebase.auth().onAuthStateChanged(function (u) {
+      if (u) {
+        db.collection('users').doc(u.uid).get().then(function (snap) {
+          var data = snap.exists ? (snap.data() || {}) : {};
+          operatorName = data.displayName || data.username || 'Operator';
+        }).catch(function () {});
+      }
+      loadBoard(u);
     });
   }, 100);
 });
