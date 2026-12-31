@@ -1,0 +1,32 @@
+name: Score validator
+
+# Reports self-inflated XP / badges / streak / exam / leaderboard
+# anomalies (SEC-023 slice C). Report-only: flags land in the run
+# log and stats/scoreAudit; no score is ever rewritten by this job.
+# Free-tier substitute for server-side scoring (Cloud Functions
+# would need Blaze billing).
+#
+# Service-account pattern mirrors leaderboard-counter.yml exactly:
+#   repo secret FIREBASE_SERVICE_ACCOUNT (whole JSON).
+
+on:
+  schedule:
+    - cron: '45 6 * * *'  # 1:45am CDT daily, after leaderboard counter
+  workflow_dispatch:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install firebase-admin
+        run: npm install
+        working-directory: tools/score-validator
+      - name: Run the validator
+        run: node validator.js
+        working-directory: tools/score-validator
+        env:
+          SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
