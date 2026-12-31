@@ -167,6 +167,122 @@
     return aside;
   }
 
+
+  /* --- Article template v2: entrance, dek, byline, caption, ending, related --- */
+
+  function buildEntrance() {
+    if (document.querySelector(".cd-entrance")) return;
+    var bar = document.createElement("header");
+    bar.className = "cd-entrance";
+    bar.innerHTML =
+      '<a class="cd-entrance-brand" href="/">' +
+      '<span class="cd-entrance-name">Cameras <span>Decoded</span></span>' +
+      '<span class="cd-entrance-tag">Judged blind. Proven nightly.</span></a>' +
+      '<a class="cd-entrance-cta" href="/missions.html">Enter tonight\u2019s challenge free</a>';
+    document.body.insertBefore(bar, document.body.firstChild);
+  }
+
+  function buildDekAndByline(article) {
+    var h1 = article.querySelector("h1");
+    var metaDesc = document.querySelector('meta[name="description"]');
+    if (h1 && metaDesc && metaDesc.content && !article.querySelector(".cd-dek")) {
+      var dek = document.createElement("p");
+      dek.className = "cd-dek";
+      dek.textContent = metaDesc.content;
+      h1.insertAdjacentElement("afterend", dek);
+    }
+    var meta = article.querySelector(".meta");
+    if (meta && !meta.querySelector(".cd-byline")) {
+      var by = document.createElement("span");
+      by.className = "cd-byline";
+      by.textContent = "By Cameras Decoded";
+      meta.insertBefore(document.createTextNode(" \u00b7 "), meta.firstChild);
+      meta.insertBefore(by, meta.firstChild);
+    }
+  }
+
+  function buildCaption(article) {
+    var img = article.querySelector("img.hero-img");
+    if (!img || img.closest("figure")) return;
+    var caption = img.getAttribute("data-caption") || "";
+    var credit = img.getAttribute("data-credit") || "";
+    if (!caption && !credit) return;
+    var fig = document.createElement("figure");
+    fig.className = "cd-hero";
+    img.parentNode.insertBefore(fig, img);
+    fig.appendChild(img);
+    var cap = document.createElement("figcaption");
+    cap.className = "cd-caption";
+    cap.textContent = caption + (caption && credit ? " " : "") + credit;
+    fig.appendChild(cap);
+  }
+
+  function buildEnding(article) {
+    if (article.querySelector(".cd-ending")) return;
+    var sec = document.createElement("section");
+    sec.className = "cd-ending";
+    sec.innerHTML =
+      "<h2>Put your eye to the test</h2>" +
+      "<p>Reading builds knowledge. Proof builds reputation. Enter one photo " +
+      "tonight, judged blind where no names or followers count, or start " +
+      "learning your mirrorless camera from Chapter 1.</p>" +
+      '<div class="cd-ending-actions">' +
+      '<a class="cd-ending-primary" href="/missions.html">Enter tonight\u2019s challenge free</a>' +
+      '<a class="cd-ending-secondary" href="/learn.html">Start Chapter 1 free</a>' +
+      "</div>";
+    var back = article.querySelector(".back");
+    if (back) article.insertBefore(sec, back);
+    else article.appendChild(sec);
+  }
+
+  function buildRelated(article, currentSlug) {
+    if (article.querySelector(".cd-related")) return;
+    fetch("/scripts/learn-index.json", { credentials: "same-origin" })
+      .then(function (r) { if (!r.ok) throw new Error("index"); return r.json(); })
+      .then(function (data) {
+        var items = (data.items || []).filter(function (i) { return i.type === "article"; });
+        var current = items.filter(function (i) {
+          return i.url === "/blog/" + currentSlug + ".html";
+        })[0];
+        var topics = current && current.topics ? current.topics : [];
+        var scored = items
+          .filter(function (i) { return i.url !== "/blog/" + currentSlug + ".html"; })
+          .map(function (i) {
+            var score = (i.topics || []).filter(function (t) {
+              return topics.indexOf(t) !== -1;
+            }).length;
+            return { item: i, score: score };
+          })
+          .sort(function (a, b) {
+            return b.score - a.score ||
+              String(b.item.date || "").localeCompare(String(a.item.date || ""));
+          })
+          .slice(0, 3);
+        if (!scored.length) return;
+        var sec = document.createElement("section");
+        sec.className = "cd-related";
+        sec.setAttribute("aria-label", "Related field notes");
+        var h = document.createElement("h2");
+        h.textContent = "Related field notes";
+        sec.appendChild(h);
+        scored.forEach(function (s) {
+          var a = document.createElement("a");
+          a.className = "cd-related-row";
+          a.href = s.item.url;
+          a.innerHTML =
+            (s.item.img ? '<img src="' + escHtml(s.item.img) + '" alt="" loading="lazy">' : "") +
+            '<span><span class="cd-related-title">' + escHtml(s.item.title) + "</span>" +
+            (s.item.date ? '<span class="cd-related-meta" style="display:block">' + escHtml(new Date(s.item.date + "T12:00:00").toLocaleDateString("en-US",{month:"long",day:"numeric",year:"numeric"})) + "</span>" : "") +
+            "</span>";
+          sec.appendChild(a);
+        });
+        var back = article.querySelector(".back");
+        if (back) article.insertBefore(sec, back);
+        else article.appendChild(sec);
+      })
+      .catch(function () { /* related is enhancement only */ });
+  }
+
   function enhance() {
     var article = document.querySelector("article");
     if (!article || document.querySelector(".cd-rail-left")) return;
@@ -174,6 +290,12 @@
     // Current slug from URL: /blog/some-slug.html
     var m = window.location.pathname.match(/\/blog\/([^/]+)\.html/);
     var currentSlug = m ? m[1] : "";
+
+    buildEntrance();
+    buildDekAndByline(article);
+    buildCaption(article);
+    buildEnding(article);
+    buildRelated(article, currentSlug);
 
     // Fixed-position sidebars — appended to body, no grid needed.
     // The article stays exactly as-is, centered by its own styles.
