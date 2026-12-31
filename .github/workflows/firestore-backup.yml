@@ -1,0 +1,51 @@
+name: Firestore backup (encrypted)
+
+# Weekly encrypted backup of all Firestore collections (SEC-023).
+# The repo is public and Actions artifacts on a public repo are
+# downloadable by anyone, so the artifact is AES-256-GCM ciphertext
+# only — see tools/firestore-backup/README.md. Requires the
+# FIRESTORE_BACKUP_PASSPHRASE repo secret; without it the run fails
+# loudly on purpose instead of silently backing up nothing.
+# Sunday 08:17 UTC = 3:17 AM CST / 4:17 AM CDT, low-traffic window
+# for the Spark daily read quota this shares with the live site.
+
+on:
+  schedule:
+    - cron: '17 8 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firestore-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install firebase-admin (locked)
+        working-directory: tools/firestore-backup
+        run: npm ci --no-audit --no-fund
+      - name: Run backup codec/encryption tests
+        working-directory: tools/firestore-backup
+        run: node test.js
+      - name: Back up Firestore (encrypted)
+        working-directory: tools/firestore-backup
+        run: node backup.js
+        env:
+          SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          BACKUP_PASSPHRASE: ${{ secrets.FIRESTORE_BACKUP_PASSPHRASE }}
+          OUTPUT_FILE: ${{ github.workspace }}/backup-out/firestore-backup-${{ github.run_id }}.enc
+      - name: Upload encrypted backup artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: firestore-backup-${{ github.run_id }}
+          path: backup-out/*.enc
+          retention-days: 30
+          if-no-files-found: error
