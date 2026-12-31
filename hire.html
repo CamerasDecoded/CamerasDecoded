@@ -368,9 +368,28 @@ document.addEventListener('DOMContentLoaded', function () {
   }
   function minPrice(o) {
     var prices = (Array.isArray(o.sessions) ? o.sessions : [])
+      .filter(function (s) { return s && s.pricingModel !== 'quote'; })
       .map(function (s) { return Number(s && s.price) || 0; })
       .filter(function (p) { return p > 0; });
     return prices.length ? Math.min.apply(null, prices) : 0;
+  }
+  /* Service line for the wall card: what an operator sells and the
+     honest entry price across the four pricing models (fixed,
+     hourly/half-day, starting-at, quote). Quote-only operators say
+     so instead of inventing a number. */
+  function serviceLine(o) {
+    var svcs = (Array.isArray(o.sessions) ? o.sessions : [])
+      .filter(function (s) { return s && String(s.name || '').trim(); });
+    if (!svcs.length) return '';
+    var priced = svcs.filter(function (s) { return s.pricingModel !== 'quote' && Number(s.price) > 0; });
+    var count = svcs.length + (svcs.length === 1 ? ' service' : ' services');
+    if (!priced.length) return count + ' \u00b7 quote on request';
+    var low = priced.slice().sort(function (a, b) { return Number(a.price) - Number(b.price); })[0];
+    var amt = '$' + Math.round(Number(low.price)).toLocaleString();
+    var label = low.pricingModel === 'rate'
+      ? amt + (low.priceUnit === 'halfday' ? ' / half day' : ' / hr')
+      : 'from ' + amt;
+    return count + ' \u00b7 ' + label;
   }
 
   /* ---- Avatar ring color: the operator's cover-harmonized ring ----
@@ -650,6 +669,7 @@ document.addEventListener('DOMContentLoaded', function () {
       var line = [catsLine, o.place].filter(Boolean).join(' — ');
       a.innerHTML = face + '<b>' + esc(o.name) + '</b>' +
         (line ? '<span>' + esc(line) + '</span>' : '') +
+        (serviceLine(o) ? '<span>' + esc(serviceLine(o)) + '</span>' : '') +
         '<span class="proof">' + esc(proofText(o) + (o.profilePriority === 'hire' ? ' \u00b7 Hire priority' : o.profilePriority === 'compete' ? ' \u00b7 Compete priority' : '')) + '</span>';
       grid.appendChild(a);
       ringColorFor(o, a, Math.min(i, 40) * 60);
