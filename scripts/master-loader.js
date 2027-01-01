@@ -462,6 +462,18 @@
     render();
   }
 
+  // Cynetis-7 voice glow: when she speaks (Hear Her, mentor clips,
+  // transmissions), a blue/purple/pink/orange glow rises from the bottom
+  // of the screen with her voice volume. voice-glow.js auto-hooks every
+  // audio element; ambient theme loop excluded inside it.
+  function loadVoiceGlow() {
+    if (document.querySelector('script[src*="voice-glow.js"]')) return;
+    if (window.CDVoiceGlow) return;
+    const script = document.createElement('script');
+    script.src = '/scripts/voice-glow.js?v=20270101a';
+    document.body.appendChild(script);
+  }
+
   function loadProCheckout() {
     if (document.querySelector('script[src*="pro-checkout.js"]')) return;
     if (window.CDPro) return;
@@ -535,6 +547,7 @@
     loadPaywall();
     loadNotifications();
     loadSound();
+    loadVoiceGlow();
     injectBottomNavContainer();
     loadBottomNav();
     loadInstall();
