@@ -22,7 +22,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 
   <!-- ===== MASTER LOADER ===== -->
-  <script src="/scripts/master-loader.js?v=20270101b"></script>
+  <script src="/scripts/master-loader.js?v=20270101c"></script>
 
   <!-- ===== FIREBASE SDKs ===== -->
   <script defer src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
@@ -1936,6 +1936,43 @@ body{background:#050705!important}
     }
 
     /* ---------- sheets ---------- */
+    /* Dialog focus handling: remember who opened the dialog, move
+       focus inside it, keep Tab inside while it is open, and return
+       focus to the opener on close. */
+    var amLastFocus = null;
+    function amFocusables(box) {
+      return Array.prototype.slice.call(box.querySelectorAll(
+        'button:not([disabled]), a[href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])'
+      )).filter(function (n) { return !n.hidden && n.offsetParent !== null; });
+    }
+    function amTrapFocus(box) {
+      if (!box || box.__amTrap) return;
+      box.__amTrap = true;
+      box.addEventListener('keydown', function (e) {
+        if (e.key !== 'Tab') return;
+        var f = amFocusables(box);
+        if (!f.length) return;
+        var first = f[0], last = f[f.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      });
+    }
+    function amEnterDialog(box) {
+      amLastFocus = document.activeElement;
+      amTrapFocus(box);
+      requestAnimationFrame(function () {
+        var f = amFocusables(box);
+        var target = box.querySelector('[data-autofocus]') || f[0] || box;
+        if (target === box && !box.hasAttribute('tabindex')) box.setAttribute('tabindex', '-1');
+        try { target.focus({ preventScroll: true }); } catch (e) {}
+      });
+    }
+    function amExitDialog() {
+      if (amLastFocus && document.contains(amLastFocus)) {
+        try { amLastFocus.focus({ preventScroll: true }); } catch (e) {}
+      }
+      amLastFocus = null;
+    }
     function openSheet(id) {
       var v = el('amVeil'), s = el(id);
       if (!v || !s) return;
@@ -1943,6 +1980,7 @@ body{background:#050705!important}
       requestAnimationFrame(function () {
         v.classList.add('open'); s.classList.add('open');
       });
+      amEnterDialog(s);
     }
     function closeSheets() {
       var v = el('amVeil'), s = el('amScoreSheet');
@@ -1951,6 +1989,7 @@ body{background:#050705!important}
       setTimeout(function () { if (s && !s.classList.contains('open')) s.hidden = true; }, reduced ? 0 : 340);
       var bz = el('amBizSheet');
       if (bz && bz.classList.contains('open')) bizCancel();
+      amExitDialog();
     }
 
     /* ---------- lightbox ---------- */
@@ -1966,7 +2005,7 @@ body{background:#050705!important}
       if (img) { img.removeAttribute('src'); if (e.imgUrl) img.src = e.imgUrl; }
       renderLbBody(st, e);
       var lb = el('amLightbox');
-      if (lb) { lb.hidden = false; requestAnimationFrame(function () { lb.classList.add('open'); }); }
+      if (lb) { lb.hidden = false; requestAnimationFrame(function () { lb.classList.add('open'); }); amEnterDialog(lb); }
     }
     function renderLbBody(st, e) {
       var meta = el('amLbMeta'), vote = el('amLbVote');
@@ -2034,8 +2073,10 @@ body{background:#050705!important}
     }
     function closeLightbox() {
       var lb = el('amLightbox');
+      var wasOpen = lb && lb.classList.contains('open');
       if (lb) { lb.classList.remove('open'); setTimeout(function () { if (lb && !lb.classList.contains('open')) lb.hidden = true; }, reduced ? 0 : 280); }
       lbCtx = null;
+      if (wasOpen) amExitDialog();
     }
 
     /* ---------- lightbox: swipe down to dismiss ---------- */
