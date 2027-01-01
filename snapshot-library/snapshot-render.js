@@ -292,7 +292,10 @@
     '.snr-row button:active{transform:scale(.97)}',
     '.snr-row button[disabled]{opacity:.25;pointer-events:none}',
     '.snr-signin-veil{position:fixed;inset:0;background:rgba(2,3,2,.72);z-index:10003;display:flex;align-items:flex-end;justify-content:center}',
-    '.snr-signin-sheet{width:min(100vw,460px);background:#070907;border-top:1px solid #2c3f1c;border-radius:18px 18px 0 0;padding:22px 22px calc(20px + env(safe-area-inset-bottom));color:#e8f0e2;font-family:Montserrat,system-ui,sans-serif;box-sizing:border-box}',
+    '.snr-signin-sheet{width:min(100vw,460px);max-height:94dvh;overflow-y:auto;background:#070907;border-top:1px solid #2c3f1c;border-radius:18px 18px 0 0;padding:22px 22px calc(20px + env(safe-area-inset-bottom));color:#e8f0e2;font-family:Montserrat,system-ui,sans-serif;box-sizing:border-box}',
+    '.snr-save-img{display:block;width:min(52vw,220px);aspect-ratio:1206/2144;object-fit:cover;border-radius:10px;border:1px solid #2c3f1c;margin:0 auto 14px;-webkit-touch-callout:default}',
+    '.snr-signin-sheet button[disabled]{opacity:.35;pointer-events:none}',
+    '.snr-save-img[hidden]{display:none}',
     '.snr-signin-eyebrow{font:700 11px "Space Mono",monospace;letter-spacing:.22em;color:#9fe870}',
     '.snr-signin-sheet h3{margin:8px 0 6px;font-size:22px;line-height:1.15;color:#fff}',
     '.snr-signin-sheet p{margin:0 0 18px;font-size:15px;line-height:1.5;color:#b9c4ae}',
@@ -314,16 +317,14 @@
    * localStorage bridge UID must never save for someone else); the bridge
    * UID is only for the settings subdomain where Auth cannot sync — same
    * rule the card pages' own Save to Collection button follows. */
+  /* A stored bridge UID (localStorage cameras_decoded_uid) is NOT a
+   * session. Treating it as signed-in on www/settings hosts, or when
+   * Firebase Auth failed to load, produced false "saved to your
+   * collection" success while actually signed out. Only a real
+   * Firebase Auth user counts, on every host. */
   function resolveUid() {
     return new Promise(function (resolve) {
-      var host = '';
-      try { host = (window.location.hostname || '').toLowerCase(); } catch (e) {}
-      if (host !== 'camerasdecoded.com' || !window.firebase || !firebase.auth) {
-        var uid = null;
-        try { uid = localStorage.getItem('cameras_decoded_uid'); } catch (e) {}
-        resolve(uid);
-        return;
-      }
+      if (!window.firebase || !firebase.auth) { resolve(null); return; }
       var done = false, unsub = null;
       function finish(u) {
         if (done) return;
@@ -348,34 +349,116 @@
    * redirect back — the tap looked stuck. This sheet sits above the
    * overlay, remembers the pending card, and stores the return path
    * where login.html actually reads it (cd_post_login_redirect). */
-  function showSignInPrompt(slug) {
+  /* opts (render overlay SAVE CARD): { state, imageUrl, onSaveImage }.
+   * The sheet opens IMMEDIATELY on the SAVE tap — in the Facebook /
+   * Instagram in-app browser the old flow waited on Firebase Auth and
+   * then fired a data-URL download, both of which silently do nothing
+   * in that webview, so the tap looked dead. Here the card image is in
+   * the sheet (press-and-hold saves it in any webview), SAVE IMAGE
+   * uses the share sheet where available, and the sign-in state
+   * updates in place when auth resolves. Returns a controller. */
+  function showSignInPrompt(slug, opts) {
+    opts = opts || {};
     var old = document.querySelector('.snr-signin-veil');
     if (old) old.remove();
     var veil = document.createElement('div');
     veil.className = 'snr-signin-veil';
     veil.innerHTML =
-      '<div class="snr-signin-sheet" role="dialog" aria-modal="true" aria-label="Sign in to save this card">' +
-      '<div class="snr-signin-eyebrow">SAVE TO COLLECTION</div>' +
-      '<h3>You are signed out</h3>' +
-      '<p>Sign in and this card saves to your collection automatically when you return. Your download is already yours either way.</p>' +
-      '<button type="button" class="snr-signin-primary" data-snr-signin="go">SIGN IN TO SAVE</button>' +
+      '<div class="snr-signin-sheet" role="dialog" aria-modal="true" aria-label="Save this card">' +
+      '<div class="snr-signin-eyebrow">SAVE THIS CARD</div>' +
+      '<h3 data-snr-prompt-title>Save this card</h3>' +
+      '<p data-snr-prompt-body></p>' +
+      (opts.onSaveImage
+        ? '<img class="snr-save-img" data-snr-prompt-img alt="Your rendered snapshot card" hidden>' +
+          '<button type="button" class="snr-signin-primary" data-snr-prompt-save>SAVE IMAGE</button>'
+        : '') +
+      '<button type="button" class="' + (opts.onSaveImage ? 'snr-signin-ghost' : 'snr-signin-primary') +
+      '" data-snr-signin="go">SIGN IN TO SAVE</button>' +
       '<button type="button" class="snr-signin-ghost" data-snr-signin="later">NOT NOW</button></div>';
     document.body.appendChild(veil);
+    var title = veil.querySelector('[data-snr-prompt-title]');
+    var body = veil.querySelector('[data-snr-prompt-body]');
+    var goBtn = veil.querySelector('[data-snr-signin="go"]');
+    var img = veil.querySelector('[data-snr-prompt-img]');
+    var saveImgBtn = veil.querySelector('[data-snr-prompt-save]');
+    var inApp = /FBAN|FBAV|FB_IAB|Instagram|Messenger|iPhone|iPad|iPod|CriOS|FxiOS/i.test(navigator.userAgent || '');
+    function setImage(url) {
+      if (img && url) { img.src = url; img.hidden = false; }
+      if (saveImgBtn) saveImgBtn.disabled = !url;
+    }
+    if (opts.onSaveImage) setImage(opts.imageUrl || null);
+    function setState(state) {
+      if (!veil.isConnected) return;
+      if (state === 'checking') {
+        title.textContent = 'Save this card';
+        body.textContent = 'Checking your sign-in\u2026 ' +
+          (opts.onSaveImage
+            ? (inApp
+              ? 'Press and hold the card, then tap Save to Photos \u2014 or tap SAVE IMAGE.'
+              : 'Tap SAVE IMAGE to download the card.')
+            : '');
+        goBtn.hidden = true;
+      } else if (state === 'skip') {
+        title.textContent = 'Save this card';
+        body.textContent = inApp
+          ? 'Press and hold the card, then tap Save to Photos \u2014 or tap SAVE IMAGE.'
+          : 'Tap SAVE IMAGE to download the card.';
+        goBtn.hidden = true;
+      } else if (state === 'saved') {
+        title.textContent = 'Saved to your collection';
+        body.textContent = opts.onSaveImage
+          ? (inApp
+            ? 'Press and hold the card, then tap Save to Photos \u2014 or tap SAVE IMAGE.'
+            : 'Tap SAVE IMAGE to download the card too.')
+          : 'This card is in your saved snapshots.';
+        goBtn.hidden = true;
+      } else if (state === 'error') {
+        title.textContent = 'Could not reach your collection';
+        body.textContent = 'The card image is yours either way' +
+          (opts.onSaveImage
+            ? (inApp ? ' \u2014 press and hold it, then tap Save to Photos.' : ' \u2014 tap SAVE IMAGE.')
+            : '.') +
+          ' Sign in and it saves to your collection when you return.';
+        goBtn.hidden = false;
+      } else {   // signed-out
+        title.textContent = 'You are signed out';
+        body.textContent = 'Sign in and this card saves to your collection automatically when you return.' +
+          (opts.onSaveImage
+            ? (inApp
+              ? ' The image is yours either way \u2014 press and hold the card, then tap Save to Photos.'
+              : ' The download is yours either way.')
+            : '');
+        goBtn.hidden = false;
+      }
+    }
+    setState(opts.state || 'signed-out');
     function closePrompt() { veil.remove(); }
     veil.addEventListener('click', function (e) { if (e.target === veil) closePrompt(); });
     veil.querySelector('[data-snr-signin="later"]').addEventListener('click', closePrompt);
-    veil.querySelector('[data-snr-signin="go"]').addEventListener('click', function () {
+    if (saveImgBtn) saveImgBtn.addEventListener('click', function () {
+      var r;
+      try { r = opts.onSaveImage(); } catch (e) { r = null; }
+      Promise.resolve(r).then(function (how) {
+        if (!veil.isConnected) return;
+        if (how === 'shared') body.textContent = 'Choose Save Image in the share sheet. ' + body.textContent;
+        else if (how === 'download') body.textContent = 'Download started. ' + body.textContent;
+        else if (how === 'longpress') body.textContent = 'Press and hold the card above, then tap Save to Photos. ' + body.textContent;
+      });
+    });
+    goBtn.addEventListener('click', function () {
       try { if (slug) localStorage.setItem('pending_save_card', slug); } catch (e) {}
       try { sessionStorage.setItem('cd_post_login_redirect', window.location.pathname + window.location.search); } catch (e) {}
       window.location.href = 'https://camerasdecoded.com/login.html?redirect=' +
         encodeURIComponent(window.location.href);
     });
+    return { setState: setState, setImage: setImage, close: closePrompt };
   }
 
   // Resolves 'saved' | 'signed-out' | 'error' | 'skip' (builder card).
   function saveToCollection(v) {
     if (!v.preset || !v.slug) return Promise.resolve('skip');
-    if (!window.firebase || !firebase.firestore) return Promise.resolve('error');
+    if (!window.firebase || !firebase.auth) return Promise.resolve('signed-out');
+    if (!firebase.firestore) return Promise.resolve('error');
     return resolveUid().then(function (uid) {
       if (!uid) return 'signed-out';
       return firebase.firestore().collection('users').doc(uid).set({
@@ -421,6 +504,7 @@
     var finalCv = null, rects = null;
     var shown = [], done = false, raf = null, t0 = 0;
     var collectionState = null;   // null = not attempted yet this overlay
+    var exportUrl = null, exportFile = null, exportReady = null;
     var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     function addLog(txt, cls) {
@@ -448,6 +532,7 @@
       stage.classList.remove('snr-pulse');
       void stage.offsetWidth;                 // restart the pulse each run
       stage.classList.add('snr-pulse');
+      buildExport();
       setSave(true);
     }
 
@@ -483,6 +568,69 @@
       if (window.cdToast) window.cdToast('Could not load the card template.', 'error');
       close();
     });
+
+    /* Pre-render the full-resolution PNG at finish() so the SAVE tap
+     * can act synchronously inside the tap's user activation. The old
+     * flow loaded the template again on tap, then clicked a data-URL
+     * download anchor after the async load \u2014 iOS webviews (Facebook /
+     * Instagram in-app browsers) silently ignore that, and the
+     * sign-in prompt behind it never appeared either. */
+    function buildExport() {
+      if (exportReady) return exportReady;
+      exportReady = new Promise(function (resolve) {
+        try {
+          var big = document.createElement('canvas');
+          big.width = FW; big.height = FH;
+          var bctx = big.getContext('2d');
+          bctx.drawImage(tplImg, 0, 0, FW, FH);
+          drawCard(bctx, 1, v);
+          if (big.toBlob) {
+            big.toBlob(function (blob) {
+              if (blob) {
+                exportUrl = URL.createObjectURL(blob);
+                try {
+                  exportFile = new File([blob], 'snapshot-card-' + v.slug + '.png',
+                    { type: 'image/png' });
+                } catch (e) { exportFile = null; }
+              }
+              resolve(exportUrl);
+            }, 'image/png');
+          } else {
+            exportUrl = big.toDataURL('image/png');
+            resolve(exportUrl);
+          }
+        } catch (e) { resolve(null); }
+      });
+      return exportReady;
+    }
+    function canShareFile() {
+      return !!(exportFile && navigator.share && navigator.canShare &&
+        navigator.canShare({ files: [exportFile] }));
+    }
+    // Initiated synchronously from a tap. Resolves how it went:
+    // 'shared' | 'download' | 'longpress' | 'cancelled'.
+    function saveImage() {
+      var ua = navigator.userAgent || '';
+      var inApp = /FBAN|FBAV|FB_IAB|Instagram|Messenger|iPhone|iPad|iPod|CriOS|FxiOS/i.test(ua);
+      if (canShareFile()) {
+        return navigator.share({ files: [exportFile], title: 'Snapshot Card' })
+          .then(function () { return 'shared'; })
+          .catch(function (e) {
+            return e && e.name === 'AbortError' ? 'cancelled' : saveImageFallback(inApp);
+          });
+      }
+      return Promise.resolve(saveImageFallback(inApp));
+    }
+    function saveImageFallback(inApp) {
+      // Blob/data-URL anchor downloads are silently ignored in iOS
+      // in-app webviews; the sheet's press-and-hold image is the path.
+      if (inApp || !exportUrl) return 'longpress';
+      var a = document.createElement('a');
+      a.download = 'snapshot-card-' + v.slug + '.png';
+      a.href = exportUrl;
+      document.body.appendChild(a); a.click(); a.remove();
+      return 'download';
+    }
 
     function tick(now) {
       var t = (now - t0) / 1000;
@@ -534,37 +682,46 @@
     ov.querySelector('[data-snr="close"]').addEventListener('click', close);
     replayBtn.addEventListener('click', function () { if (rects) startRun(); });
     saveBtn.addEventListener('click', function () {
-      // full-resolution export
-      var big = document.createElement('canvas');
-      big.width = FW; big.height = FH;
-      var bctx = big.getContext('2d');
-      var img = new Image();
-      img.onload = function () {
-        bctx.drawImage(img, 0, 0, FW, FH);
-        drawCard(bctx, 1, v);
-        var a = document.createElement('a');
-        a.download = 'snapshot-card-' + v.slug + '.png';
-        a.href = big.toDataURL('image/png');
-        document.body.appendChild(a); a.click(); a.remove();
-        if (!v.preset) {
-          if (window.cdToast) window.cdToast('Card downloaded.');
-          return;
-        }
-        // Download is done; make sure the collection write landed too and
-        // say plainly which state the card is in.
-        var ensure = collectionState === 'saved'
-          ? Promise.resolve('saved')
-          : saveToCollection(v);
-        ensure.then(function (state) {
-          collectionState = state;
-          if (state === 'signed-out') { showSignInPrompt(v.slug); return; }
-          if (!window.cdToast) return;
-          if (state === 'saved') window.cdToast('Card saved to your collection.');
-          else window.cdToast('Card downloaded, but it could not be added to your collection. Check your connection and tap Save to Collection on the card page.', 'error');
+      if (!done) return;
+      addLog('> saving card\u2026');
+      var ensure = !v.preset ? Promise.resolve('skip')
+        : collectionState === 'saved' ? Promise.resolve('saved')
+        : saveToCollection(v);
+      ensure.then(function (state) { collectionState = state; });
+
+      function showSheet(state) {
+        var ctl = showSignInPrompt(v.slug, {
+          state: state, imageUrl: exportUrl, onSaveImage: saveImage
         });
-      };
-      img.onerror = function () { if (window.cdToast) window.cdToast('Export failed.', 'error'); };
-      img.src = TEMPLATE_URL;
+        if (!exportUrl) buildExport().then(function (url) { ctl.setImage(url); });
+        ensure.then(function (s) {
+          ctl.setState(s);
+        });
+        return ctl;
+      }
+      function afterImage(how) {
+        if (how === 'shared' || how === 'download') addLog('> card image saved \u2713', 'ok');
+        // Visible completion in EVERY state — signed-in 'saved'
+        // previously only toasted under the overlay, which read as
+        // a dead SAVE CARD in Chrome as well as in-app browsers.
+        showSheet(!v.preset ? 'skip'
+          : collectionState === 'pending' || collectionState === null
+            ? 'checking' : collectionState);
+      }
+
+      if (canShareFile()) {
+        // Share sheet synchronously inside the tap, sheet after.
+        saveImage().then(afterImage);
+      } else {
+        // Visible sheet NOW on every other browser (iOS Chrome /
+        // Firefox and in-app webviews silently ignore anchor
+        // downloads): card image inside for press-and-hold,
+        // SAVE IMAGE for share/download, sign-in state updates
+        // in place when auth resolves. Never a silent tap.
+        showSheet(!v.preset ? 'skip'
+          : collectionState === 'pending' || collectionState === null
+            ? 'checking' : collectionState);
+      }
     });
 
     function close() {
@@ -576,7 +733,8 @@
 
   /* ---------------- public API + card-page button ---------------- */
   window.SnapshotCard = {
-    render: function (data) { openOverlay(normalizeData(data)); }
+    render: function (data) { openOverlay(normalizeData(data)); },
+    signInPrompt: function (slug) { showSignInPrompt(slug); }
   };
 
   function init() {
