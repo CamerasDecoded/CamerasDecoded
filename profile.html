@@ -425,7 +425,8 @@
     .bts-no { font-family:Georgia,serif; font-style:italic; color:var(--green); font-size:16px; flex:none; }
     .bts-meta h4 { font-size:15px; line-height:1.35; margin:0; overflow-wrap:anywhere; }
     .bts-meta p { font-size:13px; line-height:1.55; color:var(--text-dim); margin:4px 0 0; overflow-wrap:anywhere; }
-    .bts-del { margin-left:auto; flex:none; background:none; border:1px solid rgba(255,80,80,.45); color:#ff9a9a; border-radius:999px; padding:6px 10px; font:inherit; font-size:11px; cursor:pointer; }
+    .bts-edit { margin-left:auto; flex:none; background:none; border:1px solid rgba(141,235,0,.45); color:var(--green); border-radius:999px; padding:6px 10px; font:inherit; font-size:11px; cursor:pointer; }
+    .bts-del { margin-left:0; flex:none; background:none; border:1px solid rgba(255,80,80,.45); color:#ff9a9a; border-radius:999px; padding:6px 10px; font:inherit; font-size:11px; cursor:pointer; }
     .bts-add { border-top:1px solid var(--border-dim); margin-top:28px; padding-top:20px; display:grid; grid-template-columns:minmax(0,1fr); gap:10px; min-width:0; }
     .bts-add > * { min-width:0; max-width:100%; }
     .bts-add label { font-family:var(--mono); font-size:11px; letter-spacing:1.5px; text-transform:uppercase; color:var(--text-muted); }
@@ -6742,7 +6743,7 @@ var _pfProCache = null;
        Cloudinary transformations (compressed, capped width);
        upload-side compression lives in cd-upload.js. */
     var BTS_FREE_MAX = 3, BTS_PRO_MAX = 12, BTS_MAX_SECONDS = 60;
-    var btsItems = [], btsPublicItems = [], btsPublicUid = '', btsBusy = false, btsPendingFile = null;
+    var btsItems = [], btsPublicItems = [], btsPublicUid = '', btsBusy = false, btsPendingFile = null, btsEditingItem = null;
     function btsCap() { return pfIsPro() ? BTS_PRO_MAX : BTS_FREE_MAX; }
     function btsCollection(uid) { return db.collection('users').doc(uid).collection('bts'); }
     function btsSlotId(n) { return 'slot-' + (n < 10 ? '0' : '') + n; }
@@ -6823,6 +6824,27 @@ var _pfProCache = null;
       if (item.note) { var p = document.createElement('p'); p.textContent = item.note; text.appendChild(p); }
       meta.appendChild(no); meta.appendChild(text);
       if (own) {
+        var edit = document.createElement('button');
+        edit.type = 'button'; edit.className = 'bts-edit'; edit.textContent = 'Edit details';
+        edit.addEventListener('click', function () {
+          btsEditingItem = item;
+          var titleEl = document.getElementById('btsTitle');
+          var noteEl = document.getElementById('btsNote');
+          var save = document.getElementById('btsSaveBtn');
+          var cancel = document.getElementById('btsCancelBtn');
+          var help = document.getElementById('btsSaveHelp');
+          var status = document.getElementById('btsStatus');
+          if (titleEl) titleEl.value = item.title || '';
+          if (noteEl) noteEl.value = item.note || '';
+          if (save) { save.disabled = false; save.textContent = 'Save details'; }
+          if (cancel) cancel.hidden = false;
+          if (help) help.textContent = 'Editing this clip. Change the title or note, then tap Save details.';
+          if (status) status.textContent = 'Editing details for this clip.';
+          var form = document.getElementById('btsAddForm');
+          if (form && form.scrollIntoView) form.scrollIntoView({ block: 'start', behavior: 'smooth' });
+          setTimeout(function () { if (titleEl) titleEl.focus(); }, 350);
+        });
+        meta.appendChild(edit);
         var del = document.createElement('button');
         del.type = 'button'; del.className = 'bts-del'; del.textContent = 'Delete';
         del.addEventListener('click', async function () {
@@ -6868,7 +6890,7 @@ var _pfProCache = null;
       try { btsPublicItems = await btsFetch(btsPublicUid); } catch (e) { btsPublicItems = []; }
       btsRenderInto('ppBtsList', 'ppBtsEmpty', btsPublicItems, false);
     }
-    function btsLoadPublic() { if (!btsPublicItems.length) btsRenderPublic(btsPublicUid); }
+    function btsLoadPublic() { btsRenderPublic(btsPublicUid); }
     async function btsTierCap() {
       /* Authoritative tier read before upload — pfIsPro can lag. */
       try {
@@ -6907,22 +6929,25 @@ var _pfProCache = null;
         if (pn) pn.textContent = note || 'What people should notice will show here, under your clip.';
       }
       function syncState() {
-        var ready = !!btsPendingFile && !btsBusy;
+        var ready = (!!btsPendingFile || !!btsEditingItem) && !btsBusy;
         save.disabled = !ready;
-        save.textContent = btsBusy ? 'Saving clip…' : 'Save clip';
+        save.textContent = btsBusy ? 'Saving…' : (btsEditingItem && !btsPendingFile ? 'Save details' : 'Save clip');
         pick.disabled = btsBusy;
         pick.textContent = btsPendingFile ? 'Change clip' : 'Choose clip';
-        if (cancel) { cancel.hidden = !btsPendingFile; cancel.disabled = btsBusy; }
+        if (cancel) { cancel.hidden = !btsPendingFile && !btsEditingItem; cancel.disabled = btsBusy; }
         if (selected) selected.hidden = !btsPendingFile;
         if (help) help.textContent = btsBusy
           ? 'Saving now. Keep this page open until it finishes.'
           : btsPendingFile
             ? 'Ready. Check the preview and details, then tap Save clip to add it to your BTS sequence.'
-            : 'Choose a clip first. Nothing uploads until you tap Save clip.';
+            : btsEditingItem
+              ? 'Editing this clip. Change the title or note, then tap Save details.'
+              : 'Choose a clip first. Nothing uploads until you tap Save clip.';
         syncPreview();
       }
       function clearPending(clearDetails) {
         btsPendingFile = null;
+        btsEditingItem = null;
         if (previewUrl) { try { URL.revokeObjectURL(previewUrl); } catch (e) {} previewUrl = ''; }
         if (previewVideo) { previewVideo.pause(); previewVideo.removeAttribute('src'); previewVideo.load(); }
         if (clearDetails) {
@@ -6971,8 +6996,30 @@ var _pfProCache = null;
       });
       if (form) form.addEventListener('submit', function (e) { e.preventDefault(); });
       save.addEventListener('click', async function () {
+        if (btsBusy) return;
+        if (btsEditingItem && !btsPendingFile) {
+          btsBusy = true; syncState();
+          try {
+            await btsCollection(currentUser.uid).doc(btsEditingItem.id).update({
+              title: titleEl ? titleEl.value.trim().slice(0, 80) : '',
+              note: noteEl ? noteEl.value.trim().slice(0, 240) : ''
+            });
+            btsBusy = false;
+            clearPending(true);
+            say('Details saved. Your title and note now show on your profile.');
+            btsPublicItems = [];
+            await btsLoadOwn(true);
+            if (btsPublicUid) btsRenderPublic(btsPublicUid);
+            cdToast('BTS details saved');
+          } catch (err) {
+            var emsg = (err && err.message) ? err.message : 'Those details could not be saved. Tap Save details again.';
+            if (/permission|insufficient/i.test(emsg)) emsg = 'BTS could not save yet. If this keeps happening, the latest site rules may still need switching on.';
+            say(emsg); cdToast(emsg, 'error');
+          } finally { btsBusy = false; syncState(); btsRenderOwn(); }
+          return;
+        }
         var file = btsPendingFile;
-        if (!file || btsBusy) return;
+        if (!file) return;
         btsBusy = true; syncState();
         try {
           if (!window.CDUpload || !window.CDUpload.uploadVideo) throw new Error('Video uploads are not available right now. Try again in a moment.');
@@ -7015,7 +7062,9 @@ var _pfProCache = null;
           btsBusy = false;
           clearPending(true);
           say('Saved to your BTS sequence.');
+          btsPublicItems = [];
           await btsLoadOwn(true);
+          if (btsPublicUid) btsRenderPublic(btsPublicUid);
           cdToast('Clip saved to BTS');
         } catch (err) {
           var msg = (err && err.message) ? err.message : 'That clip could not be saved. Check your connection and tap Save clip again.';
