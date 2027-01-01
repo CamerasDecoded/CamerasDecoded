@@ -2885,7 +2885,7 @@
           <input type="text" id="btsTitle" maxlength="80" placeholder="One window, first setup" />
           <label for="btsNote">What should people notice?</label>
           <textarea id="btsNote" maxlength="240" rows="2" placeholder="Face halfway into the light, expose for the bright side."></textarea>
-          <input type="file" id="btsFile" accept="video/mp4,video/quicktime,video/webm" hidden />
+          <input type="file" id="btsFile" accept="video/mp4,video/quicktime,video/webm" style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;" />
           <button type="button" class="pp-btn" id="btsPickBtn">Add BTS clip</button>
           <div class="bts-status" id="btsStatus" aria-live="polite"></div>
         </form>
@@ -6848,14 +6848,18 @@ var _pfProCache = null;
       var fileInput = document.getElementById('btsFile');
       if (!pick || !fileInput || pick.dataset.btsBound) return;
       pick.dataset.btsBound = '1';
-      pick.addEventListener('click', async function () {
+      pick.addEventListener('click', function () {
         if (btsBusy) return;
-        await btsLoadOwn(true);
-        var cap = await btsTierCap();
-        btsRenderOwn();
+        /* iOS Safari only opens a file picker inside the tap itself.
+           Any await before fileInput.click() loses the user activation
+           and the picker silently never opens (button animates, nothing
+           happens). Open synchronously from cached state; the change
+           handler re-checks tier cap authoritatively after selection. */
+        var cap = btsCap();
         if (btsItems.length >= cap) {
           if (cap === BTS_FREE_MAX && window.CDPaywall && window.CDPaywall.show) window.CDPaywall.show();
           else cdToast('BTS is full (' + cap + ' clips max)', 'error');
+          btsLoadOwn(true);
           return;
         }
         fileInput.click();
