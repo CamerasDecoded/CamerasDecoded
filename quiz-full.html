@@ -44,6 +44,10 @@
       position: relative;
       overflow-x: hidden;
     }
+    @supports (overflow-x: clip) {
+      body { overflow-x: clip; }
+      html { overflow-x: clip; }
+    }
     /* App-shell content wrapper: clears the floating header (96px) and the
        mobile bottom nav (120px). */
     .main-content {
@@ -427,6 +431,18 @@
     .challenge-verdict:empty { display: none; }
     @media (max-width: 640px) {
       .quiz-container { background: transparent; border: 0; box-shadow: none; backdrop-filter: none; padding-left: 0; padding-right: 0; }
+      /* Option D must clear the fixed bottom nav (owner video 2026-12-31:
+         D sat under the nav and the page ran out of scroll). Compact the
+         chrome above the question and give the page deep bottom clearance
+         so every answer can scroll fully above the nav. */
+      .main-content { padding-bottom: calc(210px + env(safe-area-inset-bottom, 0px)); }
+      .quiz-header { margin-bottom: 10px; }
+      .quiz-intro { font-size: 13px; line-height: 1.5; margin: 2px 0 10px; }
+      .signal-meter { padding: 10px 14px; margin-bottom: 10px; }
+      .step-wave { margin: 8px 0 12px; }
+      .difficulty-selector { margin-bottom: 12px; }
+      .question-text { min-height: 0; margin: 10px 0 16px; }
+      .answers-grid { gap: 10px; }
     }
 
     /* ----- YOU WIN sting (fullscreen, 3s) ----- */
@@ -997,6 +1013,22 @@
       requestAnimationFrame(() => fcCard.classList.remove('fc-flipped'));
       stepLabel.textContent = `⚡ ${currentLevel.charAt(0).toUpperCase()+currentLevel.slice(1)} · Question ${currentQ+1} of ${questions.length}`;
       updateWaveAndMeter(currentQ);
+      keepAnswersClearOfNav();
+    }
+
+    // On phones the fixed bottom nav can cover the last answer. After each
+    // render, scroll just enough that option D sits fully above the nav.
+    function keepAnswersClearOfNav() {
+      if (window.innerWidth > 640) return;
+      requestAnimationFrame(() => {
+        const btns = answersContainer.querySelectorAll('.answer-btn');
+        const last = btns[btns.length - 1];
+        if (!last) return;
+        const nav = document.querySelector('.cd-bn-nav');
+        const navTop = nav ? nav.getBoundingClientRect().top : window.innerHeight;
+        const overflow = last.getBoundingClientRect().bottom - (navTop - 14);
+        if (overflow > 0) window.scrollBy({ top: overflow, behavior: 'instant' });
+      });
     }
 
     function handleAnswer(selected) {
