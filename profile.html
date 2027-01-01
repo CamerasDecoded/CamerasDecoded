@@ -4,6 +4,12 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Operator Profile — Cameras Decoded</title>
+  <meta name="description" content="Operator profile on Cameras Decoded — work first, judged blind every night, proof that books clients." />
+  <link rel="canonical" href="https://camerasdecoded.com/profile.html" />
+  <meta property="og:type" content="profile" />
+  <meta property="og:title" content="Operator Profile — Cameras Decoded" />
+  <meta property="og:description" content="Your photos, judged blind every night — building the proof that books you clients." />
+  <meta property="og:image" content="https://camerasdecoded.com/cameras-decoded-logo.png" />
 
   <!-- Speed: warm the connections Firebase + fonts need, before any script asks -->
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
@@ -10359,6 +10365,42 @@ var _pfProCache = null;
       var pv = document.getElementById('publicProfileView');
       pv.style.display = 'block';
       document.getElementById('ppName').textContent = info.displayName || info.username || 'Operator';
+      /* Discovery (priority 14): the crawlable operator page is the
+         canonical for this person; title/meta/Person data sharpen here
+         so shared links and rendered crawls name the operator, their
+         specialty, and their city instead of the generic shell. */
+      try {
+        var ppSeoName = info.displayName || info.username || 'Operator';
+        var ppSeoCats = Array.isArray(info.categories) ? info.categories.filter(Boolean).slice(0, 4) : [];
+        var ppSeoPlace = (typeof ppLocDisplay === 'function') ? ppLocDisplay(info.location) : '';
+        var ppSeoSpec = ppSeoCats.concat(ppSeoPlace ? [ppSeoPlace] : []).join(' \u00b7 ');
+        document.title = ppSeoName + (ppSeoSpec ? ' \u2014 ' + ppSeoSpec : '') + ' | Cameras Decoded';
+        var ppSeoDesc = ppSeoName + (ppSeoSpec ? ' \u2014 ' + ppSeoSpec + ' photographer' : ' \u2014 operator') +
+          ' on Cameras Decoded. ' + String(info.identityIntro || info.bio || '').slice(0, 180);
+        var ppSeoCanon = info.username
+          ? 'https://camerasdecoded.com/operators/' + encodeURIComponent(info.username) + '.html'
+          : 'https://camerasdecoded.com/profile.html?u=' + encodeURIComponent(info.uid || '');
+        var ppSetMeta = function (sel, attr, val) {
+          var el = document.head.querySelector(sel);
+          if (!el) { el = document.createElement(sel.indexOf('canonical') > -1 ? 'link' : 'meta'); document.head.appendChild(el); }
+          el.setAttribute(attr, val);
+        };
+        ppSetMeta('meta[name="description"]', 'content', ppSeoDesc);
+        ppSetMeta('link[rel="canonical"]', 'href', ppSeoCanon);
+        ppSetMeta('meta[property="og:title"]', 'content', document.title);
+        ppSetMeta('meta[property="og:description"]', 'content', ppSeoDesc);
+        if (info.avatarUrl) ppSetMeta('meta[property="og:image"]', 'content', info.avatarUrl);
+        var ppLd = document.getElementById('ppPersonLd');
+        if (!ppLd) { ppLd = document.createElement('script'); ppLd.type = 'application/ld+json'; ppLd.id = 'ppPersonLd'; document.head.appendChild(ppLd); }
+        var ppPerson = { '@context': 'https://schema.org', '@type': 'Person', name: ppSeoName,
+          url: ppSeoCanon, jobTitle: 'Photographer',
+          memberOf: { '@type': 'Organization', name: 'Cameras Decoded', url: 'https://camerasdecoded.com/' } };
+        if (info.username) ppPerson.alternateName = '@' + info.username;
+        if (info.avatarUrl) ppPerson.image = info.avatarUrl;
+        if (ppSeoCats.length) ppPerson.knowsAbout = ppSeoCats;
+        if (ppSeoPlace) ppPerson.address = { '@type': 'PostalAddress', addressLocality: ppSeoPlace.split(',')[0].trim() };
+        ppLd.textContent = JSON.stringify(ppPerson);
+      } catch (e) {}
       ppWatchOnline(info.uid, 'ppOnline');
       document.getElementById('ppUsername').textContent = info.username ? '@' + info.username : '';
       var av = document.getElementById('ppAvatar');
