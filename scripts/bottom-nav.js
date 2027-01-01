@@ -155,11 +155,10 @@
     +   '.cd-bn-nav{display:grid;grid-template-columns:repeat(5,1fr);position:fixed;'
     +     'z-index:50;left:0;right:0;bottom:0;'
     +     'padding:8px 8px calc(8px + env(safe-area-inset-bottom));'
-    +     'background:rgba(9,9,11,.96);backdrop-filter:blur(16px);'
-    +     '-webkit-backdrop-filter:blur(16px);'
+    +     'background:#09090b;backdrop-filter:none;'
+    +     '-webkit-backdrop-filter:none;'
     +     'border-top:1px solid var(--cd-bn-border);'
-    +     'font-family:"Montserrat",system-ui,sans-serif;'
-    +     'transform:translateZ(0);}'
+    +     'font-family:"Montserrat",system-ui,sans-serif;}'
     +   '.cd-bn-nav::before{content:"";position:absolute;top:-1px;left:0;right:0;height:2px;'
     +     'background:linear-gradient(90deg,transparent 8%,var(--cd-bn-green) 50%,transparent 92%);'
     +     'box-shadow:0 0 12px rgba(141,235,0,.55);pointer-events:none}'
@@ -245,6 +244,15 @@
     + '.cd-bn-rc .cd-bn-nudge{display:block;color:#8deb00;font-size:11px;margin-top:2px}'
     + '.cd-bn-rc .cd-bn-bar{display:block;height:4px;background:rgba(255,255,255,.12);border-radius:2px;margin-top:6px;overflow:hidden}'
     + '.cd-bn-rc .cd-bn-bar > span{display:block;height:100%;background:#8deb00;border-radius:2px;margin-top:0}'
+    + '#cdScroll{display:contents}'
+    + '@media (max-width:820px){'
+    +   'html.cd-shell-on,body.cd-shell-on{height:100dvh;overflow:hidden!important;overscroll-behavior:none}'
+    +   'body.cd-shell-on{min-height:0!important}'
+    +   '#cdScroll{display:block;position:fixed;inset:0;height:100dvh;overflow-y:auto;overflow-x:clip;'
+    +     '-webkit-overflow-scrolling:touch;overscroll-behavior:contain;scrollbar-width:none}'
+    +   '#cdScroll::-webkit-scrollbar{display:none}'
+    +   '.cd-shell-spacer{height:calc(82px + env(safe-area-inset-bottom))}'
+    + '}'
     + '@media (prefers-reduced-motion:reduce){'
     +   '.cd-bn-sheet{animation:none}.cd-bn-link:active{transform:none}'
     +   '.cd-bn-scrim{transition:none}.cd-bn-scrim.cd-closing .cd-bn-sheet{animation:none}'
@@ -793,9 +801,79 @@
   // ---------- public API ----------
   function updateBadges() { /* reserved for future badge display */ }
 
+  // ---------- app shell (bottom nav detach, site-wide) ----------
+  // Owner videos 2026-12-31 / 2027-01-01: on iPhone the fixed bottom
+  // nav lags, detaches, and parks mid-screen while a long page
+  // document-scrolls (Snapshot Library, then Profile). WebKit repaints
+  // fixed bars on the main thread during document scroll; blur and
+  // transform hardening (PR #1393) did not hold. The deterministic
+  // fix proven on Snapshot Library (PR #1396): the document stops
+  // scrolling and page content moves into an inner scroller; the
+  // fixed header/nav live outside it, so scroll can never move them.
+  // This shared version runs on every bottom-nav page (master-loader
+  // pages + direct-tag pages), mobile only (<=820px, where the nav
+  // shows). Desktop: #cdScroll is display:contents, layout unchanged.
+  // Fixed-position body children (sheets, veils, lightboxes, toasts,
+  // header, boot veil) stay at body level - stacking rules unchanged.
+  // Opt-outs: body[data-no-shell], window.__CD_NO_SHELL, an existing
+  // [data-cd-scroll] page shell (Snapshot Library), Cynetis chat and
+  // game pages (own fixed layouts / keyboard handling).
+  function installAppShell() {
+    try {
+      if (window.__CD_NO_SHELL) return;
+      if (!window.matchMedia || !window.matchMedia('(max-width: 820px)').matches) return;
+      if (document.body.hasAttribute('data-no-shell')) return;
+      if (document.querySelector('[data-cd-scroll]')) return;
+      if (/(^|\/)cynetis-chat(\.html)?([?#]|$)/.test(path) ||
+          /(^|\/)play(\.html)?([?#]|$)/.test(path) ||
+          /(^|\/)games(\/|$)/.test(path)) return;
+      var keep = [];
+      var move = [];
+      Array.prototype.forEach.call(document.body.children, function (el) {
+        var tag = el.tagName;
+        if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'LINK' ||
+            el.id === 'cdBootVeil' || el.id === 'bottomNavContainer' ||
+            el.id === 'toast-container' ||
+            el.classList.contains('floating-header') ||
+            el.classList.contains('cd-bn-nav') ||
+            el.classList.contains('cd-bn-scrim')) { keep.push(el); return; }
+        var pos = '';
+        try { pos = window.getComputedStyle(el).position; } catch (e) {}
+        if (pos === 'fixed') { keep.push(el); return; }
+        move.push(el);
+      });
+      if (!move.length) return;
+      var scroller = document.createElement('div');
+      scroller.id = 'cdScroll';
+      scroller.setAttribute('data-cd-scroll', '');
+      document.body.insertBefore(scroller, move[0]);
+      move.forEach(function (el) { scroller.appendChild(el); });
+      var spacer = document.createElement('div');
+      spacer.className = 'cd-shell-spacer';
+      spacer.setAttribute('aria-hidden', 'true');
+      scroller.appendChild(spacer);
+      document.documentElement.classList.add('cd-shell-on');
+      document.body.classList.add('cd-shell-on');
+    } catch (e) { /* shell is an enhancement; never break the page */ }
+  }
+
+  // One bottom nav, direct body child, never inside the scroller: a
+  // duplicate or scroller-nested nav is the detach the owner filmed.
+  function ensureSingleNav() {
+    document.querySelectorAll('.cd-bn-nav').forEach(function (nav, i) {
+      if (i > 0) { nav.remove(); return; }
+      if (nav.parentElement !== document.body) document.body.appendChild(nav);
+    });
+    document.querySelectorAll('.cd-bn-scrim').forEach(function (scrim, i) {
+      if (i > 0) { scrim.remove(); return; }
+      if (scrim.parentElement !== document.body) document.body.appendChild(scrim);
+    });
+  }
+
   // ---------- boot ----------
   function boot() {
     injectStyles();
+    installAppShell();
 
     // Remove any prior instance (defensive against double-load)
     document.querySelectorAll('.cd-bn-nav, .cd-bn-scrim').forEach(function (n) { n.remove(); });
@@ -842,6 +920,8 @@
     var sheets = buildSheets();
     document.body.appendChild(sheets);
     document.body.appendChild(nav);
+    ensureSingleNav();
+    [500, 2000].forEach(function (ms) { setTimeout(ensureSingleNav, ms); });
 
     applyActive(nav);
     wire(nav);

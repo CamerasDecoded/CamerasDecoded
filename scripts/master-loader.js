@@ -323,7 +323,7 @@
   function loadHeaderBehavior() {
     if (document.querySelector('script[src*="header.js"]')) return;
     const script = document.createElement('script');
-    script.src = '/header.js?v=20261109a';
+    script.src = '/header.js?v=20270101a';
     document.body.appendChild(script);
   }
 
@@ -482,7 +482,7 @@
     if (document.querySelector('script[src*="bottom-nav.js"]')) return;
     const script = document.createElement('script');
     // ✅ absolute path — dashboard nav, site-wide
-    script.src = '/scripts/bottom-nav.js?v=20261229d';
+    script.src = '/scripts/bottom-nav.js?v=20270101a';
     document.body.appendChild(script);
   }
 

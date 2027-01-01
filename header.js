@@ -537,7 +537,15 @@
 
     const HIDE_AFTER = 96; // px from the top: above this, never hide
     const DEAD_ZONE = 5;   // px of travel before a direction registers
-    let lastY = Math.max(0, window.scrollY || 0);
+    // App-shell pages scroll an inner [data-cd-scroll] container and
+    // the document never moves (bottom-nav detach fix); read that
+    // scroller when present so hide-on-scroll keeps working there.
+    function scrollYNow() {
+      const sc = document.querySelector('[data-cd-scroll]');
+      if (sc && sc.scrollHeight > sc.clientHeight) return Math.max(0, sc.scrollTop || 0);
+      return Math.max(0, window.scrollY || 0);
+    }
+    let lastY = scrollYNow();
     let hidden = false;
     let ticking = false;
 
@@ -556,7 +564,7 @@
 
     function onScroll() {
       ticking = false;
-      const y = Math.max(0, window.scrollY || 0);
+      const y = scrollYNow();
       const dy = y - lastY;
       if (y <= HIDE_AFTER) {
         lastY = y;
@@ -579,6 +587,14 @@
         requestAnimationFrame(onScroll);
       }
     }, { passive: true });
+    // Inner-scroller scroll does not bubble to window; capture it.
+    document.addEventListener('scroll', (e) => {
+      if (!e.target || !e.target.hasAttribute || !e.target.hasAttribute('data-cd-scroll')) return;
+      if (!ticking) {
+        ticking = true;
+        requestAnimationFrame(onScroll);
+      }
+    }, { passive: true, capture: true });
   })();
 
   // ================================================================
