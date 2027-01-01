@@ -415,8 +415,16 @@
     .bts-list { display:grid; grid-template-columns:minmax(0,1fr); gap:28px; min-width:0; }
     @media (min-width:900px){ .bts-list{grid-template-columns:repeat(2,minmax(0,1fr)); gap:32px 28px;} }
     .bts-item { min-width:0; max-width:100%; }
-    .bts-stage { position:relative; aspect-ratio:16/10; overflow:hidden; border-radius:12px; background:#0b0d0b; border:1px solid var(--border-dim); }
-    .bts-stage img,.bts-stage video { width:100%; height:100%; object-fit:cover; display:block; }
+    /* Saved clips: full-bleed stage at the clip's own aspect (set
+       from poster/video metadata in btsFitStage). Default tall 4/5
+       so a vertical clip is never cropped into a landscape box
+       while the poster loads; contain, never cover. Width caps by
+       82vh x ratio so tall clips stay large without swallowing
+       the whole screen; left/translate centers the bleed. */
+    .bts-stage { position:relative; left:50%; transform:translateX(-50%); width:min(calc(100% + 56px), calc(82vh * var(--bts-ratio,.8))); aspect-ratio:var(--bts-ratio,.8); overflow:hidden; border-radius:0; background:#000; border:0; }
+    @media (max-width:640px){ .bts-stage{ width:min(calc(100% + 24px), calc(82vh * var(--bts-ratio,.8))); } }
+    @media (min-width:900px){ .bts-stage{ width:min(100%, calc(82vh * var(--bts-ratio,.8))); } }
+    .bts-stage img,.bts-stage video { width:100%; height:100%; object-fit:contain; display:block; background:#000; }
     .bts-play { position:absolute; inset:0; width:100%; border:0; background:linear-gradient(transparent 45%,rgba(0,0,0,.72)); color:#fff; cursor:pointer; display:flex; align-items:flex-end; justify-content:space-between; padding:16px; font:inherit; text-align:left; }
     .bts-play b { font-family:var(--mono); font-size:11px; letter-spacing:1.6px; text-transform:uppercase; color:var(--green); }
     .bts-play span { font-family:var(--mono); font-size:11px; background:rgba(0,0,0,.65); padding:4px 8px; border-radius:999px; }
@@ -6802,13 +6810,22 @@ var _pfProCache = null;
       }
       btsObserver.observe(stage);
     }
+    function btsFitStage(stage, w, h) {
+      w = Number(w) || 0; h = Number(h) || 0;
+      if (!stage || !w || !h) return;
+      var ratio = Math.min(16 / 9, Math.max(9 / 16, w / h));
+      stage.style.setProperty('--bts-ratio', String(ratio));
+    }
     function btsItemEl(item, i, own) {
       var wrap = document.createElement('article'); wrap.className = 'bts-item';
       var stage = document.createElement('div'); stage.className = 'bts-stage';
       var poster = btsPosterUrl(item);
       if (poster) {
         var img = document.createElement('img');
-        img.src = poster; img.alt = item.title || 'Behind the scenes clip'; img.loading = 'lazy'; img.decoding = 'async';
+        img.alt = item.title || 'Behind the scenes clip'; img.loading = 'lazy'; img.decoding = 'async';
+        img.addEventListener('load', function () { btsFitStage(stage, img.naturalWidth, img.naturalHeight); });
+        img.src = poster;
+        if (img.complete && img.naturalWidth) btsFitStage(stage, img.naturalWidth, img.naturalHeight);
         stage.appendChild(img);
       }
       var play = document.createElement('button');
@@ -6820,6 +6837,7 @@ var _pfProCache = null;
         v.src = btsDeliveryUrl(item.url);
         if (poster) v.poster = poster;
         v.controls = true; v.playsInline = true; v.preload = 'metadata';
+        v.addEventListener('loadedmetadata', function () { btsFitStage(stage, v.videoWidth, v.videoHeight); });
         stage.innerHTML = ''; stage.appendChild(v);
         btsObserve(stage);
         var pr = v.play(); if (pr && pr.catch) pr.catch(function () {});
