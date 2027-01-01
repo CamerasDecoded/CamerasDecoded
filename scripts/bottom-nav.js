@@ -821,12 +821,18 @@
   // Installed-app dead space (owner screenshots 2027-01-01, Dash /
   // Learn / Arena / Signal / Profile / Ask CD / Protocol Archive /
   // Clubs / Meet Decoders): iOS standalone under-reports the layout
-  // viewport (~114px short on the owner's 402x874 phone), so fixed
-  // bottom:0 parked the nav that far above the physical screen
-  // bottom with black dead space under it, and the 100dvh shell
-  // clipped content at the same line. Anchor to the physical screen:
-  // gap = screen.height - innerHeight in standalone only, applied as
-  // a negative bottom offset on nav/scrim/scroller via CSS var.
+  // viewport, so fixed bottom:0 parked the nav above the physical
+  // screen bottom with black dead space under it, and the 100dvh
+  // shell clipped content at the same line. Anchor to the physical
+  // screen via a negative bottom offset on nav/scrim/scroller.
+  // Overshoot correction (owner screenshot 12:33 CST, PR #1406):
+  // screen.height - innerHeight double-counts the status-bar offset
+  // - the layout viewport starts ~62px below the physical top, so
+  // that formula pushed the nav ~62px too far and cut the labels
+  // off (measured: old nav bottom 811 on the 874 phone = 63px dead;
+  // applied gap was ~125px). The true extra below the layout
+  // viewport is 100lvh - innerHeight (large viewport = webview
+  // physical height); fall back to screen - inner - safe-top.
   // Browser tabs report gap 0 and are unchanged.
   function measureStandaloneGap() {
     try {
@@ -835,7 +841,17 @@
       var gap = 0;
       if (standalone && window.screen && window.innerWidth <= 820 &&
           Math.abs(window.screen.width - window.innerWidth) <= 2) {
-        gap = Math.round(window.screen.height - window.innerHeight);
+        var probe = document.createElement('div');
+        probe.style.cssText = 'position:fixed;top:0;left:0;width:0;height:100lvh;' +
+          'padding-top:env(safe-area-inset-top,0px);visibility:hidden;pointer-events:none';
+        document.documentElement.appendChild(probe);
+        var lvh = probe.getBoundingClientRect().height;
+        var safeTop = parseFloat(window.getComputedStyle(probe).paddingTop) || 0;
+        probe.remove();
+        gap = Math.round(lvh - window.innerHeight);
+        if (!(gap > 0 && gap < 220)) {
+          gap = Math.round(window.screen.height - window.innerHeight - safeTop);
+        }
         if (!(gap > 0 && gap < 220)) gap = 0;
       }
       document.documentElement.style.setProperty('--cd-standalone-gap', gap + 'px');
