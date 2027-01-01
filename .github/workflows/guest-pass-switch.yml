@@ -1,0 +1,79 @@
+name: Guest Pass switch
+
+# Flips the Guest Pass claim window (config/guestPass in Firestore).
+# Same write the Admin Guest Pass panel makes:
+# {enabled, startsAt, claimDays, passHours}. Enabling stamps startsAt
+# to now, opening a fresh claim window; disabling stops new claims
+# while already-claimed passes finish their 72 hours.
+# Uses the Firebase service account in FIREBASE_SERVICE_ACCOUNT secret
+# (same as curriculum uploader and arena closer).
+
+on:
+  workflow_dispatch:
+    inputs:
+      enabled:
+        description: 'true = open claim window now, false = close to new claims'
+        required: true
+        type: choice
+        options:
+          - 'true'
+          - 'false'
+        default: 'true'
+      claimDays:
+        description: 'Claim window length in days'
+        required: true
+        default: '7'
+      passHours:
+        description: 'Pro hours from first qualifying entry'
+        required: true
+        default: '72'
+
+jobs:
+  switch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install firebase-admin
+        run: npm install --prefix /tmp/gps firebase-admin@^12.7.0 --no-audit --no-fund
+      - name: Flip Guest Pass switch
+        run: |
+          NODE_PATH=/tmp/gps/node_modules node -e "
+          const { initializeApp, cert } = require('firebase-admin/app');
+          const { getFirestore, FieldValue } = require('firebase-admin/firestore');
+          const sa = JSON.parse(process.env.SERVICE_ACCOUNT_JSON);
+          initializeApp({ credential: cert(sa) });
+          const db = getFirestore();
+          const enabled = process.env.ENABLED === 'true';
+          const claimDays = parseInt(process.env.CLAIM_DAYS, 10);
+          const passHours = parseInt(process.env.PASS_HOURS, 10);
+          if (!Number.isFinite(claimDays) || claimDays < 1 || claimDays > 30) throw new Error('claimDays out of range');
+          if (!Number.isFinite(passHours) || passHours < 1 || passHours > 720) throw new Error('passHours out of range');
+          (async () => {
+            const ref = db.collection('config').doc('guestPass');
+            const before = await ref.get();
+            console.log('before:', before.exists ? JSON.stringify(before.data()) : '(absent = off)');
+            if (enabled) {
+              await ref.set({ enabled: true, startsAt: FieldValue.serverTimestamp(), claimDays, passHours });
+            } else {
+              await ref.set({ enabled: false }, { merge: true });
+            }
+            const after = await ref.get();
+            const d = after.data();
+            console.log('after:', JSON.stringify({
+              enabled: d.enabled,
+              startsAt: d.startsAt && d.startsAt.toDate ? d.startsAt.toDate().toISOString() : d.startsAt,
+              claimDays: d.claimDays,
+              passHours: d.passHours
+            }));
+            if (d.enabled !== enabled) throw new Error('readback enabled mismatch');
+            console.log('Guest Pass switch is now ' + (enabled ? 'ON' : 'OFF'));
+          })().catch(e => { console.error(e); process.exit(1); });
+          "
+        env:
+          SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          ENABLED: ${{ inputs.enabled }}
+          CLAIM_DAYS: ${{ inputs.claimDays }}
+          PASS_HOURS: ${{ inputs.passHours }}
