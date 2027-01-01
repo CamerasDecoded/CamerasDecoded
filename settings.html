@@ -389,6 +389,21 @@
       <span class="status-text" id="emailStatus"></span>
     </div>
 
+    <div class="acct-row">
+      <div class="acct-main"><span class="label">Password</span><span class="value" id="passwordDisplay">••••••••</span></div>
+      <button class="btn-edit" id="editPasswordBtn" type="button">Change</button>
+    </div>
+    <p class="hint-text" id="passwordManagedNote" hidden></p>
+    <div class="acct-form" id="passwordForm" hidden>
+      <input type="password" id="curPwInput" autocomplete="current-password" placeholder="Current password" />
+      <input type="password" id="newPwInput" autocomplete="new-password" placeholder="New password (8+ characters)" style="margin-top:8px;" />
+      <div class="acct-form-btns">
+        <button class="btn-save btn-small" id="savePasswordBtn" type="button">Change password</button>
+        <button class="btn-ghost" id="cancelPasswordBtn" type="button">Cancel</button>
+      </div>
+      <span class="status-text" id="passwordStatus"></span>
+    </div>
+
     <div class="acct-row last">
       <div class="acct-main"><span class="label">Plan</span><span class="value" id="tierDisplay">—</span></div>
       <button class="btn-edit" id="planBtn" type="button">Go Pro</button>
@@ -400,6 +415,7 @@
         <button class="btn-ghost" id="cancelPlanBtn" type="button">Close</button>
       </div>
     </div>
+    <p class="hint-text" id="receiptsNote">Receipts and invoices live in the Stripe billing portal — tap Manage plan (Pro) to view, download, update your card, or cancel without emailing us.</p>
   </div>
 
   <!-- Gear & Preferences -->
@@ -681,6 +697,24 @@
       </div>
     </div>
     <span class="status-text" id="privacyStatus" aria-live="polite"></span>
+  </div>
+
+  <!-- Notifications -->
+  <div class="card" id="notifCard">
+    <div class="card-header"><span class="title-fallback">Notifications</span></div>
+    <div class="acct-row"><div class="acct-main"><span class="label" style="color:#fff;font-weight:600;">Arena results</span><span class="priv-summary">Winner named, voting open, your entry placed.</span></div><input type="checkbox" id="notifArena" checked style="width:20px;height:20px;accent-color:var(--green);cursor:pointer;" /></div>
+    <div class="acct-row"><div class="acct-main"><span class="label" style="color:#fff;font-weight:600;">Signal activity</span><span class="priv-summary">Flashes, replies, and follows on your work.</span></div><input type="checkbox" id="notifSignal" checked style="width:20px;height:20px;accent-color:var(--green);cursor:pointer;" /></div>
+    <div class="acct-row last"><div class="acct-main"><span class="label" style="color:#fff;font-weight:600;">Hire &amp; gigs</span><span class="priv-summary">Matches, applications, and booking requests.</span></div><input type="checkbox" id="notifHire" checked style="width:20px;height:20px;accent-color:var(--green);cursor:pointer;" /></div>
+    <span class="status-text" id="notifStatus" aria-live="polite"></span>
+  </div>
+
+  <!-- Support & your data -->
+  <div class="card" id="supportCard">
+    <div class="card-header"><span class="title-fallback">Support &amp; your data</span></div>
+    <div class="acct-row"><div class="acct-main"><span class="label">Contact support</span><span class="value">Replies in 24–48 hours</span></div><a class="btn-edit" href="/contact.html" style="text-decoration:none;">Contact</a></div>
+    <div class="acct-row"><div class="acct-main"><span class="label">Download your data</span><span class="value">Your account record as JSON</span></div><button class="btn-edit" id="downloadDataBtn" type="button">Download</button></div>
+    <div class="acct-row last"><div class="acct-main"><span class="label">App version</span><span class="value" id="appVersion">2026.12.31</span></div></div>
+    <span class="status-text" id="dataStatus" aria-live="polite"></span>
   </div>
 
   <!-- Sign out -->
@@ -1824,6 +1858,41 @@ function setupAccountEditing(user, d) {
     acctEl('saveEmailBtn').addEventListener('click', saveEmail);
   }
 
+  // Password
+  if (providers.indexOf('password') === -1) {
+    acctEl('editPasswordBtn').style.display = 'none';
+    acctEl('passwordDisplay').textContent = 'Managed by provider';
+    var pn = acctEl('passwordManagedNote'); pn.hidden = false;
+    pn.textContent = 'Your password is managed by your sign-in provider — change it there.';
+  } else {
+    acctEl('editPasswordBtn').addEventListener('click', function(){ acctEl('passwordForm').hidden=false; acctEl('passwordStatus').textContent=''; });
+    acctEl('cancelPasswordBtn').addEventListener('click', function(){ acctEl('passwordForm').hidden=true; });
+    acctEl('savePasswordBtn').addEventListener('click', savePassword);
+  }
+  // Notifications prefs
+  var np = (d && d.notifPrefs) || {};
+  ['Arena','Signal','Hire'].forEach(function(k){
+    var el = acctEl('notif'+k); if (!el) return;
+    el.checked = np[k.toLowerCase()] !== false;
+    el.addEventListener('change', async function(){
+      var prefs = {}; ['Arena','Signal','Hire'].forEach(function(x){ prefs[x.toLowerCase()] = acctEl('notif'+x).checked; });
+      try { await userDocRef.update({ notifPrefs: prefs }); acctEl('notifStatus').textContent='Notification preferences saved.'; }
+      catch(e){ acctEl('notifStatus').textContent='Could not save — check your connection and try again.'; }
+    });
+  });
+  // Data download
+  acctEl('downloadDataBtn').addEventListener('click', async function(){
+    var st = acctEl('dataStatus'); st.textContent='Preparing your data…';
+    try {
+      var pub = await window.db.collection('publicProfiles').doc(user.uid).get();
+      var payload = { exportedAt: new Date().toISOString(), uid: user.uid, email: user.email||null, account: acctDocData, publicProfile: pub.exists ? pub.data() : null };
+      var blob = new Blob([JSON.stringify(payload, function(k,v){ return v && v.toDate ? v.toDate().toISOString() : v; }, 2)], {type:'application/json'});
+      var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'cameras-decoded-my-data.json'; a.click();
+      setTimeout(function(){ URL.revokeObjectURL(a.href); }, 4000);
+      st.textContent='Downloaded. For anything not in this file, contact support and we will pull the rest.';
+    } catch(e){ st.textContent='Could not prepare the download — try again, or contact support for a copy.'; }
+  });
+
   // Plan
   var pro = (d.tier === 'pro');
   acctEl('planBtn').textContent = pro ? 'Manage plan' : 'Go Pro';
@@ -2025,6 +2094,28 @@ async function requestProtectedHandle() {
     } else {
       status.textContent = 'Could not send the request' + (code ? ' (' + code + ')' : '') + ' \u2014 try again in a moment.';
     }
+  }
+  btn.disabled = false;
+}
+
+async function savePassword() {
+  var status = acctEl('passwordStatus');
+  var cur = acctEl('curPwInput').value, nw = acctEl('newPwInput').value;
+  if (!cur) { status.textContent='Enter your current password.'; return; }
+  if (nw.length < 8) { status.textContent='New password needs at least 8 characters.'; return; }
+  if (nw === cur) { status.textContent='That is already your password.'; return; }
+  var btn = acctEl('savePasswordBtn'); btn.disabled = true; status.textContent='Verifying…';
+  try {
+    var cred = firebase.auth.EmailAuthProvider.credential(acctUser.email, cur);
+    await acctUser.reauthenticateWithCredential(cred);
+    await acctUser.updatePassword(nw);
+    acctEl('curPwInput').value=''; acctEl('newPwInput').value='';
+    acctEl('passwordForm').hidden = true; cdToast('Password changed');
+  } catch(e) {
+    status.textContent = (e && (e.code==='auth/wrong-password'||e.code==='auth/invalid-credential')) ? 'That current password is not right.'
+      : (e && e.code==='auth/weak-password') ? 'That password is too weak — use a longer one.'
+      : (e && e.code==='auth/requires-recent-login') ? 'For security, sign out and back in, then try again.'
+      : 'Could not change your password — try again.';
   }
   btn.disabled = false;
 }
