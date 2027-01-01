@@ -990,6 +990,19 @@
     </div>
 
 
+    <!-- COPYRIGHT REPORTS (music / rights queue) -->
+    <div class="notif-panel" id="copyrightPanel">
+      <div class="panel-header">
+        <h3><i class="fas fa-copyright"></i> Copyright Reports <span id="crCount" class="pro-req-count" hidden></span></h3>
+        <span style="font-size:12px; color:var(--text-muted);">Music and rights claims on BTS clips</span>
+      </div>
+      <p class="mentor-queue-note">Reports from public BTS clips. Remove clip + strike deletes the clip, records one confirmed copyright strike, and suspends BTS uploads at three strikes. Dismiss closes the report with no strike. Formal notices and counter-notifications arrive by email and are recorded against the same account history.</p>
+      <div id="crList" class="bc-list" aria-live="polite">
+        <p class="bc-empty">Loading copyright reports…</p>
+      </div>
+    </div>
+
+
     <!-- PROTECTED HANDLE REQUESTS (name protection queue) -->
     <div class="notif-panel" id="protectedHandlePanel">
       <div class="panel-header">
@@ -3355,6 +3368,7 @@
     ['retakeReqCount','Exam retake requests','retakeRequestsPanel'],
     ['certCount','Exam certificates','certPanel'],
     ['impCount','Impersonation reports','impersonationPanel'],
+    ['crCount','Copyright reports','copyrightPanel'],
     ['phCount','Protected handle requests','protectedHandlePanel']
   ];
   var rowsEl=document.getElementById('scNeedsRows');
@@ -3516,6 +3530,96 @@
 
 
 <script>
+/* Copyright report queue: remove clip + strike, or dismiss.
+   Three confirmed strikes suspend BTS uploads by rules. */
+(function () {
+  var list = document.getElementById('crList');
+  if (!list) return;
+  function esc(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function load() {
+    var db = window.db || (window.firebase && firebase.firestore());
+    if (!db) return;
+    db.collection('copyrightReports').where('status', '==', 'open').limit(50)
+      .onSnapshot(function (snap) {
+        var count = document.getElementById('crCount');
+        if (count) { count.textContent = snap.size; count.hidden = !snap.size; }
+        if (snap.empty) {
+          list.innerHTML = '<p class="bc-empty">No open copyright reports.</p>';
+          return;
+        }
+        var html = '';
+        snap.forEach(function (doc) {
+          var d = doc.data() || {};
+          html += '<div class="bc-item" data-cr-report="' + esc(doc.id) + '" data-cr-target="' + esc(d.targetUid || '') + '" data-cr-slot="' + esc(d.slotId || '') + '">' +
+            '<div class="bc-main">' +
+              '<div class="bc-title">' + esc(d.clipTitle || 'BTS clip') + ' · ' + esc(d.slotId || '') + '</div>' +
+              '<div class="bc-body">' + esc(d.details || 'No work named in the report.') +
+                ' <a href="/profile.html?u=' + encodeURIComponent(d.targetUid || '') + '" target="_blank" rel="noopener">View profile</a></div>' +
+              '<div class="bc-meta"><span class="bc-pill">open</span><span>account ' + esc(d.targetUid || '') + '</span></div>' +
+            '</div>' +
+            '<div class="bc-actions">' +
+              '<button type="button" class="bc-mini" data-cr-act="remove">Remove clip + strike</button>' +
+              '<button type="button" class="bc-mini" data-cr-act="dismiss">Dismiss</button>' +
+            '</div></div>';
+        });
+        list.innerHTML = html;
+      }, function () {
+        list.innerHTML = '<p class="bc-empty">Could not load copyright reports. If the copyright rules are not pasted yet, this queue stays empty until they are.</p>';
+      });
+  }
+  list.addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-cr-act]');
+    if (!btn || btn.disabled) return;
+    var item = btn.closest('[data-cr-report]');
+    var reportId = item.getAttribute('data-cr-report');
+    var targetUid = item.getAttribute('data-cr-target');
+    var slotId = item.getAttribute('data-cr-slot');
+    var act = btn.getAttribute('data-cr-act');
+    var db = window.db || firebase.firestore();
+    var stamp = firebase.firestore.FieldValue.serverTimestamp();
+    if (act === 'remove' && !confirm('Remove this BTS clip and record one confirmed copyright strike?')) return;
+    btn.disabled = true;
+    var work;
+    if (act === 'dismiss') {
+      work = db.collection('copyrightReports').doc(reportId)
+        .update({ status: 'dismissed', resolvedAt: stamp });
+    } else {
+      work = db.collection('users').doc(targetUid).get().then(function (snap) {
+        var strikes = Number(((snap.data() || {}).copyrightStrikes) || 0) + 1;
+        var batch = db.batch();
+        batch.delete(db.collection('users').doc(targetUid).collection('bts').doc(slotId));
+        batch.set(db.collection('copyrightStrikes').doc(targetUid + '_' + reportId), {
+          targetUid: targetUid, reportId: reportId, slotId: slotId,
+          strikeNumber: strikes, createdAt: stamp
+        });
+        var userPatch = { copyrightStrikes: strikes, lastCopyrightStrikeAt: stamp };
+        if (strikes >= 3) {
+          userPatch.accountStatus = 'suspended';
+          userPatch.copyrightSuspendedAt = stamp;
+        }
+        batch.update(db.collection('users').doc(targetUid), userPatch);
+        batch.update(db.collection('copyrightReports').doc(reportId),
+          { status: 'removed', strikeNumber: strikes, resolvedAt: stamp });
+        return batch.commit();
+      });
+    }
+    work.catch(function () {
+      btn.disabled = false;
+      alert('That action did not land — nothing was changed. Check the rules paste and try again.');
+    });
+  });
+  if (window.firebase && firebase.auth) {
+    firebase.auth().onAuthStateChanged(function (u) { if (u) load(); });
+  }
+})();
+</script>
+
+
+<script>
 /* Protected handle queue: operator requests a protected
    username in Settings; Admin approves or declines here.
    Approval is one batch — registry claim, users.username,
@@ -3631,7 +3735,7 @@
 (function () {
   var MAP = {
     tonight: ['scPlatform','scNeeds',null,'guestPassPanel',null,'admJumpLinks'],
-    queues: ['proRequestsPanel','wallClaimsPanel','impersonationPanel','protectedHandlePanel','mentorQueue',
+    queues: ['proRequestsPanel','wallClaimsPanel','impersonationPanel','copyrightPanel','protectedHandlePanel','mentorQueue',
              'gigApplicationsPanel','instructorApplicationsPanel','partnerApplicationsPanel','partnerSeatRequestsPanel',
              'retakeRequestsPanel','certPanel','reviewsPanel'],
     campaigns: ['admCampaignsPanel'],

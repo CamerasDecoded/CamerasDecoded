@@ -468,6 +468,12 @@
     .bts-cancel[hidden] { display:none; }
     .bts-save-help { font-size:13px; line-height:1.5; color:var(--text-dim); margin:0; }
     .bts-status { font-size:13px; line-height:1.5; color:var(--text-dim); min-height:20px; }
+    .bts-add label.bts-rights { text-transform:none; letter-spacing:normal; font:inherit; }
+    .bts-rights { display:flex; gap:10px; align-items:flex-start; border-top:1px solid var(--border-dim); padding-top:14px; font-size:13px; line-height:1.55; color:var(--text-dim); cursor:pointer; }
+    .bts-rights input { width:20px; height:20px; flex:none; margin-top:1px; accent-color:var(--green); }
+    .bts-rights b { color:var(--text); }
+    .bts-rights a { color:var(--green); }
+    .bts-report { margin-left:auto; flex:none; background:none; border:0; color:var(--text-muted); font:inherit; font-size:11px; text-decoration:underline; text-underline-offset:3px; cursor:pointer; padding:6px 2px; }
     .bts-empty { padding:24px 0; color:var(--text-dim); font-size:14px; line-height:1.6; }
     .sw-proof { font-family: var(--mono); font-size: 10px; letter-spacing: 1.5px; text-transform: uppercase; color: var(--green); margin: 10px 0 0; }
     .pf-item:active { transform: scale(.97); }
@@ -2934,6 +2940,7 @@
           <input type="text" id="btsTitle" maxlength="80" placeholder="One window, first setup" />
           <label for="btsNote">What should people notice?</label>
           <textarea id="btsNote" maxlength="240" rows="2" placeholder="Face halfway into the light, expose for the bright side."></textarea>
+          <label class="bts-rights" for="btsRights"><input type="checkbox" id="btsRights" /><span><b>Music and rights check.</b> I own this clip and its audio, or I have permission to post both here. Music added inside TikTok or Instagram is licensed for those apps, not for Cameras Decoded — use original audio, music you licensed for this use, or no music. <a href="/terms.html#copyright-takedowns" target="_blank" rel="noopener">Copyright policy</a></span></label>
           <div class="bts-step"><span>3</span>Save it to your sequence</div>
           <div class="bts-actions">
             <button type="submit" class="bts-save" id="btsSaveBtn" disabled>Save clip</button>
@@ -6885,6 +6892,36 @@ var _pfProCache = null;
         });
         meta.appendChild(del);
       }
+      if (!own) {
+        var report = document.createElement('button');
+        report.type = 'button'; report.className = 'bts-report'; report.textContent = 'Report music / rights';
+        report.addEventListener('click', function () {
+          var viewer = (window.auth && window.auth.currentUser) || currentUser;
+          if (!viewer) { cdToast('Sign in to report this clip, or email signal@camerasdecoded.com for a formal copyright notice.', 'error'); return; }
+          if (viewer.uid === btsPublicUid) return;
+          var details = prompt('What work is used without permission? Name the song or work if you know it. For a formal copyright notice, email signal@camerasdecoded.com.', '');
+          if (details === null) return;
+          report.disabled = true;
+          var rid = viewer.uid + '_' + btsPublicUid + '_' + item.id;
+          db.collection('copyrightReports').doc(rid).set({
+            reporterUid: viewer.uid,
+            targetUid: btsPublicUid,
+            slotId: item.id,
+            clipTitle: String(item.title || '').slice(0, 80),
+            reason: 'copyright',
+            details: String(details || '').trim().slice(0, 240),
+            status: 'open',
+            createdAt: firebase.firestore.FieldValue.serverTimestamp()
+          }).then(function () {
+            report.textContent = 'Reported — under review';
+            cdToast('Report sent. Cameras Decoded will review this clip.');
+          }).catch(function () {
+            report.disabled = false;
+            cdToast('That report could not be sent. Email signal@camerasdecoded.com instead.', 'error');
+          });
+        });
+        meta.appendChild(report);
+      }
       wrap.appendChild(meta);
       btsObserve(stage);
       return wrap;
@@ -6940,6 +6977,7 @@ var _pfProCache = null;
       var previewVideo = document.getElementById('btsPreviewVideo');
       var status = document.getElementById('btsStatus');
       var help = document.getElementById('btsSaveHelp');
+      var rightsEl = document.getElementById('btsRights');
       if (!pick || !save || !fileInput || pick.dataset.btsBound) return;
       pick.dataset.btsBound = '1';
       var previewUrl = '';
@@ -6957,7 +6995,7 @@ var _pfProCache = null;
         if (pn) pn.textContent = note || 'What people should notice will show here, under your clip.';
       }
       function syncState() {
-        var ready = (!!btsPendingFile || !!btsEditingItem) && !btsBusy;
+        var ready = ((!!btsPendingFile && !!(rightsEl && rightsEl.checked)) || (!!btsEditingItem && !btsPendingFile)) && !btsBusy;
         save.disabled = !ready;
         save.textContent = btsBusy ? 'Saving…' : (btsEditingItem && !btsPendingFile ? 'Save details' : 'Save clip');
         pick.disabled = btsBusy;
@@ -6966,7 +7004,9 @@ var _pfProCache = null;
         if (selected) selected.hidden = !btsPendingFile;
         if (help) help.textContent = btsBusy
           ? 'Saving now. Keep this page open until it finishes.'
-          : btsPendingFile
+          : btsPendingFile && !(rightsEl && rightsEl.checked)
+              ? 'Check the music and rights box to confirm you can post this clip and its audio here.'
+            : btsPendingFile
             ? 'Ready. Check the preview and details, then tap Save clip to add it to your BTS sequence.'
             : btsEditingItem
               ? 'Editing this clip. Change the title or note, then tap Save details.'
@@ -6981,6 +7021,7 @@ var _pfProCache = null;
         if (clearDetails) {
           if (titleEl) titleEl.value = '';
           if (noteEl) noteEl.value = '';
+          if (rightsEl) rightsEl.checked = false;
         }
         syncState();
       }
@@ -7023,6 +7064,7 @@ var _pfProCache = null;
       });
       if (titleEl) titleEl.addEventListener('input', syncPreview);
       if (noteEl) noteEl.addEventListener('input', syncPreview);
+      if (rightsEl) rightsEl.addEventListener('change', syncState);
       if (cancel) cancel.addEventListener('click', function () {
         if (btsBusy) return;
         clearPending(true);
@@ -7054,6 +7096,7 @@ var _pfProCache = null;
         }
         var file = btsPendingFile;
         if (!file) return;
+        if (!rightsEl || !rightsEl.checked) { say('Check the music and rights box before saving this clip.'); return; }
         btsBusy = true; syncState();
         try {
           if (!window.CDUpload || !window.CDUpload.uploadVideo) throw new Error('Video uploads are not available right now. Try again in a moment.');
@@ -7091,6 +7134,9 @@ var _pfProCache = null;
             note: noteEl ? noteEl.value.trim().slice(0, 240) : '',
             duration: Math.round(prepared.duration || up.duration || 0),
             order: order,
+            rightsAttested: true,
+            rightsVersion: '2026-12-31',
+            attestedAt: firebase.firestore.FieldValue.serverTimestamp(),
             uploadedAt: firebase.firestore.FieldValue.serverTimestamp()
           });
           btsBusy = false;
