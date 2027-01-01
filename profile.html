@@ -25,7 +25,7 @@
   <script defer src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-check-compat.js"></script>
   <script defer src="/scripts/firebase-init.js?v=20261231a"></script>
   <script defer src="/scripts/name-policy.js?v=20261228a"></script>
-  <script defer src="/scripts/cd-upload.js?v=20261231a"></script>
+  <script defer src="/scripts/cd-upload.js?v=20261231b"></script>
 
   <!-- ===== SHARED BADGE DEFINITIONS (single source of truth for badge copy) ===== -->
   <script defer src="/scripts/badges.js?v=20261229d"></script>
@@ -410,6 +410,26 @@
     .pf-empty-teach { padding: 4px 0 2px; }
     .pf-empty-teach b { display: block; font-size: 15px; margin-bottom: 4px; }
     .pf-empty-teach p { color: var(--text-dim); font-size: 13px; line-height: 1.5; margin: 0; }
+    /* Behind the Scenes: process sequence, flat rows, lazy video. */
+    .bts-intro { font-size:14px; line-height:1.6; color:var(--text-dim); max-width:42em; margin:4px 0 18px; }
+    .bts-list { display:grid; grid-template-columns:1fr; gap:28px; }
+    @media (min-width:900px){ .bts-list{grid-template-columns:1fr 1fr; gap:32px 28px;} }
+    .bts-item { min-width:0; }
+    .bts-stage { position:relative; aspect-ratio:16/10; overflow:hidden; border-radius:12px; background:#0b0d0b; border:1px solid var(--border-dim); }
+    .bts-stage img,.bts-stage video { width:100%; height:100%; object-fit:cover; display:block; }
+    .bts-play { position:absolute; inset:0; width:100%; border:0; background:linear-gradient(transparent 45%,rgba(0,0,0,.72)); color:#fff; cursor:pointer; display:flex; align-items:flex-end; justify-content:space-between; padding:16px; font:inherit; text-align:left; }
+    .bts-play b { font-family:var(--mono); font-size:11px; letter-spacing:1.6px; text-transform:uppercase; color:var(--green); }
+    .bts-play span { font-family:var(--mono); font-size:11px; background:rgba(0,0,0,.65); padding:4px 8px; border-radius:999px; }
+    .bts-meta { display:flex; gap:12px; padding-top:12px; align-items:flex-start; }
+    .bts-no { font-family:Georgia,serif; font-style:italic; color:var(--green); font-size:16px; flex:none; }
+    .bts-meta h4 { font-size:15px; line-height:1.35; margin:0; overflow-wrap:break-word; }
+    .bts-meta p { font-size:13px; line-height:1.55; color:var(--text-dim); margin:4px 0 0; overflow-wrap:break-word; }
+    .bts-del { margin-left:auto; flex:none; background:none; border:1px solid rgba(255,80,80,.45); color:#ff9a9a; border-radius:999px; padding:6px 10px; font:inherit; font-size:11px; cursor:pointer; }
+    .bts-add { border-top:1px solid var(--border-dim); margin-top:28px; padding-top:20px; display:grid; gap:10px; }
+    .bts-add label { font-family:var(--mono); font-size:11px; letter-spacing:1.5px; text-transform:uppercase; color:var(--text-muted); }
+    .bts-add input[type=text],.bts-add textarea { width:100%; box-sizing:border-box; background:rgba(255,255,255,.05); border:1px solid var(--border); border-radius:10px; color:var(--text); font:inherit; font-size:14px; padding:11px 12px; }
+    .bts-status { font-size:13px; line-height:1.5; color:var(--text-dim); min-height:20px; }
+    .bts-empty { padding:24px 0; color:var(--text-dim); font-size:14px; line-height:1.6; }
     .sw-proof { font-family: var(--mono); font-size: 10px; letter-spacing: 1.5px; text-transform: uppercase; color: var(--green); margin: 10px 0 0; }
     .pf-item:active { transform: scale(.97); }
     .pf-add { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; border: 1px dashed rgba(141,235,0,.4); color: var(--green); font-family: var(--mono); font-size: 11px; cursor: pointer; min-height: 150px; }
@@ -2566,6 +2586,7 @@
            is public-read, so visitors see the proof. -->
       <div class="pp-tabs" id="ppTabsPublic" role="tablist">
         <button type="button" class="pp-tab active" data-tab="portfolio" role="tab">Portfolio</button>
+        <button type="button" class="pp-tab" data-tab="bts" role="tab">BTS</button>
         <button type="button" class="pp-tab" data-tab="posts" role="tab">Posts</button>
         <button type="button" class="pp-tab" data-tab="awards" role="tab">Awards</button>
         <button type="button" class="pp-tab" data-tab="duels" role="tab">Duels</button>
@@ -2588,6 +2609,14 @@
         <div class="pp-card" id="ppSelectedWorkCard" style="display:none;margin-top:12px;">
           <h3 style="font-family:var(--mono);font-size:11px;letter-spacing:2px;color:var(--text-faint);text-transform:uppercase;margin:0 0 8px;">Selected Work</h3>
           <div id="ppSwGrid" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;"></div>
+        </div>
+      </div>
+      <div id="ppTabPublicBts" hidden>
+        <div class="pp-card" style="margin-top:12px;">
+          <div class="card-header"><img src="/custom-site-titles/behind-the-scenes.png?v=20261231a" alt="Behind the Scenes" onerror="this.style.display='none';this.nextElementSibling.hidden=false;" /><span class="title-fallback" hidden>Behind the Scenes</span></div>
+          <p class="bts-intro">The setup, the decision, the frame. Process in sequence — proof of how the work gets made.</p>
+          <div class="bts-list" id="ppBtsList"></div>
+          <div class="bts-empty" id="ppBtsEmpty">No behind-the-scenes clips yet.</div>
         </div>
       </div>
       <div id="ppTabPublicAbout" hidden>
@@ -2763,6 +2792,7 @@
       <!-- Tabs: Portfolio shows everything; other tabs show their section. -->
       <div class="pp-tabs" id="ppTabsOwn" role="tablist">
         <button type="button" class="pp-tab active" data-tab="portfolio" role="tab">Portfolio</button>
+        <button type="button" class="pp-tab" data-tab="bts" role="tab">BTS</button>
         <button type="button" class="pp-tab" data-tab="posts" role="tab">Posts</button>
         <button type="button" class="pp-tab" data-tab="awards" role="tab">Awards</button>
         <button type="button" class="pp-tab" data-tab="duels" role="tab">Duels</button>
@@ -2839,6 +2869,26 @@
       <!-- Badge Case -->
 
       </div><!-- /#ppTabPortfolio -->
+      <div id="ppTabBts" hidden>
+      <div class="card" id="btsCard">
+        <div class="card-header" style="display:flex;align-items:center;justify-content:space-between;">
+          <div><img src="/custom-site-titles/behind-the-scenes.png?v=20261231a" alt="Behind the Scenes" onerror="this.style.display='none';this.nextElementSibling.hidden=false;" /><span class="title-fallback" hidden>Behind the Scenes</span></div>
+          <span class="pf-count" id="btsCount">0 / 3</span>
+        </div>
+        <p class="bts-intro">Show the setup, the decision, and the frame in sequence. Clips up to 60 seconds. Free holds 3 clips; Pro holds 12.</p>
+        <div class="bts-list" id="btsList"></div>
+        <div class="bts-empty" id="btsEmpty">No BTS clips yet. Add the first one below.</div>
+        <form class="bts-add" id="btsAddForm">
+          <label for="btsTitle">Clip title</label>
+          <input type="text" id="btsTitle" maxlength="80" placeholder="One window, first setup" />
+          <label for="btsNote">What should people notice?</label>
+          <textarea id="btsNote" maxlength="240" rows="2" placeholder="Face halfway into the light, expose for the bright side."></textarea>
+          <input type="file" id="btsFile" accept="video/mp4,video/quicktime,video/webm" hidden />
+          <button type="button" class="pp-btn" id="btsPickBtn">Add BTS clip</button>
+          <div class="bts-status" id="btsStatus" aria-live="polite"></div>
+        </form>
+      </div>
+      </div>
       <div id="ppTabAwards" hidden>
       <div class="card" id="badgeCard">
         <div class="card-header">
@@ -4016,6 +4066,7 @@
         setupBookingCard();
         setupSessionsCard();
         setupSelectedWork();
+        setupBts();
         setupCoverUpload();
         setupBioEditor();
         setupAboutEditor();
@@ -4346,7 +4397,7 @@
     var _ppTabDeepLink = '';
     try {
       var _ppTabParam = new URLSearchParams(location.search).get('tab') || '';
-      if (['portfolio','posts','awards','duels','about'].indexOf(_ppTabParam) > -1) _ppTabDeepLink = _ppTabParam;
+      if (['portfolio','bts','posts','awards','duels','about'].indexOf(_ppTabParam) > -1) _ppTabDeepLink = _ppTabParam;
       _ppBookDeepLink = _ppTabParam === 'book';
     } catch (e) {}
     var _ppPublicTabPicked = false;
@@ -4372,6 +4423,7 @@ var _pfProCache = null;
           _pfProCache = true;
           if (typeof pfRenderOwn === 'function') pfRenderOwn();
           if (typeof setupSelectedWork === 'function') setupSelectedWork();
+          if (typeof btsRenderOwn === 'function') btsRenderOwn();
         }
         if (typeof ppRenderProTag === 'function') ppRenderProTag();
       } catch (e) {}
@@ -5650,6 +5702,7 @@ var _pfProCache = null;
     // statically homed in their panels; this map keeps order on switch.
     var PP_TAB_CARDS = {
       portfolio: ['portfolioCard', 'selectedWorkCard'],
+      bts: ['btsCard'],
       posts: ['postsCard'],
       awards: ['badgeCard'],
       duels: ['duelsCard'],
@@ -5700,7 +5753,7 @@ var _pfProCache = null;
     function ppShowTab(name) {
       ppReserveProfileHeight('profileContent');
       _ppActiveTab = name;
-      var panels = { portfolio: 'ppTabPortfolio', posts: 'ppTabPosts', awards: 'ppTabAwards', duels: 'ppTabDuels', book: 'ppTabBook', about: 'ppTabAbout' };
+      var panels = { portfolio: 'ppTabPortfolio', bts: 'ppTabBts', posts: 'ppTabPosts', awards: 'ppTabAwards', duels: 'ppTabDuels', book: 'ppTabBook', about: 'ppTabAbout' };
       Object.keys(panels).forEach(function (k) {
         var p = document.getElementById(panels[k]);
         if (p) p.hidden = (k !== name);
@@ -5716,6 +5769,7 @@ var _pfProCache = null;
       ppScrollTabIntoView('ppTabsOwn', name);
       // Posts load lazily on first open — no reads for visitors who never
       // look at the tab.
+      if (name === 'bts') btsLoadOwn();
       if (name === 'posts') ppOpenPostsTab('own');
       // The Duels tab opens with the showcase (record + honors) above the
       // card; it renders from the same cache the card loads.
@@ -6047,10 +6101,10 @@ var _pfProCache = null;
       var strip = document.getElementById('ppTabsPublic');
       if (strip) {
         var order = mode === 'hire'
-          ? ['portfolio', 'book', 'awards', 'duels', 'posts', 'about']
+          ? ['portfolio', 'bts', 'book', 'awards', 'duels', 'posts', 'about']
           : mode === 'compete'
-            ? ['duels', 'awards', 'portfolio', 'posts', 'book', 'about']
-            : ['portfolio', 'posts', 'awards', 'duels', 'book', 'about'];
+            ? ['duels', 'awards', 'portfolio', 'bts', 'posts', 'book', 'about']
+            : ['portfolio', 'bts', 'posts', 'awards', 'duels', 'book', 'about'];
         order.forEach(function (name) {
           var b = strip.querySelector('.pp-tab[data-tab="' + name + '"]');
           if (b) strip.appendChild(b);
@@ -6087,6 +6141,7 @@ var _pfProCache = null;
       ppReserveProfileHeight('publicProfileView');
       _ppActivePublicTab = name;
       var port = document.getElementById('ppTabPublicPortfolio');
+      var bts = document.getElementById('ppTabPublicBts');
       var posts = document.getElementById('ppTabPublicPosts');
       var duels = document.getElementById('ppTabPublicDuels');
       var awards = document.getElementById('ppTabPublicAwards');
@@ -6094,6 +6149,7 @@ var _pfProCache = null;
       var book = document.getElementById('ppTabPublicBook');
       ppHomeSessionsCard();
       if (port) port.hidden = (name !== 'portfolio');
+      if (bts) bts.hidden = (name !== 'bts');
       if (posts) posts.hidden = (name !== 'posts');
       if (duels) duels.hidden = (name !== 'duels');
       if (awards) awards.hidden = (name !== 'awards');
@@ -6103,11 +6159,12 @@ var _pfProCache = null;
         b.classList.toggle('active', b.getAttribute('data-tab') === name);
       });
       ppScrollTabIntoView('ppTabsPublic', name);
+      if (name === 'bts') btsLoadPublic();
       if (name === 'posts') ppOpenPostsTab('pub');
       // Duels showcase loads lazily on first open, same as posts.
       if (name === 'duels') ppLoadPublicDuels();
       if (name === 'about') ppLoadPublicClubs();
-      var shown = { portfolio: port, posts: posts, duels: duels, awards: awards, about: about, book: book }[name];
+      var shown = { portfolio: port, bts: bts, posts: posts, duels: duels, awards: awards, about: about, book: book }[name];
       ppFinishTabSwap('publicProfileView', shown);
     }
     function setupProfileTabs() {
@@ -6635,6 +6692,234 @@ var _pfProCache = null;
           pfRenderOwn();
         }
       });
+    }
+
+
+    /* ============ BEHIND THE SCENES (BTS) ============
+       Process clips in sequence: setup, decision, frame.
+       Free holds 3 clips, Pro holds 12, each 60 seconds max.
+       Deterministic slot ids (slot-01..slot-12) let Firestore
+       rules enforce the cap server-side by tier — rules cannot
+       count a collection, but they can bound a slot number.
+       Playback is lazy: poster first, video bytes only on tap
+       (or when scrolled near), paused off-screen. Delivery uses
+       Cloudinary transformations (compressed, capped width);
+       upload-side compression lives in cd-upload.js. */
+    var BTS_FREE_MAX = 3, BTS_PRO_MAX = 12, BTS_MAX_SECONDS = 60;
+    var btsItems = [], btsPublicItems = [], btsPublicUid = '', btsBusy = false;
+    function btsCap() { return pfIsPro() ? BTS_PRO_MAX : BTS_FREE_MAX; }
+    function btsCollection(uid) { return db.collection('users').doc(uid).collection('bts'); }
+    function btsSlotId(n) { return 'slot-' + (n < 10 ? '0' : '') + n; }
+    function btsDeliveryUrl(url) {
+      var u = String(url || '');
+      if (u.indexOf('res.cloudinary.com') > -1 && u.indexOf('/video/upload/') > -1 && u.indexOf('/video/upload/q_') === -1) {
+        return u.replace('/video/upload/', '/video/upload/q_auto:good,w_1280,c_limit,f_auto/');
+      }
+      return u;
+    }
+    function btsPosterUrl(item) {
+      if (item.posterUrl) return item.posterUrl;
+      var u = String(item.url || '');
+      if (u.indexOf('res.cloudinary.com') > -1 && u.indexOf('/video/upload/') > -1) {
+        return u.replace('/video/upload/', '/video/upload/so_1,w_720,q_auto,f_jpg/').replace(/\.(mp4|mov|webm)(\?.*)?$/i, '.jpg');
+      }
+      return '';
+    }
+    function btsFmtDur(sec) {
+      sec = Math.max(0, Math.round(Number(sec) || 0));
+      return Math.floor(sec / 60) + ':' + ('0' + (sec % 60)).slice(-2);
+    }
+    async function btsFetch(uid) {
+      var snap = await btsCollection(uid).limit(BTS_PRO_MAX).get();
+      var out = [];
+      snap.forEach(function (d) {
+        var v = d.data() || {};
+        if (v.url) out.push({ id: d.id, slot: Number(v.slot) || 0, url: v.url, posterUrl: v.posterUrl || '',
+          title: String(v.title || ''), note: String(v.note || ''), duration: Number(v.duration) || 0,
+          order: Number(v.order) || Number(v.slot) || 0 });
+      });
+      out.sort(function (a, b) { return a.order - b.order || a.slot - b.slot; });
+      return out;
+    }
+    var btsObserver = null;
+    function btsObserve(stage) {
+      if (!('IntersectionObserver' in window)) return;
+      if (!btsObserver) {
+        btsObserver = new IntersectionObserver(function (entries) {
+          entries.forEach(function (en) {
+            var v = en.target.querySelector('video');
+            if (!en.isIntersecting && v && !v.paused) v.pause();
+            if (en.isIntersecting) en.target.dataset.near = '1';
+          });
+        }, { rootMargin: '400px 0px' });
+      }
+      btsObserver.observe(stage);
+    }
+    function btsItemEl(item, i, own) {
+      var wrap = document.createElement('article'); wrap.className = 'bts-item';
+      var stage = document.createElement('div'); stage.className = 'bts-stage';
+      var poster = btsPosterUrl(item);
+      if (poster) {
+        var img = document.createElement('img');
+        img.src = poster; img.alt = item.title || 'Behind the scenes clip'; img.loading = 'lazy'; img.decoding = 'async';
+        stage.appendChild(img);
+      }
+      var play = document.createElement('button');
+      play.type = 'button'; play.className = 'bts-play';
+      play.setAttribute('aria-label', 'Play ' + (item.title || 'behind the scenes clip'));
+      play.innerHTML = '<b>Play process</b><span>' + btsFmtDur(item.duration) + '</span>';
+      play.addEventListener('click', function () {
+        var v = document.createElement('video');
+        v.src = btsDeliveryUrl(item.url);
+        if (poster) v.poster = poster;
+        v.controls = true; v.playsInline = true; v.preload = 'metadata';
+        stage.innerHTML = ''; stage.appendChild(v);
+        btsObserve(stage);
+        var pr = v.play(); if (pr && pr.catch) pr.catch(function () {});
+      });
+      stage.appendChild(play);
+      wrap.appendChild(stage);
+      var meta = document.createElement('div'); meta.className = 'bts-meta';
+      var no = document.createElement('span'); no.className = 'bts-no'; no.textContent = 'No. ' + ('0' + (i + 1)).slice(-2);
+      var text = document.createElement('div');
+      var h = document.createElement('h4'); h.textContent = item.title || 'Behind the scenes';
+      text.appendChild(h);
+      if (item.note) { var p = document.createElement('p'); p.textContent = item.note; text.appendChild(p); }
+      meta.appendChild(no); meta.appendChild(text);
+      if (own) {
+        var del = document.createElement('button');
+        del.type = 'button'; del.className = 'bts-del'; del.textContent = 'Delete';
+        del.addEventListener('click', async function () {
+          if (!confirm('Delete this BTS clip?')) return;
+          try {
+            await btsCollection(currentUser.uid).doc(item.id).delete();
+            await btsLoadOwn(true);
+            cdToast('BTS clip deleted');
+          } catch (e) { cdToast('That clip could not be deleted. Try again.', 'error'); }
+        });
+        meta.appendChild(del);
+      }
+      wrap.appendChild(meta);
+      btsObserve(stage);
+      return wrap;
+    }
+    function btsRenderInto(listId, emptyId, items, own) {
+      var list = document.getElementById(listId), empty = document.getElementById(emptyId);
+      if (!list) return;
+      list.innerHTML = '';
+      items.forEach(function (item, i) { list.appendChild(btsItemEl(item, i, own)); });
+      if (empty) empty.style.display = items.length ? 'none' : 'block';
+    }
+    function btsRenderOwn() {
+      var count = document.getElementById('btsCount');
+      if (count) count.textContent = btsItems.length + ' / ' + btsCap();
+      btsRenderInto('btsList', 'btsEmpty', btsItems, true);
+      var pick = document.getElementById('btsPickBtn');
+      if (pick && !btsBusy) pick.textContent = btsItems.length >= btsCap()
+        ? (pfIsPro() ? 'BTS full — 12 clips' : 'BTS full — Pro holds 12')
+        : 'Add BTS clip';
+    }
+    async function btsLoadOwn(force) {
+      if (!currentUser || !window.db) return;
+      if (btsItems.length && !force) { btsRenderOwn(); return; }
+      try { btsItems = await btsFetch(currentUser.uid); } catch (e) { btsItems = []; }
+      btsRenderOwn();
+    }
+    async function btsRenderPublic(uid) {
+      btsPublicUid = uid || btsPublicUid;
+      if (!btsPublicUid || !window.db) return;
+      try { btsPublicItems = await btsFetch(btsPublicUid); } catch (e) { btsPublicItems = []; }
+      btsRenderInto('ppBtsList', 'ppBtsEmpty', btsPublicItems, false);
+    }
+    function btsLoadPublic() { if (!btsPublicItems.length) btsRenderPublic(btsPublicUid); }
+    async function btsTierCap() {
+      /* Authoritative tier read before upload — pfIsPro can lag. */
+      try {
+        var snap = await db.collection('users').doc(currentUser.uid).get();
+        var tier = snap.exists ? String((snap.data() || {}).tier || 'free').toLowerCase() : 'free';
+        if (tier === 'pro') _pfProCache = true;
+        return tier === 'pro' ? BTS_PRO_MAX : BTS_FREE_MAX;
+      } catch (e) { return btsCap(); }
+    }
+    function setupBts() {
+      var pick = document.getElementById('btsPickBtn');
+      var fileInput = document.getElementById('btsFile');
+      if (!pick || !fileInput || pick.dataset.btsBound) return;
+      pick.dataset.btsBound = '1';
+      pick.addEventListener('click', async function () {
+        if (btsBusy) return;
+        await btsLoadOwn(true);
+        var cap = await btsTierCap();
+        btsRenderOwn();
+        if (btsItems.length >= cap) {
+          if (cap === BTS_FREE_MAX && window.CDPaywall && window.CDPaywall.show) window.CDPaywall.show();
+          else cdToast('BTS is full (' + cap + ' clips max)', 'error');
+          return;
+        }
+        fileInput.click();
+      });
+      fileInput.addEventListener('change', async function () {
+        var file = fileInput.files && fileInput.files[0];
+        fileInput.value = '';
+        if (!file || btsBusy) return;
+        var status = document.getElementById('btsStatus');
+        function say(msg) { if (status) status.textContent = msg; }
+        btsBusy = true; pick.disabled = true;
+        try {
+          if (!window.CDUpload || !window.CDUpload.uploadVideo) throw new Error('Video uploads are not available right now. Try again in a moment.');
+          var cap = await btsTierCap();
+          await btsLoadOwn(true);
+          if (btsItems.length >= cap) throw new Error('BTS is full (' + cap + ' clips max). Delete one or upgrade to Pro for 12.');
+          say('Checking your clip…');
+          var prepared = window.CDUpload.prepareVideo
+            ? await window.CDUpload.prepareVideo(file, { maxSeconds: BTS_MAX_SECONDS, onStatus: say })
+            : { file: file, duration: 0, posterBlob: null };
+          if (prepared.duration > BTS_MAX_SECONDS + 0.5) throw new Error('BTS clips run 60 seconds max — trim it and try again.');
+          var used = {};
+          btsItems.forEach(function (x) { used[x.slot] = 1; });
+          var slot = 0;
+          for (var n = 1; n <= cap; n++) { if (!used[n]) { slot = n; break; } }
+          if (!slot) throw new Error('BTS is full (' + cap + ' clips max).');
+          say('Uploading… 0%');
+          var up = await window.CDUpload.uploadVideo(prepared.file, prepared.filename || file.name, function (pct) {
+            say('Uploading… ' + pct + '%');
+          });
+          if (!up || !up.url) throw new Error('Upload failed — try again.');
+          var posterUrl = '';
+          if (prepared.posterBlob && window.CDUpload.upload) {
+            try {
+              var posterUp = await window.CDUpload.upload(prepared.posterBlob, 'bts-poster.jpg');
+              posterUrl = (posterUp && posterUp.url) || '';
+            } catch (e) { posterUrl = ''; }
+          }
+          var titleEl = document.getElementById('btsTitle');
+          var noteEl = document.getElementById('btsNote');
+          var order = btsItems.length ? Math.max.apply(null, btsItems.map(function (x) { return x.order; })) + 1 : 1;
+          await btsCollection(currentUser.uid).doc(btsSlotId(slot)).set({
+            slot: slot,
+            url: up.url,
+            posterUrl: posterUrl,
+            title: titleEl ? titleEl.value.trim().slice(0, 80) : '',
+            note: noteEl ? noteEl.value.trim().slice(0, 240) : '',
+            duration: Math.round(prepared.duration || up.duration || 0),
+            order: order,
+            uploadedAt: firebase.firestore.FieldValue.serverTimestamp()
+          });
+          if (titleEl) titleEl.value = '';
+          if (noteEl) noteEl.value = '';
+          say('Saved to your BTS sequence.');
+          await btsLoadOwn(true);
+          cdToast('Added to BTS');
+        } catch (err) {
+          var msg = (err && err.message) ? err.message : 'That clip could not be added. Check your connection and try again.';
+          if (/permission|insufficient/i.test(msg)) msg = 'BTS could not save yet. If this keeps happening, the latest site rules may still need switching on.';
+          say(msg);
+          cdToast(msg, 'error');
+        } finally {
+          btsBusy = false; pick.disabled = false; btsRenderOwn();
+        }
+      });
+      btsLoadOwn();
     }
 
     /* ---------- Selected Work: showcased Deliver galleries ---------- */
@@ -9238,6 +9523,7 @@ var _pfProCache = null;
 
       // Selected Work: showcased galleries (public read)
       swRenderPublic(info.uid);
+      btsRenderPublic(info.uid);
 
       // Posts tab: this profile's Signal posts, loaded lazily on first open.
       ppPostsState.pub.uid = info.uid;
