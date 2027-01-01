@@ -170,7 +170,7 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
 <script src="cd-ui.js"></script>
-<script src="snapshot-render.js?v=20261231b"></script>
+<script src="snapshot-render.js?v=20261231c"></script>
 
 <script>
   // --- PDF ASSET MAP (used by the Tally submission listener below) ---
@@ -257,7 +257,7 @@
   var _authResolved = false;
   var _authUid = null;
   function _isAuthAuthoritative() {
-    try { return (window.location.hostname || '').toLowerCase() === 'camerasdecoded.com'; }
+    try { var h = (window.location.hostname || '').toLowerCase(); return h === 'camerasdecoded.com' || h === 'www.camerasdecoded.com'; }
     catch (e) { return false; }
   }
   function getCurrentUid() {
@@ -285,10 +285,7 @@
   // Resolve the effective UID, waiting for Firebase Auth on the main domain so
   // a stale bridge token can never trigger a save. Calls back with uid|null.
   function _resolveUid(cb) {
-    if (!_isAuthAuthoritative() || !(window.firebase && firebase.auth)) {
-      cb(getCurrentUid());
-      return;
-    }
+    if (!(window.firebase && firebase.auth)) { cb(null); return; }
     var auth = firebase.auth();
     if (_authResolved) { cb(_authUid); return; }
     var done = false;
@@ -339,6 +336,13 @@
   }
 
   function performSave(cardId, uid) {
+    var _au = (window.firebase && firebase.auth) ? firebase.auth().currentUser : null;
+    if (!_au || _au.uid !== uid) {
+      try { localStorage.setItem('pending_save_card', cardId); } catch (e) {}
+      if (window.SnapshotCard && SnapshotCard.signInPrompt) SnapshotCard.signInPrompt(cardId);
+      else cdToast("Sign in to save this card to your collection.", "error");
+      return;
+    }
     const userRef = db.collection('users').doc(uid);
 
     userRef.get().then((doc) => {
