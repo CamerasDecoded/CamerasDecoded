@@ -825,14 +825,19 @@
   // screen bottom with black dead space under it, and the 100dvh
   // shell clipped content at the same line. Anchor to the physical
   // screen via a negative bottom offset on nav/scrim/scroller.
-  // Overshoot correction (owner screenshot 12:33 CST, PR #1406):
-  // screen.height - innerHeight double-counts the status-bar offset
-  // - the layout viewport starts ~62px below the physical top, so
-  // that formula pushed the nav ~62px too far and cut the labels
-  // off (measured: old nav bottom 811 on the 874 phone = 63px dead;
-  // applied gap was ~125px). The true extra below the layout
-  // viewport is 100lvh - innerHeight (large viewport = webview
-  // physical height); fall back to screen - inner - safe-top.
+  // Overshoot corrections (owner screenshots 12:33 + 13:07 CST,
+  // PRs #1406/#1408): screen.height - innerHeight double-counts the
+  // status-bar offset - the layout viewport starts ~62px below the
+  // physical top, so that formula applied ~125px where the true
+  // dead space measured from the owner's screenshots is 63px (old
+  // nav top 711, bottom 811, on the 874 phone), pushing icons to
+  // the bottom edge with labels completely offscreen. 100lvh did
+  // NOT fix it: on the owner's phone 100lvh reports the full 874
+  // screen height, so 100lvh - innerHeight reproduced the same
+  // ~125px overshoot. The true extra below the layout viewport is
+  // screen.height - innerHeight - safe-area-inset-top (the layout
+  // viewport's top offset). One shared var: nav, More scrim,
+  // scroller, Snapshot Library and the labs all inherit it.
   // Browser tabs report gap 0 and are unchanged.
   function measureStandaloneGap() {
     try {
@@ -842,17 +847,13 @@
       if (standalone && window.screen && window.innerWidth <= 820 &&
           Math.abs(window.screen.width - window.innerWidth) <= 2) {
         var probe = document.createElement('div');
-        probe.style.cssText = 'position:fixed;top:0;left:0;width:0;height:100lvh;' +
+        probe.style.cssText = 'position:fixed;top:0;left:0;width:0;height:0;' +
           'padding-top:env(safe-area-inset-top,0px);visibility:hidden;pointer-events:none';
         document.documentElement.appendChild(probe);
-        var lvh = probe.getBoundingClientRect().height;
         var safeTop = parseFloat(window.getComputedStyle(probe).paddingTop) || 0;
         probe.remove();
-        gap = Math.round(lvh - window.innerHeight);
-        if (!(gap > 0 && gap < 220)) {
-          gap = Math.round(window.screen.height - window.innerHeight - safeTop);
-        }
-        if (!(gap > 0 && gap < 220)) gap = 0;
+        gap = Math.round(window.screen.height - window.innerHeight - safeTop);
+        if (!(gap > 0 && gap < 160)) gap = 0;
       }
       document.documentElement.style.setProperty('--cd-standalone-gap', gap + 'px');
     } catch (e) {}
