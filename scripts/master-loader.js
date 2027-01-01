@@ -183,17 +183,30 @@
     if (!v) return;
     veilAwaitingTap = true;
     v.classList.add('cd-bv-tap');
+    // Keyboard entry: the veil is the first control a keyboard or
+    // screen-reader user meets, so it must be focusable and named.
+    v.removeAttribute('aria-hidden');
+    v.setAttribute('role', 'button');
+    v.setAttribute('tabindex', '0');
+    v.setAttribute('aria-label', 'Tap to tune in');
     const label = v.querySelector('.cd-bv-label');
     if (label) label.textContent = 'Tap to tune in';
-    v.addEventListener('click', function onTap() {
+    function onTap() {
       v.removeEventListener('click', onTap);
+      v.removeEventListener('keydown', onKey);
       veilAwaitingTap = false;
       markEntered();
       if (window.CDSound) window.CDSound.start(); // inside the gesture: audio unlocks
       if (window.CDSfx) window.CDSfx.unlock();
       else window.__cdSoundPendingStart = true;   // sound.js not loaded yet: start on load
       hideVeil(true);
-    });
+    }
+    function onKey(e) {
+      if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') { e.preventDefault(); onTap(); }
+    }
+    v.addEventListener('click', onTap);
+    v.addEventListener('keydown', onKey);
+    try { v.focus({ preventScroll: true }); } catch (e) {}
   })();
 
   window.addEventListener('load', () => {
@@ -474,6 +487,16 @@
     document.body.appendChild(script);
   }
 
+  // Accessibility helpers: skip link + captions (CC) toggle for any
+  // video carrying a captions track. Loader-owned, every page.
+  function loadA11yCaptions() {
+    if (document.querySelector('script[src*="a11y-captions.js"]')) return;
+    if (window.__cdA11yCaptions) return;
+    const script = document.createElement('script');
+    script.src = '/scripts/a11y-captions.js?v=20270101a';
+    document.body.appendChild(script);
+  }
+
   function loadProCheckout() {
     if (document.querySelector('script[src*="pro-checkout.js"]')) return;
     if (window.CDPro) return;
@@ -548,6 +571,7 @@
     loadNotifications();
     loadSound();
     loadVoiceGlow();
+    loadA11yCaptions();
     injectBottomNavContainer();
     loadBottomNav();
     loadInstall();
