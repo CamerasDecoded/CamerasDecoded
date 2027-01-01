@@ -517,7 +517,7 @@
     if (document.querySelector('script[src*="bottom-nav.js"]')) return;
     const script = document.createElement('script');
     // ✅ absolute path — dashboard nav, site-wide
-    script.src = '/scripts/bottom-nav.js?v=20270101a';
+    script.src = '/scripts/bottom-nav.js?v=20270101b';
     document.body.appendChild(script);
   }
 

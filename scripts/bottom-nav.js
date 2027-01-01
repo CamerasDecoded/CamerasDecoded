@@ -153,7 +153,7 @@
     + '.cd-bn-nav{display:none}'
     + '@media (max-width:820px){'
     +   '.cd-bn-nav{display:grid;grid-template-columns:repeat(5,1fr);position:fixed;'
-    +     'z-index:50;left:0;right:0;bottom:0;'
+    +     'z-index:50;left:0;right:0;bottom:calc(-1 * var(--cd-standalone-gap,0px));'
     +     'padding:8px 8px calc(8px + env(safe-area-inset-bottom));'
     +     'background:#09090b;backdrop-filter:none;'
     +     '-webkit-backdrop-filter:none;'
@@ -189,7 +189,7 @@
     +   'transform:translateX(0);opacity:0;'
     +   'transition:transform .32s cubic-bezier(.32,.72,.28,1),opacity .2s;will-change:transform}'
     + '.cd-bn-pill.cd-no-anim{transition:none}'
-    + '.cd-bn-scrim{position:fixed;inset:0;z-index:120;background:rgba(3,6,4,.58);'
+    + '.cd-bn-scrim{position:fixed;top:0;left:0;right:0;bottom:calc(-1 * var(--cd-standalone-gap,0px));z-index:120;background:rgba(3,6,4,.58);'
     +   'backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);'
     +   'display:none;align-items:flex-end;justify-content:center;transition:opacity .19s ease}'
     + '.cd-bn-scrim.cd-open{display:flex}'
@@ -246,9 +246,9 @@
     + '.cd-bn-rc .cd-bn-bar > span{display:block;height:100%;background:#8deb00;border-radius:2px;margin-top:0}'
     + '#cdScroll{display:contents}'
     + '@media (max-width:820px){'
-    +   'html.cd-shell-on,body.cd-shell-on{height:100dvh;overflow:hidden!important;overscroll-behavior:none}'
+    +   'html.cd-shell-on,body.cd-shell-on{height:100vh;height:100lvh;overflow:hidden!important;overscroll-behavior:none}'
     +   'body.cd-shell-on{min-height:0!important}'
-    +   '#cdScroll{display:block;position:fixed;inset:0;height:100dvh;overflow-y:auto;overflow-x:clip;'
+    +   '#cdScroll{display:block;position:fixed;top:0;left:0;right:0;bottom:calc(-1 * var(--cd-standalone-gap,0px));overflow-y:auto;overflow-x:clip;'
     +     '-webkit-overflow-scrolling:touch;overscroll-behavior:contain;scrollbar-width:none}'
     +   '#cdScroll::-webkit-scrollbar{display:none}'
     +   '.cd-shell-spacer{height:calc(82px + env(safe-area-inset-bottom))}'
@@ -818,8 +818,35 @@
   // Opt-outs: body[data-no-shell], window.__CD_NO_SHELL, an existing
   // [data-cd-scroll] page shell (Snapshot Library), Cynetis chat and
   // game pages (own fixed layouts / keyboard handling).
+  // Installed-app dead space (owner screenshots 2027-01-01, Dash /
+  // Learn / Arena / Signal / Profile / Ask CD / Protocol Archive /
+  // Clubs / Meet Decoders): iOS standalone under-reports the layout
+  // viewport (~114px short on the owner's 402x874 phone), so fixed
+  // bottom:0 parked the nav that far above the physical screen
+  // bottom with black dead space under it, and the 100dvh shell
+  // clipped content at the same line. Anchor to the physical screen:
+  // gap = screen.height - innerHeight in standalone only, applied as
+  // a negative bottom offset on nav/scrim/scroller via CSS var.
+  // Browser tabs report gap 0 and are unchanged.
+  function measureStandaloneGap() {
+    try {
+      var standalone = (window.navigator && window.navigator.standalone) ||
+        (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+      var gap = 0;
+      if (standalone && window.screen && window.innerWidth <= 820 &&
+          Math.abs(window.screen.width - window.innerWidth) <= 2) {
+        gap = Math.round(window.screen.height - window.innerHeight);
+        if (!(gap > 0 && gap < 220)) gap = 0;
+      }
+      document.documentElement.style.setProperty('--cd-standalone-gap', gap + 'px');
+    } catch (e) {}
+  }
+
   function installAppShell() {
     try {
+      measureStandaloneGap();
+      window.addEventListener('resize', measureStandaloneGap);
+      window.addEventListener('orientationchange', measureStandaloneGap);
       if (window.__CD_NO_SHELL) return;
       if (!window.matchMedia || !window.matchMedia('(max-width: 820px)').matches) return;
       if (document.body.hasAttribute('data-no-shell')) return;
@@ -845,6 +872,18 @@
       if (!move.length) return;
       var scroller = document.createElement('div');
       scroller.id = 'cdScroll';
+      // Header clearance: pages that clear the floating header with
+      // body padding-top (Ask CD safe+88, Clubs safe+80, Signal
+      // safe+62) lost it when content moved into the scroller -
+      // body padding no longer pushes scroller content (owner:
+      // Ask CD + Clubs header overlap 2027-01-01, Signal PR #1405).
+      // Copy a deliberate clearance (>=48px) into the scroller so
+      // every such page is fixed sitewide; small design-system
+      // padding is not clearance and is not copied.
+      try {
+        var bodyPadTop = parseFloat(window.getComputedStyle(document.body).paddingTop) || 0;
+        if (bodyPadTop >= 48) scroller.style.paddingTop = bodyPadTop + 'px';
+      } catch (e) {}
       scroller.setAttribute('data-cd-scroll', '');
       document.body.insertBefore(scroller, move[0]);
       move.forEach(function (el) { scroller.appendChild(el); });
