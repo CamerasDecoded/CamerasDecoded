@@ -435,10 +435,20 @@
     .bts-step span { width:26px; height:26px; flex:none; display:grid; place-items:center; border-radius:50%; border:1px solid rgba(141,235,0,.55); color:var(--green); font-family:var(--mono); font-size:11px; }
     .bts-step small { margin-left:auto; color:var(--text-muted); font-size:12px; font-weight:500; text-align:right; }
     .bts-pick { width:100%; justify-content:center; min-height:50px; }
-    .bts-selected { border:1px solid var(--border-dim); border-radius:12px; overflow:hidden; background:#0b0d0b; min-width:0; }
+    /* Selected preview: full-bleed to the card edges, large, with the
+       clip's own vertical dimensions preserved — no expand tap needed
+       to judge the frame. Aspect is set from the clip metadata. */
+    .bts-selected { border:0; border-radius:0; overflow:hidden; background:#000; min-width:0; margin-inline:-28px; width:calc(100% + 56px); max-width:none; }
     .bts-selected[hidden] { display:none; }
-    .bts-selected video { width:100%; aspect-ratio:16/10; object-fit:cover; display:block; background:#000; }
-    .bts-selected-copy { padding:12px 14px 14px; min-width:0; }
+    .bts-selected video { width:100%; aspect-ratio:4/5; max-height:82vh; object-fit:contain; display:block; background:#000; margin-inline:auto; }
+    .bts-selected video.is-vertical { width:min(100%, calc(82vh * 9 / 16)); aspect-ratio:9/16; }
+    .bts-selected video.is-landscape { aspect-ratio:16/9; }
+    .bts-selected video.is-square { aspect-ratio:1/1; }
+    .bts-selected-copy { padding:14px 28px 16px; min-width:0; background:#0b0d0b; }
+    @media (max-width:640px) {
+      .bts-selected { margin-inline:-12px; width:calc(100% + 24px); }
+      .bts-selected-copy { padding:14px 12px 16px; }
+    }
     .bts-file-line { display:flex; justify-content:space-between; gap:12px; color:var(--text-muted); font-family:var(--mono); font-size:11px; margin-bottom:10px; min-width:0; }
     .bts-file-line span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     .bts-preview-title { font-size:16px; line-height:1.35; margin:0; overflow-wrap:anywhere; }
@@ -6949,7 +6959,7 @@ var _pfProCache = null;
         btsPendingFile = null;
         btsEditingItem = null;
         if (previewUrl) { try { URL.revokeObjectURL(previewUrl); } catch (e) {} previewUrl = ''; }
-        if (previewVideo) { previewVideo.pause(); previewVideo.removeAttribute('src'); previewVideo.load(); }
+        if (previewVideo) { previewVideo.pause(); previewVideo.removeAttribute('src'); previewVideo.className = ''; previewVideo.style.aspectRatio = ''; previewVideo.load(); }
         if (clearDetails) {
           if (titleEl) titleEl.value = '';
           if (noteEl) noteEl.value = '';
@@ -6986,6 +6996,12 @@ var _pfProCache = null;
         say('Clip selected. Add the details, then tap Save clip.');
         syncState();
         if (selected && selected.scrollIntoView) selected.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      });
+      if (previewVideo) previewVideo.addEventListener('loadedmetadata', function () {
+        var vw = previewVideo.videoWidth || 0, vh = previewVideo.videoHeight || 0;
+        if (!vw || !vh) return;
+        previewVideo.style.aspectRatio = vw + ' / ' + vh;
+        previewVideo.className = vh > vw * 1.08 ? 'is-vertical' : (vw > vh * 1.08 ? 'is-landscape' : 'is-square');
       });
       if (titleEl) titleEl.addEventListener('input', syncPreview);
       if (noteEl) noteEl.addEventListener('input', syncPreview);
