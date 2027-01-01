@@ -428,6 +428,8 @@
     .bts-play { position:absolute; inset:0; width:100%; border:0; background:linear-gradient(transparent 45%,rgba(0,0,0,.72)); color:#fff; cursor:pointer; display:flex; align-items:flex-end; justify-content:space-between; padding:16px; font:inherit; text-align:left; }
     .bts-play b { font-family:var(--mono); font-size:11px; letter-spacing:1.6px; text-transform:uppercase; color:var(--green); }
     .bts-play span { font-family:var(--mono); font-size:11px; background:rgba(0,0,0,.65); padding:4px 8px; border-radius:999px; }
+    .bts-sound { position:absolute; right:12px; bottom:12px; z-index:3; border:1px solid rgba(255,255,255,.28); background:rgba(0,0,0,.68); color:#fff; border-radius:999px; padding:8px 12px; font-family:var(--mono); font-size:11px; letter-spacing:1.2px; text-transform:uppercase; cursor:pointer; }
+    .bts-sound b { color:var(--green); font-weight:700; }
     .bts-meta { display:flex; gap:12px; padding-top:12px; align-items:flex-start; min-width:0; }
     .bts-meta > div { flex:1; min-width:0; }
     .bts-no { font-family:Georgia,serif; font-style:italic; color:var(--green); font-size:16px; flex:none; }
@@ -6763,8 +6765,10 @@ var _pfProCache = null;
        Deterministic slot ids (slot-01..slot-12) let Firestore
        rules enforce the cap server-side by tier — rules cannot
        count a collection, but they can bound a slot number.
-       Playback is lazy: poster first, video bytes only on tap
-       (or when scrolled near), paused off-screen. Delivery uses
+       Playback autoplays muted when a clip is revealed on
+       scroll (poster first until then), pauses off-screen, and
+       only the most-visible clip plays. Tap Sound for audio.
+       Reduced-motion and data-saver stay tap-to-play. Delivery uses
        Cloudinary transformations (compressed, capped width);
        upload-side compression lives in cd-upload.js. */
     var BTS_FREE_MAX = 3, BTS_PRO_MAX = 12, BTS_MAX_SECONDS = 60;
@@ -6804,16 +6808,62 @@ var _pfProCache = null;
       return out;
     }
     var btsObserver = null;
+    var btsRatios = new WeakMap();
+    var btsStages = [];
+    function btsAutoplayAllowed() {
+      if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+      var conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+      if (conn && conn.saveData) return false;
+      return true;
+    }
+    function btsPauseVideo(v) {
+      if (!v || v.paused) return;
+      v.dataset.btsProgrammaticPause = '1';
+      v.pause();
+    }
+    function btsPlayStage(stage) {
+      var v = stage && stage.querySelector('video');
+      if (!v || stage.dataset.btsUserPaused === '1') return;
+      if (!stage.dataset.btsUserSound) { v.muted = true; v.defaultMuted = true; }
+      var pr = v.play();
+      if (pr && pr.catch) pr.catch(function () {});
+    }
+    function btsSyncAutoplay() {
+      if (!btsAutoplayAllowed()) return;
+      var best = null, bestRatio = 0;
+      btsStages = btsStages.filter(function (st) { return st.isConnected; });
+      btsStages.forEach(function (st) {
+        var r = btsRatios.get(st) || 0;
+        if (r > bestRatio) { bestRatio = r; best = st; }
+      });
+      btsStages.forEach(function (st) {
+        var v = st.querySelector('video');
+        if (!v) return;
+        if (st === best && bestRatio >= 0.5) btsPlayStage(st);
+        else btsPauseVideo(v);
+      });
+      /* Reveal: create the muted video only once the clip is
+         actually on screen, so off-screen clips cost no bytes. */
+      if (best && bestRatio >= 0.5 && !best.querySelector('video') && best._btsStart) {
+        best._btsStart(true);
+      }
+    }
     function btsObserve(stage) {
+      if (btsStages.indexOf(stage) === -1) btsStages.push(stage);
       if (!('IntersectionObserver' in window)) return;
       if (!btsObserver) {
         btsObserver = new IntersectionObserver(function (entries) {
           entries.forEach(function (en) {
-            var v = en.target.querySelector('video');
-            if (!en.isIntersecting && v && !v.paused) v.pause();
+            btsRatios.set(en.target, en.isIntersecting ? en.intersectionRatio : 0);
             if (en.isIntersecting) en.target.dataset.near = '1';
           });
-        }, { rootMargin: '400px 0px' });
+          btsSyncAutoplay();
+        }, { threshold: [0, 0.25, 0.5, 0.75, 1] });
+        document.addEventListener('visibilitychange', function () {
+          if (document.hidden) {
+            btsStages.forEach(function (st) { btsPauseVideo(st.querySelector('video')); });
+          } else btsSyncAutoplay();
+        });
       }
       btsObserver.observe(stage);
     }
@@ -6839,16 +6889,47 @@ var _pfProCache = null;
       play.type = 'button'; play.className = 'bts-play';
       play.setAttribute('aria-label', 'Play ' + (item.title || 'behind the scenes clip'));
       play.innerHTML = '<b>Play process</b><span>' + btsFmtDur(item.duration) + '</span>';
-      play.addEventListener('click', function () {
+      function btsStart(autoplay) {
+        if (stage.querySelector('video')) { if (autoplay) btsSyncAutoplay(); return; }
         var v = document.createElement('video');
         v.src = btsDeliveryUrl(item.url);
         if (poster) v.poster = poster;
-        v.controls = true; v.playsInline = true; v.preload = 'metadata';
+        /* Autoplay path is muted + inline + looping, the only
+           combination browsers allow without a tap. A manual
+           tap starts with sound and full controls. */
+        v.muted = !!autoplay; v.defaultMuted = !!autoplay;
+        v.loop = true; v.playsInline = true;
+        v.setAttribute('playsinline', ''); v.setAttribute('webkit-playsinline', '');
+        if (autoplay) v.setAttribute('muted', '');
+        v.controls = !autoplay; v.preload = 'metadata';
         v.addEventListener('loadedmetadata', function () { btsFitStage(stage, v.videoWidth, v.videoHeight); });
-        stage.innerHTML = ''; stage.appendChild(v);
+        v.addEventListener('pause', function () {
+          if (v.dataset.btsProgrammaticPause === '1') { delete v.dataset.btsProgrammaticPause; return; }
+          if (!v.ended) stage.dataset.btsUserPaused = '1';
+        });
+        v.addEventListener('play', function () { delete stage.dataset.btsUserPaused; });
+        var sound = document.createElement('button');
+        sound.type = 'button'; sound.className = 'bts-sound';
+        sound.setAttribute('aria-label', 'Turn sound on');
+        sound.innerHTML = autoplay ? 'Sound <b>off</b>' : 'Sound <b>on</b>';
+        sound.addEventListener('click', function (ev) {
+          ev.stopPropagation();
+          var turningOn = v.muted;
+          v.muted = !turningOn;
+          if (turningOn) { stage.dataset.btsUserSound = '1'; v.controls = true; }
+          else delete stage.dataset.btsUserSound;
+          sound.innerHTML = turningOn ? 'Sound <b>on</b>' : 'Sound <b>off</b>';
+          sound.setAttribute('aria-label', turningOn ? 'Turn sound off' : 'Turn sound on');
+          delete stage.dataset.btsUserPaused;
+          if (v.paused) { var pr2 = v.play(); if (pr2 && pr2.catch) pr2.catch(function () {}); }
+        });
+        stage.innerHTML = ''; stage.appendChild(v); stage.appendChild(sound);
         btsObserve(stage);
-        var pr = v.play(); if (pr && pr.catch) pr.catch(function () {});
-      });
+        if (autoplay) btsSyncAutoplay();
+        else { var pr = v.play(); if (pr && pr.catch) pr.catch(function () {}); }
+      }
+      stage._btsStart = btsStart;
+      play.addEventListener('click', function () { btsStart(false); });
       stage.appendChild(play);
       wrap.appendChild(stage);
       var meta = document.createElement('div'); meta.className = 'bts-meta';
