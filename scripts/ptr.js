@@ -56,6 +56,13 @@
     function setSphere(deg, s) { sphere.style.transform = 'rotate(' + deg + 'deg) scale(' + s + ')'; }
 
     function getScrollY() {
+      // App-shell pages scroll an inner [data-cd-scroll] container and
+      // the document never moves; key off that scroller when present,
+      // or pull-to-refresh would arm on every downward drag mid-list.
+      var scroller = document.querySelector('[data-cd-scroll]');
+      if (scroller && scroller.scrollHeight > scroller.clientHeight) {
+        return scroller.scrollTop || 0;
+      }
       return window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0;
     }
 
