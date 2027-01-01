@@ -476,6 +476,18 @@
     .bts-rights b { color:var(--text); }
     .bts-rights a { color:var(--green); }
     .bts-report { margin-left:auto; flex:none; background:none; border:0; color:var(--text-muted); font:inherit; font-size:11px; text-decoration:underline; text-underline-offset:3px; cursor:pointer; padding:6px 2px; }
+    .bts-report-veil { position:fixed; inset:0; z-index:9100; background:rgba(0,0,0,.66); opacity:0; pointer-events:none; transition:opacity .25s ease; }
+    .bts-report-veil.open { opacity:1; pointer-events:auto; }
+    .bts-report-sheet { position:fixed; left:0; right:0; bottom:0; z-index:9101; max-width:560px; margin:0 auto; background:#101013; border:1px solid rgba(255,255,255,.14); border-bottom:0; border-radius:20px 20px 0 0; padding:18px 18px calc(18px + env(safe-area-inset-bottom,0px)); transform:translateY(102%); transition:transform .25s cubic-bezier(.22,1,.36,1); visibility:hidden; }
+    .bts-report-sheet.open { transform:none; visibility:visible; }
+    .bts-report-sheet .grab { width:40px; height:4px; border-radius:99px; background:rgba(255,255,255,.18); margin:0 auto 14px; }
+    .bts-report-sheet h3 { font:800 18px 'Montserrat',sans-serif; margin:0 0 10px; }
+    .bts-report-sheet p { font-size:13px; line-height:1.55; color:var(--text-muted); margin:0 0 14px; }
+    .bts-report-sheet textarea { width:100%; box-sizing:border-box; background:rgba(255,255,255,.05); border:1px solid var(--border); border-radius:10px; color:var(--text); font:inherit; font-size:16px; padding:11px 12px; min-height:88px; }
+    .bts-report-actions { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:10px; margin-top:14px; }
+    .bts-report-send { min-height:52px; border:0; border-radius:12px; background:var(--green); color:#08080a; font:inherit; font-size:15px; font-weight:800; cursor:pointer; padding:14px 18px; }
+    .bts-report-send:disabled { background:rgba(255,255,255,.10); color:var(--text-muted); }
+    .bts-report-cancel { min-height:52px; border:1px solid var(--border); border-radius:12px; background:transparent; color:var(--text-dim); font:inherit; font-size:14px; font-weight:700; cursor:pointer; padding:14px 16px; }
     .bts-empty { padding:24px 0; color:var(--text-dim); font-size:14px; line-height:1.6; }
     /* BTS social: same Flash / Comment / Share row as the Signal
        Room (feed.html), scoped bts- so profile styles never leak. */
@@ -7518,29 +7530,67 @@ var _pfProCache = null;
         var report = document.createElement('button');
         report.type = 'button'; report.className = 'bts-report'; report.textContent = 'Report music / rights';
         report.addEventListener('click', function () {
+          /* In-page sheet, never prompt(): iOS installed-app prompt()
+             can silently never render, and the old own-clip early
+             return made the tap look dead on View-as-public. Every
+             tap now opens the sheet and says what happens next. */
           var viewer = (window.auth && window.auth.currentUser) || currentUser;
-          if (!viewer) { cdToast('Sign in to report this clip, or email signal@camerasdecoded.com for a formal copyright notice.', 'error'); return; }
-          if (viewer.uid === btsPublicUid) return;
-          var details = prompt('What work is used without permission? Name the song or work if you know it. For a formal copyright notice, email signal@camerasdecoded.com.', '');
-          if (details === null) return;
-          report.disabled = true;
-          var rid = viewer.uid + '_' + btsPublicUid + '_' + item.id;
-          db.collection('copyrightReports').doc(rid).set({
-            reporterUid: viewer.uid,
-            targetUid: btsPublicUid,
-            slotId: item.id,
-            clipTitle: String(item.title || '').slice(0, 80),
-            reason: 'copyright',
-            details: String(details || '').trim().slice(0, 240),
-            status: 'open',
-            createdAt: firebase.firestore.FieldValue.serverTimestamp()
-          }).then(function () {
-            report.textContent = 'Reported — under review';
-            cdToast('Report sent. Cameras Decoded will review this clip.');
-          }).catch(function () {
-            report.disabled = false;
-            cdToast('That report could not be sent. Email signal@camerasdecoded.com instead.', 'error');
-          });
+          var veil = document.createElement('div'); veil.className = 'bts-report-veil';
+          var sheet = document.createElement('div'); sheet.className = 'bts-report-sheet';
+          sheet.setAttribute('role', 'dialog'); sheet.setAttribute('aria-modal', 'true');
+          var grab = document.createElement('div'); grab.className = 'grab'; sheet.appendChild(grab);
+          var h = document.createElement('h3'); h.textContent = 'Report music / rights'; sheet.appendChild(h);
+          var sub = document.createElement('p'); sheet.appendChild(sub);
+          var input = document.createElement('textarea');
+          input.placeholder = 'Name the song or work if you know it';
+          input.maxLength = 240;
+          var actions = document.createElement('div'); actions.className = 'bts-report-actions';
+          var send = document.createElement('button'); send.type = 'button'; send.className = 'bts-report-send';
+          var cancel = document.createElement('button'); cancel.type = 'button'; cancel.className = 'bts-report-cancel'; cancel.textContent = 'Cancel';
+          function close() {
+            veil.classList.remove('open'); sheet.classList.remove('open');
+            setTimeout(function () { veil.remove(); sheet.remove(); }, 280);
+          }
+          veil.addEventListener('click', close);
+          cancel.addEventListener('click', close);
+          if (!viewer) {
+            sub.textContent = 'Sign in to report this clip here, or email signal@camerasdecoded.com for a formal copyright notice.';
+            send.textContent = 'Email a notice';
+            send.addEventListener('click', function () { location.href = 'mailto:signal@camerasdecoded.com?subject=Copyright%20notice%20—%20BTS%20clip'; });
+          } else if (viewer.uid === btsPublicUid) {
+            sub.textContent = 'This is your clip, so there is nothing to report. Other operators see this same link on your public profile and can report music or rights concerns from here.';
+            send.textContent = 'Got it';
+            send.addEventListener('click', close);
+          } else {
+            sub.textContent = 'What work is used without permission? Name the song or work if you know it. For a formal copyright notice, email signal@camerasdecoded.com.';
+            sheet.appendChild(input);
+            send.textContent = 'Send report';
+            send.addEventListener('click', function () {
+              send.disabled = true; send.textContent = 'Sending…';
+              var rid = viewer.uid + '_' + btsPublicUid + '_' + item.id;
+              db.collection('copyrightReports').doc(rid).set({
+                reporterUid: viewer.uid,
+                targetUid: btsPublicUid,
+                slotId: item.id,
+                clipTitle: String(item.title || '').slice(0, 80),
+                reason: 'copyright',
+                details: String(input.value || '').trim().slice(0, 240),
+                status: 'open',
+                createdAt: firebase.firestore.FieldValue.serverTimestamp()
+              }).then(function () {
+                report.disabled = true;
+                report.textContent = 'Reported — under review';
+                close();
+                cdToast('Report sent. Cameras Decoded will review this clip.');
+              }).catch(function () {
+                send.disabled = false; send.textContent = 'Send report';
+                cdToast('That report could not be sent. Email signal@camerasdecoded.com instead.', 'error');
+              });
+            });
+          }
+          actions.appendChild(send); actions.appendChild(cancel); sheet.appendChild(actions);
+          document.body.appendChild(veil); document.body.appendChild(sheet);
+          requestAnimationFrame(function () { veil.classList.add('open'); sheet.classList.add('open'); });
         });
         meta.appendChild(report);
       }
