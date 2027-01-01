@@ -524,6 +524,9 @@
     .bts-comment-form input { flex:1; min-width:0; background:rgba(255,255,255,.05); border:1px solid var(--border); border-radius:20px; color:var(--text); font:inherit; font-size:16px; padding:9px 14px; }
     .bts-comment-form button { background:rgba(141,235,0,.12); border:1px solid rgba(141,235,0,.45); color:var(--green); border-radius:20px; padding:9px 16px; font:inherit; font-size:12px; font-weight:700; cursor:pointer; flex:none; }
     .bts-item.deep-link { outline:1px solid rgba(141,235,0,.65); outline-offset:8px; border-radius:4px; }
+    .bts-totals { display:flex; gap:18px; flex-wrap:wrap; padding:10px 0 16px; border-top:1px solid var(--border-dim); font-family:var(--mono); font-size:11px; letter-spacing:1.2px; text-transform:uppercase; color:var(--text-muted); }
+    .bts-totals[hidden] { display:none; }
+    .bts-totals b { color:var(--green); font-size:14px; letter-spacing:0; }
     .sw-proof { font-family: var(--mono); font-size: 10px; letter-spacing: 1.5px; text-transform: uppercase; color: var(--green); margin: 10px 0 0; }
     .pf-item:active { transform: scale(.97); }
     .pf-add { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; border: 1px dashed rgba(141,235,0,.4); color: var(--green); font-family: var(--mono); font-size: 11px; cursor: pointer; min-height: 150px; }
@@ -2709,6 +2712,7 @@
         <div class="pp-card" style="margin-top:12px;">
           <div class="card-header"><img src="/custom-site-titles/behind-the-scenes.png?v=20261231a" alt="Behind the Scenes" onerror="this.style.display='none';this.nextElementSibling.hidden=false;" /><span class="title-fallback" hidden>Behind the Scenes</span></div>
           <p class="bts-intro">The setup, the decision, the frame. Process in sequence — proof of how the work gets made.</p>
+          <div class="bts-totals" id="ppBtsTotals" hidden></div>
           <div class="bts-list" id="ppBtsList"></div>
           <div class="bts-empty" id="ppBtsEmpty">No behind-the-scenes clips yet.</div>
         </div>
@@ -2970,6 +2974,7 @@
           <span class="pf-count" id="btsCount">0 / 3</span>
         </div>
         <p class="bts-intro">Show the setup, the decision, and the frame in sequence. Clips up to 60 seconds. Free holds 3 clips; Pro holds 12.</p>
+        <div class="bts-totals" id="btsTotals" hidden></div>
         <div class="bts-list" id="btsList"></div>
         <div class="bts-empty" id="btsEmpty">No BTS clips yet. Add the first one below.</div>
         <form class="bts-add" id="btsAddForm">
@@ -7011,6 +7016,32 @@ var _pfProCache = null;
       span.innerHTML = '';
       uids.slice(0, 3).forEach(function (uid) { span.appendChild(btsFaceEl(uid)); });
     }
+    var btsCounts = {}; /* owner/slot -> {flash, comment, share} */
+    function btsPaintTotals(ownerUid, own) {
+      var el = document.getElementById(own ? 'btsTotals' : 'ppBtsTotals');
+      if (!el) return;
+      var items = own ? btsItems : btsPublicItems;
+      if (!items.length) { el.hidden = true; el.innerHTML = ''; return; }
+      var t = { flash: 0, comment: 0, share: 0 }, known = 0;
+      items.forEach(function (item) {
+        var c = btsCounts[btsKey(ownerUid, item)];
+        if (c) { known++; t.flash += c.flash || 0; t.comment += c.comment || 0; t.share += c.share || 0; }
+      });
+      if (!known) { el.hidden = true; return; }
+      el.hidden = false;
+      el.innerHTML = '';
+      [['flash', 'Flashes'], ['comment', 'Comments'], ['share', 'Shares']].forEach(function (pair) {
+        var span = document.createElement('span');
+        var b = document.createElement('b'); b.textContent = String(t[pair[0]]);
+        span.appendChild(b);
+        span.appendChild(document.createTextNode(' ' + pair[1]));
+        el.appendChild(span);
+      });
+    }
+    async function btsCountCol(ref) {
+      if (ref.count) { var agg = await ref.count().get(); return agg.data().count; }
+      var snap = await ref.get(); return snap.size;
+    }
     async function btsLoadSocial(ownerUid, item, els) {
       try {
         var snap = await btsClipRef(ownerUid, item).collection('reactions').get();
@@ -7026,13 +7057,17 @@ var _pfProCache = null;
         if (viewer && found.some(function (x) { return x.uid === viewer.uid; })) els.flashBtn.classList.add('loved');
         btsRenderFaces(els.flashRow, btsFlashState[btsKey(ownerUid, item)]);
       } catch (e) {}
+      var counts = { flash: (btsFlashState[btsKey(ownerUid, item)] || []).length, comment: 0, share: 0 };
       try {
-        var col = btsClipRef(ownerUid, item).collection('comments');
-        var n = null;
-        if (col.count) { var agg = await col.count().get(); n = agg.data().count; }
-        else { var cs = await col.get(); n = cs.size; }
-        els.commentCnt.textContent = n > 0 ? String(n) : '';
+        counts.comment = await btsCountCol(btsClipRef(ownerUid, item).collection('comments'));
+        els.commentCnt.textContent = counts.comment > 0 ? String(counts.comment) : '';
       } catch (e) {}
+      try {
+        counts.share = await btsCountCol(btsClipRef(ownerUid, item).collection('shares'));
+        if (els.shareCnt) els.shareCnt.textContent = counts.share > 0 ? String(counts.share) : '';
+      } catch (e) {}
+      btsCounts[btsKey(ownerUid, item)] = counts;
+      btsPaintTotals(ownerUid, !!els.own);
     }
     async function btsDoFlash(ownerUid, item, els) {
       var viewer = btsViewer();
@@ -7065,6 +7100,7 @@ var _pfProCache = null;
         cdToast('That flash could not be saved. Check your connection and tap again.', 'error');
       }
       delete btsSocialPending[key];
+      btsLoadSocial(ownerUid, item, els);
     }
     function btsCommentEl(ownerUid, item, c, depth, replyCount, els) {
       var viewer = btsViewer();
@@ -7299,7 +7335,7 @@ var _pfProCache = null;
       }
       delete btsSocialPending[key];
     }
-    async function btsShare(ownerUid, item, btn) {
+    async function btsShare(ownerUid, item, btn, els) {
       btsAnim(btn, 'anim-share');
       var url = 'https://camerasdecoded.com/profile.html?u=' + encodeURIComponent(ownerUid) +
         '&tab=bts&clip=' + encodeURIComponent(item.id) +
@@ -7312,8 +7348,18 @@ var _pfProCache = null;
         try { await navigator.clipboard.writeText(url); cdToast('Link copied — it lands on this clip.'); }
         catch (e) { cdToast('That link could not be copied. Try again.', 'error'); }
       }
+      /* Share count: one record per signed-in operator, like
+         Flash, so the count is operators who shared — not taps. */
+      var viewer = btsViewer();
+      if (viewer && window.db) {
+        try {
+          await btsClipRef(ownerUid, item).collection('shares').doc(viewer.uid)
+            .set({ type: 'share', createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+        } catch (e) {}
+        if (els) btsLoadSocial(ownerUid, item, els);
+      }
     }
-    function btsSocialEl(ownerUid, item) {
+    function btsSocialEl(ownerUid, item, own) {
       var frag = document.createDocumentFragment();
       var bar = document.createElement('div'); bar.className = 'bts-actions';
       function actBtn(icon, label) {
@@ -7336,10 +7382,11 @@ var _pfProCache = null;
       flashRow.appendChild(faces);
       var comments = document.createElement('div'); comments.className = 'bts-comments';
       var els = { flashBtn: flashBtn, flashCnt: flashBtn._cnt, commentBtn: commentBtn,
-        commentCnt: commentBtn._cnt, flashRow: flashRow, comments: comments };
+        commentCnt: commentBtn._cnt, shareCnt: shareBtn._cnt, flashRow: flashRow,
+        comments: comments, own: !!own };
       flashBtn.addEventListener('click', function () { btsDoFlash(ownerUid, item, els); });
       commentBtn.addEventListener('click', function () { btsToggleComments(ownerUid, item, els); });
-      shareBtn.addEventListener('click', function () { btsShare(ownerUid, item, shareBtn); });
+      shareBtn.addEventListener('click', function () { btsShare(ownerUid, item, shareBtn, els); });
       frag.appendChild(bar); frag.appendChild(flashRow); frag.appendChild(comments);
       if (window.db && ownerUid) btsLoadSocial(ownerUid, item, els);
       return frag;
@@ -7355,7 +7402,7 @@ var _pfProCache = null;
         rs.forEach(function (r) { b1.delete(r.ref); });
         if (rs.size) await b1.commit();
       }
-      var subs = ['comments', 'reactions'];
+      var subs = ['comments', 'reactions', 'shares'];
       for (var j = 0; j < subs.length; j++) {
         var snap = await ref.collection(subs[j]).get();
         var batch = db.batch(); var n = 0;
@@ -7499,7 +7546,7 @@ var _pfProCache = null;
       }
       wrap.appendChild(meta);
       wrap.dataset.btsClip = item.id;
-      if (ownerUid) wrap.appendChild(btsSocialEl(ownerUid, item));
+      if (ownerUid) wrap.appendChild(btsSocialEl(ownerUid, item, own));
       btsObserve(stage);
       return wrap;
     }
