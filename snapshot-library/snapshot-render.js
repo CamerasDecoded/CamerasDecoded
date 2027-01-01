@@ -291,6 +291,13 @@
     '.snr-row button.primary{background:#9fe870;color:#061206;border:none;font-weight:700}',
     '.snr-row button:active{transform:scale(.97)}',
     '.snr-row button[disabled]{opacity:.25;pointer-events:none}',
+    '.snr-signin-veil{position:fixed;inset:0;background:rgba(2,3,2,.72);z-index:10003;display:flex;align-items:flex-end;justify-content:center}',
+    '.snr-signin-sheet{width:min(100vw,460px);background:#070907;border-top:1px solid #2c3f1c;border-radius:18px 18px 0 0;padding:22px 22px calc(20px + env(safe-area-inset-bottom));color:#e8f0e2;font-family:Montserrat,system-ui,sans-serif;box-sizing:border-box}',
+    '.snr-signin-eyebrow{font:700 11px "Space Mono",monospace;letter-spacing:.22em;color:#9fe870}',
+    '.snr-signin-sheet h3{margin:8px 0 6px;font-size:22px;line-height:1.15;color:#fff}',
+    '.snr-signin-sheet p{margin:0 0 18px;font-size:15px;line-height:1.5;color:#b9c4ae}',
+    '.snr-signin-primary{display:block;width:100%;min-height:52px;border:none;border-radius:12px;background:#9fe870;color:#061206;font:700 14px "Space Mono",monospace;letter-spacing:.12em;cursor:pointer}',
+    '.snr-signin-ghost{display:block;width:100%;min-height:48px;margin-top:8px;border:1px solid #2c3f1c;border-radius:12px;background:transparent;color:#9fe870;font:700 13px "Space Mono",monospace;letter-spacing:.12em;cursor:pointer}',
     '.snr-pulse{animation:snredgepulse 1.1s ease-in-out 2}',
     '@keyframes snredgepulse{0%,100%{box-shadow:0 0 60px rgba(141,235,0,.07)}50%{box-shadow:0 0 90px rgba(141,235,0,.35)}}'
   ].join('\n');
@@ -329,6 +336,39 @@
       setTimeout(function () {
         try { finish(firebase.auth().currentUser); } catch (e) { finish(null); }
       }, 4000);
+    });
+  }
+
+
+  /* ---------------- signed-out sign-in prompt ----------------
+   * A signed-out save attempt must say so, visibly, with the next step.
+   * Before this, the overlay's signed-out toast rendered UNDER the
+   * overlay (toast z 10000, overlay z 10002) and the card page's Save
+   * to Collection silently redirected to a login page that ignored the
+   * redirect back — the tap looked stuck. This sheet sits above the
+   * overlay, remembers the pending card, and stores the return path
+   * where login.html actually reads it (cd_post_login_redirect). */
+  function showSignInPrompt(slug) {
+    var old = document.querySelector('.snr-signin-veil');
+    if (old) old.remove();
+    var veil = document.createElement('div');
+    veil.className = 'snr-signin-veil';
+    veil.innerHTML =
+      '<div class="snr-signin-sheet" role="dialog" aria-modal="true" aria-label="Sign in to save this card">' +
+      '<div class="snr-signin-eyebrow">SAVE TO COLLECTION</div>' +
+      '<h3>You are signed out</h3>' +
+      '<p>Sign in and this card saves to your collection automatically when you return. Your download is already yours either way.</p>' +
+      '<button type="button" class="snr-signin-primary" data-snr-signin="go">SIGN IN TO SAVE</button>' +
+      '<button type="button" class="snr-signin-ghost" data-snr-signin="later">NOT NOW</button></div>';
+    document.body.appendChild(veil);
+    function closePrompt() { veil.remove(); }
+    veil.addEventListener('click', function (e) { if (e.target === veil) closePrompt(); });
+    veil.querySelector('[data-snr-signin="later"]').addEventListener('click', closePrompt);
+    veil.querySelector('[data-snr-signin="go"]').addEventListener('click', function () {
+      try { if (slug) localStorage.setItem('pending_save_card', slug); } catch (e) {}
+      try { sessionStorage.setItem('cd_post_login_redirect', window.location.pathname + window.location.search); } catch (e) {}
+      window.location.href = 'https://camerasdecoded.com/login.html?redirect=' +
+        encodeURIComponent(window.location.href);
     });
   }
 
@@ -517,9 +557,9 @@
           : saveToCollection(v);
         ensure.then(function (state) {
           collectionState = state;
+          if (state === 'signed-out') { showSignInPrompt(v.slug); return; }
           if (!window.cdToast) return;
           if (state === 'saved') window.cdToast('Card saved to your collection.');
-          else if (state === 'signed-out') window.cdToast('Card downloaded. Sign in to add it to your collection.');
           else window.cdToast('Card downloaded, but it could not be added to your collection. Check your connection and tap Save to Collection on the card page.', 'error');
         });
       };
@@ -553,4 +593,23 @@
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
     else init();
   }
+
+  /* Card-page "Save to Collection" anchors: intercept so a signed-out
+   * tap gets the prompt instead of a silent redirect (and the href="#"
+   * jump to the top of the page). Signed-in taps run the page's own
+   * saveCardToCollection unchanged. */
+  document.addEventListener('click', function (e) {
+    var a = e.target && e.target.closest
+      ? e.target.closest('a[onclick*="saveCardToCollection"]') : null;
+    if (!a) return;
+    var m = /saveCardToCollection\(\s*'([^']+)'/.exec(a.getAttribute('onclick') || '');
+    if (!m) return;
+    e.preventDefault();
+    e.stopPropagation();
+    var slug = m[1];
+    resolveUid().then(function (uid) {
+      if (!uid) { showSignInPrompt(slug); return; }
+      if (typeof window.saveCardToCollection === 'function') window.saveCardToCollection(slug);
+    });
+  }, true);
 })();

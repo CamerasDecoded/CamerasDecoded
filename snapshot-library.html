@@ -186,6 +186,12 @@
       font-size:13px; cursor:pointer; padding:8px;
     }
     .celebrate-dismiss:hover { color:#fff; }
+    .signin-sheet{width:min(92vw,420px);background:#070907;border:1px solid #2c3f1c;border-radius:16px;padding:24px 22px;color:#e8f0e2;box-sizing:border-box}
+    .signin-eyebrow{font:700 11px 'Space Mono',monospace;letter-spacing:.22em;color:var(--green)}
+    .signin-sheet h3{margin:8px 0 6px;font-size:22px;color:#fff}
+    .signin-sheet p{margin:0 0 18px;font-size:15px;line-height:1.5;color:#b9c4ae}
+    .signin-sheet .celebrate-cta{width:100%}
+    .signin-sheet .celebrate-dismiss{width:100%;margin-top:8px}
 
     /* ===== TOAST ===== */
     #toast-container {
@@ -266,6 +272,17 @@
     <div class="lib-footer">© 2026 Cameras Decoded · All signals locked</div>
   </main>
 
+
+    <!-- ===== SIGNED-OUT SAVE PROMPT ===== -->
+    <div id="signinPrompt" class="celebrate-overlay" hidden>
+      <div class="signin-sheet" role="dialog" aria-modal="true" aria-label="Sign in to save this card">
+        <div class="signin-eyebrow">SAVE TO COLLECTION</div>
+        <h3>You are signed out</h3>
+        <p>Sign in and this card saves to your collection automatically when you return.</p>
+        <button type="button" class="celebrate-cta" id="signinPromptGo">Sign in to save</button>
+        <button type="button" class="celebrate-dismiss" id="signinPromptLater">Not now</button>
+      </div>
+    </div>
 
     <!-- ===== FIRST-SAVE CELEBRATION ===== -->
     <div id="firstSaveOverlay" class="celebrate-overlay" hidden>
@@ -701,14 +718,33 @@
         }).join('')}`).join('');
     }
 
+    // ---- Signed-out save prompt ----
+    function showSigninPrompt() {
+      const ov = $('signinPrompt');
+      ov.hidden = false;
+      requestAnimationFrame(() => ov.classList.add('show'));
+    }
+    function hideSigninPrompt() {
+      const ov = $('signinPrompt');
+      ov.classList.remove('show');
+      setTimeout(() => { ov.hidden = true; }, 250);
+    }
+    $('signinPromptLater').addEventListener('click', hideSigninPrompt);
+    $('signinPrompt').addEventListener('click', (e) => { if (e.target.id === 'signinPrompt') hideSigninPrompt(); });
+    $('signinPromptGo').addEventListener('click', () => {
+      try { sessionStorage.setItem('cd_post_login_redirect', window.location.pathname + window.location.search); } catch (err) {}
+      window.location.href = 'login.html?redirect=' + encodeURIComponent(window.location.href);
+    });
+
     // Save / unsave toggle (delegated)
     document.addEventListener('click', (e) => {
       const btn = e.target.closest('.save-btn');
       if (!btn) return;
       const slug = btn.dataset.slug;
       if (!currentUser) {
+        // Signed-out save attempt: prompt first, never a silent redirect.
         try { localStorage.setItem('pending_save_card', slug); } catch (err) {}
-        window.location.href = 'login.html?redirect=' + encodeURIComponent(window.location.href);
+        showSigninPrompt();
         return;
       }
       if (savedSlugs.has(slug)) unsaveCard(slug);
@@ -870,6 +906,7 @@
     });
 
     $('signinBanner').addEventListener('click', () => {
+      try { sessionStorage.setItem('cd_post_login_redirect', window.location.pathname + window.location.search); } catch (err) {}
       window.location.href = 'login.html?redirect=' + encodeURIComponent(window.location.href);
     });
 
