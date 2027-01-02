@@ -363,13 +363,25 @@
        owner wants the bento/masonry look back.) */
     .pf-grid { columns: 2; column-gap: 14px; margin-top: 20px; }
     @media (min-width: 641px) { .pf-grid { columns: 3; column-gap: 24px; } }
-    .pf-item { position: relative; border-radius: 8px; overflow: hidden; background: rgba(255,255,255,.02); cursor: pointer; break-inside: avoid; margin: 0 0 6px; }
+    /* Grouped by collection: the outer grid stops being a multicol
+       box and each collection carries its own masonry subgrid under
+       its head. A column-spanning head inside one shared multicol
+       box makes WebKit fragment the next frame across the spanner —
+       its caption rendered alone in the empty column above the head
+       (owner screenshot, 2027-01-01). No spanners, no orphans. */
+    .pf-grid.pf-grouped { columns: 1; }
+    .pf-grid.pf-subgrid { margin-top: 14px; }
+    /* A one-frame collection sits in a single column at editorial
+       width instead of half-width beside an empty column. */
+    .pf-grid.pf-subgrid.pf-single { columns: 1; }
+    .pf-subgrid.pf-single .pf-frame { max-width: 560px; }
+    .pf-item { position: relative; border-radius: 8px; overflow: hidden; background: rgba(255,255,255,.02); cursor: pointer; break-inside: avoid; -webkit-column-break-inside: avoid; margin: 0 0 6px; }
     @media (min-width: 641px) { .pf-item { margin-bottom: 8px; } }
     .pf-item img { width: 100%; height: auto; display: block; }
     .pf-grid > .pf-teaser-grid, .pf-grid > .pf-teaser-copy { column-span: all; }
     /* Editorial spread (owner-approved mock, 2026-12-31): featured
        project as magazine spread, scanning grid below it. */
-    .pf-collection-head { column-span: all; display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin: 40px 0 4px; padding-bottom: 10px; border-bottom: 1px solid rgba(255,255,255,.16); }
+    .pf-collection-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin: 40px 0 4px; padding-bottom: 10px; border-bottom: 1px solid rgba(255,255,255,.16); }
     .pf-collection-head:first-child { margin-top: 8px; }
     .pf-collection-head b { font-family: Georgia, 'Times New Roman', serif; font-weight: 400; font-size: clamp(24px, 4vw, 34px); color: var(--text); overflow-wrap: break-word; }
     .pf-collection-head span { font-size: 11px; letter-spacing: .24em; text-transform: uppercase; color: var(--text-faint); white-space: nowrap; }
@@ -391,10 +403,15 @@
     .pf-featured-cta { margin-top: 48px; padding-top: 28px; border-top: 1px solid rgba(255,255,255,.16); display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between; }
     .pf-featured-cta p { font-family: Georgia, 'Times New Roman', serif; font-style: italic; font-size: 20px; color: rgba(255,255,255,.85); margin: 0; }
     .pf-featured-cta .pp-btn { background: var(--green); color: #08080a; font-family: inherit; font-size: 15px; font-weight: 700; letter-spacing: 0; text-transform: none; border: 0; border-radius: 12px; padding: 15px 26px; }
-    .pf-frame { break-inside: avoid; margin: 0 0 22px; }
+    /* inline-block + width:100% is the WebKit-proof way to keep a
+       frame (image + caption + role) unbroken inside a column;
+       break-inside alone is ignored when columns rebalance as
+       lazy images load. Caption and role align to the frame's
+       left edge, never inherited centering. */
+    .pf-frame { break-inside: avoid; -webkit-column-break-inside: avoid; page-break-inside: avoid; display: inline-block; width: 100%; vertical-align: top; text-align: left; margin: 0 0 22px; }
     .pf-frame .pf-item { margin: 0; }
-    .pf-frame .pf-ed-caption { font-size: 12px; }
-    .pf-frame-role { font-size: 11px; letter-spacing: .2em; text-transform: uppercase; color: rgba(255,255,255,.45); margin-top: 6px; }
+    .pf-frame .pf-ed-caption { font-size: 12px; text-align: left; }
+    .pf-frame-role { font-size: 11px; letter-spacing: .2em; text-transform: uppercase; color: rgba(255,255,255,.45); margin-top: 6px; text-align: left; }
     .pf-caption { position: absolute; left: 0; right: 0; bottom: 0; font-size: 11px; line-height: 1.35; color: #fff; background: linear-gradient(transparent, rgba(4,6,4,.88)); padding: 16px 8px 6px; z-index: 2; overflow-wrap: break-word; }
     .pf-ctx-btn { position: absolute; top: 6px; left: 6px; z-index: 3; font-family: var(--mono); font-size: 10px; letter-spacing: 1px; text-transform: uppercase; color: var(--green); background: rgba(4,6,4,.78); border: 1px solid rgba(141,235,0,.55); border-radius: 999px; padding: 5px 10px; cursor: pointer; }
     .pf-lb-context { max-width: 560px; padding: 0 20px; text-align: center; font-size: 13px; line-height: 1.5; color: rgba(255,255,255,.78); margin-top: 12px; overflow-wrap: break-word; }
@@ -4709,15 +4726,23 @@ var _pfProCache = null;
        the honest default is one masonry grid, pinned work first. */
     function pfAppendTiles(grid, tileFor) {
       var hasCollections = pfItems.some(function (it) { return it.collection; });
+      grid.classList.toggle('pf-grouped', hasCollections);
       if (!hasCollections) {
         pfItems.forEach(function (it, i) { grid.appendChild(tileFor(it, i)); });
-        return;
+        return grid;
       }
+      /* Each collection gets its own masonry subgrid under its head.
+         Heads never column-span a shared multicol box: WebKit
+         fragments the frame after a spanner and orphans its caption
+         in the empty column above the head. Returns the last
+         subgrid so the Add tile lands inside the masonry, not
+         full-width under it. */
       var seen = [];
       pfItems.forEach(function (it) {
         var key = it.collection || 'More work';
         if (seen.indexOf(key) === -1) seen.push(key);
       });
+      var lastSub = grid;
       seen.forEach(function (key) {
         var head = document.createElement('div');
         head.className = 'pf-collection-head';
@@ -4727,10 +4752,15 @@ var _pfProCache = null;
         hs.textContent = ' \u00b7 ' + nIn + (nIn === 1 ? ' frame' : ' frames');
         head.appendChild(hs);
         grid.appendChild(head);
+        var sub = document.createElement('div');
+        sub.className = 'pf-grid pf-subgrid' + (nIn === 1 ? ' pf-single' : '');
         pfItems.forEach(function (it, i) {
-          if ((it.collection || 'More work') === key) grid.appendChild(tileFor(it, i));
+          if ((it.collection || 'More work') === key) sub.appendChild(tileFor(it, i));
         });
+        grid.appendChild(sub);
+        lastSub = sub;
       });
+      return lastSub;
     }
     function pfEmptyTeachEl() {
       var d = document.createElement('div');
@@ -4901,6 +4931,7 @@ var _pfProCache = null;
       count.textContent = pfItems.length + ' / ' + PF_MAX;
       count.classList.remove('is-preview');
       grid.innerHTML = '';
+      grid.classList.remove('pf-grouped');
       grid.classList.toggle('pf-editing', pfEditing);
       ppRenderPins('pinsRow', 'pinsSection', true);
       pfRenderFeatured('pfFeatured');
@@ -4935,7 +4966,7 @@ var _pfProCache = null;
         return;
       }
       if (!pfItems.length) grid.appendChild(pfEmptyTeachEl());
-      pfAppendTiles(grid, function (it, i) { return pfTile(it, i, true); });
+      var pfAddHost = pfAppendTiles(grid, function (it, i) { return pfTile(it, i, true); });
       if (pfItems.length < PF_MAX) {
         var add = document.createElement('div');
         add.className = 'pf-item pf-add';
@@ -4943,7 +4974,7 @@ var _pfProCache = null;
         add.setAttribute('aria-label', 'Add photo');
         add.innerHTML = '<i class="fas fa-plus"></i><span>Add</span>';
         add.onclick = function () { document.getElementById('pfFileInput').click(); };
-        grid.appendChild(add);
+        pfAddHost.appendChild(add);
       }
       editBar.style.display = pfItems.length ? 'flex' : 'none';
       document.getElementById('pfEditToggle').textContent = pfEditing ? 'Done' : 'Edit';
@@ -7978,6 +8009,7 @@ var _pfProCache = null;
       ppRenderPins('ppPinsRow', 'ppPinsSection', false);
       pfRenderFeatured('ppPfFeatured');
       grid.innerHTML = '';
+      grid.classList.remove('pf-grouped');
       if (!pfItems.length) {
         // Teaser: this operator's Arena entries as a portfolio preview
         await pfLoadTeaserEntries(uid);
